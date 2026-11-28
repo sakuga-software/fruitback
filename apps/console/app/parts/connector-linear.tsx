@@ -146,7 +146,10 @@ function Settings({ base, connector }: { base: string; connector: Connector & { 
       const next = change(kept.current);
       // `call` answers a failure and does not reject. `UNREACHABLE` all the same if it ever does: a
       // rejected link would stop every later write of this chain, with no word on the screen.
-      const set = await call('POST', `${base}/connectors/${connector.id}/settings`, next).catch(() => UNREACHABLE);
+      // Only the switch: the worker keeps every other field (FRU-743), and refuses `refused`, which is its own.
+      const set = await call('POST', `${base}/connectors/${connector.id}/settings`, {
+        showComments: next.showComments,
+      }).catch(() => UNREACHABLE);
       if (set.ok) {
         kept.current = next;
         // The setting that failed before is kept now: its sentence goes.
@@ -224,6 +227,7 @@ export function LinearPanel({ id, base, connector, sites, manages, onRemoved, ba
         connector={connector}
         sites={sites}
         workspaceId={workspace.id}
+        settings={manages}
         {...(manages && connector.settings !== undefined
           ? {
               statuses: t(

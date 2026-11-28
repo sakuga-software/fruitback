@@ -206,7 +206,7 @@ export function PluginPanel({ id, base, connector, sites, manages, onChanged, on
           })}
         </Problem>
       )}
-      <SendersList connector={connector} sites={sites} workspaceId={workspace.id} />
+      <SendersList connector={connector} sites={sites} workspaceId={workspace.id} settings={manages} />
       {/* FRU-624: a connector that receives says the notes that did not arrive, as an address does. */}
       {trackerOf(connector.kind)?.receives ? (
         <LateDeliveries base={base} connector={connector} manages={manages} onChanged={onChanged} source={source} />

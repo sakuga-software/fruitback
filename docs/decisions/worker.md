@@ -5822,6 +5822,31 @@ type PlaceSettings = {
 - **The worker checks each value against what the kind takes**, and against the tracker when it is an
   id (a state, a person, a label): the list the console offers is the list the worker accepts.
 
+**What FRU-743 built** (the orchestrator decided the storage on 2026-11-28):
+
+- **The column stays `text`, with JSON in it.** It is `text` since `0001_connector_settings`. Making it
+  `jsonb` needs a migration, and the change gives nothing the transaction below does not give. So no
+  migration, and no number taken from the sequence of migrations.
+- **A save is a patch, merged in one transaction.** `setConnectorSettings` reads the row with
+  `FOR UPDATE`, merges the patch (`applySettingsPatch`), and writes the result. A field the patch does
+  not name stays, also a field that only a later worker knows: a worker of after does not lose its
+  settings to a save of this one. `null` takes a field away, or a place. The places stay under
+  `MAX_PLACES` (200) after the merge, or the save is refused.
+- **`refused` belongs to the worker.** `noteSettingRefused` keeps, by place, the setting the tracker
+  refused, its cause (300 characters at most), the first moment and the count of issues. A request
+  that names `refused` is refused whole (`400 invalid-settings`), and `destination-settings.test.ts`
+  holds it. A save with `place` in its body comes from the panel of that place, and ends its
+  refusal.
+- **`capabilities` is what the tool takes and this worker applies.** On `main`, a control never shows
+  without an effect. A setting joins the list of a kind (`CAPABILITIES`, `destination-settings.ts`)
+  in the change that applies it: the template and the details with FRU-744, the state of Linear with
+  FRU-745. In FRU-743 the list of a Linear is `replies` (`showComments`, which works since FRU-102),
+  and every other kind has none. A place whose connector lists nothing has no button « Settings ».
+- **The routes.** `GET` and `POST …/connectors/<id>/settings` answer every kind, for `manage-workspace`.
+  Both answer `{ settings, capabilities }`. A setting the kind does not list is refused with `400
+  setting-not-taken` and its name. The list of the connectors carries `capabilities` too, so the tab
+  « Destinations » draws its rows without one more read. `GET …/states` stays a Linear's only.
+
 ### The decisions
 
 The orchestrator decided where the settings live, what a template touches, and that hiding a detail

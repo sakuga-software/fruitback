@@ -590,7 +590,7 @@ describe('the state of the flow, and the person who comes back (FRU-360)', () =>
 });
 
 describe('the console routes of a github connector (FRU-359, FRU-360)', () => {
-  it('answers 404 for its teams, its states and its settings, as for a connector that does not exist', async () => {
+  it('answers 404 for its teams and its states, as for a connector that does not exist, and refuses the replies', async () => {
     const setup = await setUp({}, {});
     const acme = await workspaceOf(setup.world, 'Acme');
     const github = await setup.world.accounts.addConnector(acme.workspace.id, {
@@ -607,7 +607,6 @@ describe('the console routes of a github connector (FRU-359, FRU-360)', () => {
     const routes = (id: string) => [
       setup.call('GET', `${acme.base}/connectors/${id}/teams`, { token }),
       setup.call('GET', `${acme.base}/connectors/${id}/states`, { token }),
-      setup.call('POST', `${acme.base}/connectors/${id}/settings`, { token, body: { showComments: false } }),
     ];
 
     const unknown = await Promise.all(routes('con_nobody'));
@@ -616,6 +615,18 @@ describe('the console routes of a github connector (FRU-359, FRU-360)', () => {
       assert.equal(answer.status, 404);
       assert.deepEqual(await answer.json(), await (unknown[index] as Response).json());
     }
+    // FRU-743: the settings route answers every kind, and a GitHub takes no switch of the replies.
+    const refused = await setup.call('POST', `${acme.base}/connectors/${github.id}/settings`, {
+      token,
+      body: { showComments: false },
+    });
+    assert.equal(refused.status, 400);
+    assert.deepEqual(await refused.json(), { error: 'setting-not-taken', setting: 'replies' });
+    const nobody = await setup.call('POST', `${acme.base}/connectors/con_nobody/settings`, {
+      token,
+      body: { showComments: false },
+    });
+    assert.equal(nobody.status, 404);
     // The control: the settings of a Linear connector are written by the same route.
     const tuned = await setup.call('POST', `${acme.base}/connectors/${linear.id}/settings`, {
       token,

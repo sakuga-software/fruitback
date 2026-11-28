@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { type Connector, type Destination, call } from '../api';
+import { useSearchParams } from 'react-router';
+import { type Connector, type ConnectorSettings, type Destination, call } from '../api';
 import { t } from '../i18n';
 import { type Listed, listedOf } from '../listed';
 import { useLocale } from '../use-locale';
@@ -16,6 +17,10 @@ export default function SiteDestinations() {
   const { workspace, site, setSite, manages, seesTracker } = useSite();
   const base = `/console/workspaces/${workspace.id}`;
   const [connectors, setConnectors] = useState<Listed<Connector>>('loading');
+  // FRU-743: « Settings » of a place in the panel of its connector opens its panel here.
+  const [search] = useSearchParams();
+  const askedConnector = search.get('settings');
+  const askedPlace = search.get('place');
   // A read that a newer one, or the tab leaving, replaced is dropped (FRU-557).
   const readConnectors = useCallback(
     async (current: () => boolean = () => true) => {
@@ -51,6 +56,15 @@ export default function SiteDestinations() {
     }));
   }
 
+  /** The settings the worker kept for a connector: its places read them at once, with no read again. */
+  function settled(connector: string, settings: ConnectorSettings) {
+    setConnectors((current) =>
+      typeof current === 'string'
+        ? current
+        : current.map((each) => (each.id === connector ? { ...each, settings } : each)),
+    );
+  }
+
   return (
     <div className="max-w-[760px]">
       <SitePlaces
@@ -60,6 +74,10 @@ export default function SiteDestinations() {
         connectors={connectors}
         onRetry={() => void readConnectors()}
         onPlaced={placed}
+        onSettings={settled}
+        {...(askedConnector === null || askedPlace === null
+          ? {}
+          : { asked: { connector: askedConnector, place: askedPlace } })}
       />
     </div>
   );

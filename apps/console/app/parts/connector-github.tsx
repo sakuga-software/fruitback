@@ -96,6 +96,7 @@ export function GithubPanel({ id, base, connector, sites, manages, onRemoved }: 
         connector={connector}
         sites={sites}
         workspaceId={workspace.id}
+        settings={manages}
         {...(repositories === undefined ? {} : { repositories })}
       />
       {/* A list that failed leaves the worker's word on each repository, and says so. */}

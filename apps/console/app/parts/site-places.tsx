@@ -1,15 +1,20 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   type Connector,
+  type ConnectorSettings,
   type Destination,
   MAX_DESTINATIONS,
   type Repository,
   type Site,
   type Team,
   call,
+  hasSettings,
+  placeKey,
   placesOf,
+  refusalOf,
   samePlace,
   setPlaces,
+  settingsCount,
 } from '../api';
 import { moment } from '../ago';
 import { ConnectorMark } from '../connector-marks';
@@ -24,6 +29,7 @@ import { GITHUB_APP_PAGE } from './connector-github';
 import { ReadProblem } from '../read-problem';
 import { hostOf } from '../site-address';
 import { isPluginKind } from '../trackers/plugin.ts';
+import { DestinationSettings } from './destination-settings';
 
 /** A source in a sentence: its kind, then how it is connected. « Linear · Workspace Acme ». */
 function sourceName(source: Connector): string {
@@ -61,6 +67,8 @@ export function SitePlaces({
   connectors,
   onRetry,
   onPlaced,
+  onSettings,
+  asked,
 }: {
   base: string;
   workspaceId: string;
@@ -71,6 +79,10 @@ export function SitePlaces({
   onRetry: () => void;
   /** The places the worker kept, with the words it wrote for each. */
   onPlaced: (places: Destination[]) => void;
+  /** FRU-743: the settings the worker kept for a connector, after a save of the panel of one of its places. */
+  onSettings: (connector: string, settings: ConnectorSettings) => void;
+  /** FRU-743: the place whose panel « Settings » opens first, from the panel of its connector. */
+  asked?: { connector: string; place: string };
 }) {
   useLocale();
   const [offers, setOffers] = useState<Readonly<Record<string, Offer>>>({});
@@ -225,6 +237,20 @@ export function SitePlaces({
 
   /** The source of a place, when the workspace still has it. */
   const sourceOf = (each: Destination) => sources.find((source) => source.id === each.connector);
+  /** FRU-743: the place whose panel « Settings » is open. */
+  const [tuned, setTuned] = useState<Destination | undefined>();
+  const askedPlace =
+    asked === undefined
+      ? undefined
+      : places.find((each) => each.connector === asked.connector && placeKey(each) === asked.place);
+  const [askedDone, setAskedDone] = useState(false);
+  // The panel asked by the address opens once, when the connectors are read.
+  useEffect(() => {
+    if (askedDone || askedPlace === undefined || !hasSettings(sourceOf(askedPlace), askedPlace)) return;
+    setAskedDone(true);
+    setTuned(askedPlace);
+  }, [askedDone, askedPlace, ids]);
+  const tunedSource = tuned === undefined ? undefined : sourceOf(tuned);
 
   /** The words of a place: what the worker wrote, or what the console knows while that is all there is. */
   function nameOf(each: Destination): string {
@@ -440,6 +466,27 @@ export function SitePlaces({
                   )}
                   {index === 0 ? <Chip>{t('Default')}</Chip> : null}
                 </span>
+                {hasSettings(sourceOf(each), each) ? (
+                  <span className="flex flex-none items-center gap-[12px]">
+                    {refusalOf(sourceOf(each), each) === undefined ? (
+                      <span className="text-hint text-muted" data-place-settings-count>
+                        {settingsLine(settingsCount(sourceOf(each)?.settings, placeKey(each)))}
+                      </span>
+                    ) : (
+                      <span className="text-hint font-semibold text-danger" data-place-refused>
+                        {t('Action required')}
+                      </span>
+                    )}
+                    <Button
+                      tone="outline"
+                      size="panel"
+                      label={t('Settings of {place}', { place: nameOf(each) })}
+                      onClick={() => setTuned(each)}
+                    >
+                      {t('Settings')}
+                    </Button>
+                  </span>
+                ) : null}
                 <span className="flex flex-wrap gap-x-[16px]">
                   {index === 0 ? null : (
                     <LinkButton disabled={blocked} onClick={() => void place([each, ...rest])}>
@@ -632,8 +679,25 @@ export function SitePlaces({
         </div>
       )}
       {problem === undefined ? null : <Problem>{t(problem)}</Problem>}
+      {tuned === undefined || tunedSource?.settings === undefined ? null : (
+        <DestinationSettings
+          key={`${tuned.connector}|${placeKey(tuned) ?? ''}`}
+          base={base}
+          connector={{ ...tunedSource, settings: tunedSource.settings }}
+          place={tuned}
+          onClose={() => setTuned(undefined)}
+          onSaved={(settings) => onSettings(tunedSource.id, settings)}
+        />
+      )}
     </section>
   );
+}
+
+/** How many settings a place has, on its row (FRU-743). */
+function settingsLine(count: number): string {
+  if (count === 0) return t('Default settings');
+
+  return count === 1 ? t('1 setting') : t('{count} settings', { count });
 }
 
 /** The value of a team in the first list: it opens the list of its projects, and adds nothing. */
