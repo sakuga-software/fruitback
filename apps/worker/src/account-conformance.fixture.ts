@@ -138,6 +138,50 @@ export function accountCases(it: Declare<AccountStore>): void {
     assert.equal(await store.appearanceOf('acc_nobody'), undefined);
   });
 
+  it('keeps the answer of a person to the funnel with their account alone, and the owner reads it (FRU-755)', async (store) => {
+    const { alice, workspace } = await world(store);
+    const { bob, workspace: globex } = await otherWorld(store);
+    assert.equal(await store.analyticsConsentOf(alice.id), undefined);
+    assert.deepEqual(await store.ownerConsentOf(workspace.id), { account: alice.id });
+
+    await store.setAnalyticsConsent(alice.id, 'granted', Date.parse('2026-11-28T10:00:00Z'));
+    assert.equal(await store.analyticsConsentOf(alice.id), 'granted');
+    assert.equal(await store.analyticsConsentOf(bob.id), undefined);
+    assert.deepEqual(await store.ownerConsentOf(workspace.id), { account: alice.id, consent: 'granted' });
+    assert.deepEqual(await store.ownerConsentOf(globex.id), { account: bob.id });
+    await store.signIn(ALICE);
+    assert.equal(await store.analyticsConsentOf(alice.id), 'granted', 'a sign-in changed it');
+
+    await store.setAnalyticsConsent(alice.id, 'denied', Date.parse('2026-11-28T11:00:00Z'));
+    assert.equal(await store.analyticsConsentOf(alice.id), 'denied');
+    await store.setAnalyticsConsent(alice.id, undefined, Date.parse('2026-11-28T12:00:00Z'));
+    assert.equal(await store.analyticsConsentOf(alice.id), undefined);
+    assert.equal(await store.analyticsConsentOf('acc_nobody'), undefined);
+    assert.equal(await store.ownerConsentOf('ws_nobody'), undefined);
+  });
+
+  it('answers the first date of a way and the first note of a site once, and nothing for a site gone (FRU-755)', async (store) => {
+    const { workspace } = await world(store);
+    const site = await store.addSite(workspace.id, { origin: 'https://acme.dev', visibility: 'members' });
+    const other = await store.addSite(workspace.id, { origin: 'https://two.dev', visibility: 'members' });
+    const now = Date.parse('2026-11-28T10:00:00Z');
+
+    assert.equal(await store.markSiteSeen(site.id, 'script', now), true);
+    assert.equal(await store.markSiteSeen(site.id, 'script', now + 1), false);
+    // An hour later, the date is written again, and it is not the first.
+    assert.equal(await store.markSiteSeen(site.id, 'script', now + 3_600_001), false);
+    assert.deepEqual(await store.siteSeen(workspace.id, site.id), { script: now + 3_600_001 });
+    assert.equal(await store.markSiteSeen(site.id, 'extension', now), true, 'each way has its first date');
+    assert.equal(await store.markSiteSeen(other.id, 'script', now), true, 'each site has its first date');
+
+    const firsts = await Promise.all([store.markFirstNote(site.id, now), store.markFirstNote(site.id, now)]);
+    assert.deepEqual(firsts.toSorted(), [false, true], 'two notes in the same moment are one first note');
+    assert.equal(await store.markFirstNote(site.id, now + 1), false);
+    assert.equal(await store.markFirstNote(other.id, now + 1), true);
+    assert.equal(await store.markFirstNote('site_gone', now), false);
+    assert.equal(await store.markSiteSeen('site_gone', 'script', now), false);
+  });
+
   it('keeps the name a person chose, and a later sign-in does not write over it (FRU-249)', async (store) => {
     const { alice } = await world(store);
 

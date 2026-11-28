@@ -326,6 +326,8 @@ for (const { label, open, skip } of DATABASES) {
         assert.deepEqual(options.user?.additionalFields, {
           locale: { type: 'string', required: false, input: false },
           appearance: { type: 'json', required: false, input: false },
+          analyticsConsent: { type: 'string', required: false, input: false },
+          analyticsConsentAt: { type: 'date', required: false, input: false },
           ...INSTANCE_ADMIN_FIELDS,
         });
       });

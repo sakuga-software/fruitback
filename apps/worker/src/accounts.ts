@@ -2,6 +2,7 @@ import { isOneOf } from './one-of.ts';
 import { createHash } from 'node:crypto';
 import type { SiteStatus } from './site-statuses.ts';
 import type { AppearanceChoice } from './appearance.ts';
+import type { AnalyticsConsent } from './analytics.ts';
 import { NOTE_STAGES, type NoteStage, type TaskIssue } from '@fruitback/shared';
 import type { ClientMap } from './clients.ts';
 import { PLUGIN_KINDS } from './trackers/kinds.ts';
@@ -696,6 +697,18 @@ export type AccountStore = {
   /** Keeps the look of the console the person chose, checked by `readAppearanceChoice`. `undefined` removes it. */
   setAppearance(account: string, appearance: AppearanceChoice | undefined): Promise<void>;
   /**
+   * The consent of the person to the funnel of the Cloud (FRU-755), or `undefined` when they did not
+   * answer. `analytics.ts` reads it before a step names the account.
+   */
+  analyticsConsentOf(account: string): Promise<AnalyticsConsent | undefined>;
+  /** Keeps the consent of the person, and when they gave it. `undefined` removes both. */
+  setAnalyticsConsent(account: string, consent: AnalyticsConsent | undefined, now: number): Promise<void>;
+  /**
+   * The owner of a workspace and their consent (FRU-755), for a step a visitor of one of its sites
+   * caused. The first owner when there are several. `undefined`: no such workspace, or no owner.
+   */
+  ownerConsentOf(workspace: string): Promise<{ account: string; consent?: AnalyticsConsent } | undefined>;
+  /**
    * The name the person chose for their notes (FRU-249), read by `readPersonName`. A later sign-in
    * does not write over it: a provider gives a name only to an account that has none.
    */
@@ -1223,9 +1236,16 @@ export type AccountStore = {
   /**
    * FRU-721: the widget read a page of this site, by this way, at `now`. Written only when the date it
    * holds is an hour old or more, so a site seen at every page view costs one write an hour at most.
-   * A site that is gone writes nothing.
+   * A site that is gone writes nothing. Answers `true` when this is the first date of the way on the
+   * site (FRU-755): the step `widget_first_seen` of the funnel. Two readers in the same moment get
+   * `true` once.
    */
-  markSiteSeen(site: string, channel: 'script' | 'extension', now: number): Promise<void>;
+  markSiteSeen(site: string, channel: 'script' | 'extension', now: number): Promise<boolean>;
+  /**
+   * FRU-755: the index took a note of this site at `now`. Written once: answers `true` for the first
+   * note of the site, the step `first_note` of the funnel, and `false` after, or for a site that is gone.
+   */
+  markFirstNote(site: string, now: number): Promise<boolean>;
   /** FRU-721: the last time the widget read a page of a site of this workspace, by each way. */
   siteSeen(workspace: string, site: string): Promise<{ script?: number; extension?: number }>;
   /**

@@ -345,6 +345,10 @@ The table `done_notices` keeps one row for each note that waits:
   page of the site, by the script or by the extension, at most once an hour. No page, no address of
   the visitor, no person, no count of visits: a date per site and per way, which the console shows
   as « Installed » and « Seen on the site 2 h ago ». It goes with its site.
+- When the index took the first note of a site: one date of each site, in the table `sites`
+  (`first_note_at`), written once, so that the funnel of Fruitback Cloud counts its step « first
+  note » once (below). No note, no page and no person. It is written on every worker, and only the
+  Cloud sends anything; it goes with its site.
 - The views a person keeps in the console: for each view, its name and the filters of the Notes
   screen it opens, the words of a search included, in the table `saved_views`, beside the membership
   of that person in the workspace. No note, no result, and nothing about another person: a view is
@@ -584,6 +588,47 @@ what it writes each time.
   tokens it gives, so the first paint of a page shows it. The console writes the choice of the
   account there at each sign-in and visit, and erases it when the account holds none and at a
   sign-out.
+- The answer of a person to the banner of the funnel of Fruitback Cloud, on their account: `granted`
+  or `denied`, and when they gave it (the columns `analyticsConsent` and `analyticsConsentAt` of
+  `user`). Empty until they answer, and for every account of before. The console writes it when they
+  answer or change their choice; the worker reads it before a step names them (below). It goes with
+  the account.
+
+### The funnel of Fruitback Cloud (FRU-755)
+
+Fruitback Cloud counts the steps of a new team, from its account to its first note, with
+**PostHog, in its EU region** (`eu.i.posthog.com`). It is the only service of a third party the
+funnel uses. A self-hosted Fruitback sends nothing: the worker sends a step only when
+`FRUITBACK_POSTHOG_KEY` is set and the host of `FRUITBACK_PUBLIC_URL` is the host of the Cloud, and a
+self-hosted worker with a key says at boot that it sends nothing.
+
+What the worker sends, from its own address, after it answered the request:
+
+| Step                | When                                               | Its one property                              |
+| ------------------- | -------------------------------------------------- | --------------------------------------------- |
+| `account_created`   | an account is made                                 | `provider`: `email`, `google` or `github`     |
+| `workspace_created` | a workspace is made in the console                 | none                                          |
+| `site_added`        | a site is added, from the console or the extension | `from`: `console` or `extension`              |
+| `widget_first_seen` | the widget reads the pins of a site the first time | `way`: `script` or `extension`, once for each |
+| `first_note`        | the first note of a site is taken                  | `channel`: `script` or `extension`            |
+
+- Who a step names is the choice of the person. With `granted` on their account, a step carries
+  the id of their account (`distinct_id`) and the id of the workspace (a group of PostHog). Without
+  it, or with `denied`, a step carries a random id used once, and asks PostHog for no profile
+  (`$process_person_profile: false`): no id of an account, no id of a workspace, nothing to link two
+  steps. A step of a site (`widget_first_seen`, `first_note`) is caused by a visitor of the site, and
+  takes the choice of the owner of its workspace.
+- Never, whatever the choice: an e-mail, a name, the text of a note, an address of a page or of a
+  site, or anything of a visitor. The worker sends from its own address and asks PostHog for no
+  place (`$geoip_disable`), so PostHog never sees the address of a person.
+- A send never slows or fails a request: it starts after the answer, it waits 2 seconds at most,
+  and a failure is one line in the log of the worker. Nothing is queued or sent again.
+- A deleted account is deleted in PostHog too, with its events, when the Cloud has the personal
+  key of PostHog that can delete persons (`FRUITBACK_POSTHOG_PERSONAL_KEY`). Without that key, the
+  events stay in PostHog for the time the project of PostHog keeps them; the ones sent without the
+  consent name nobody.
+- The key of the project of PostHog is public: `GET /analytics` gives it to a browser of the Cloud,
+  and answers `404` elsewhere. No build of the console or of the landing carries it.
 
 ### What the extension declares to Firefox (FRU-333)
 

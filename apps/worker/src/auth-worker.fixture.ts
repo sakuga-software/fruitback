@@ -4,7 +4,8 @@ import { createPostgresAccountStore } from './accounts-postgres.ts';
 import { handleRequest } from './app.ts';
 import { type Auth, authOptions, startAuth } from './auth.ts';
 import { AUTH_CONFIG, AUTH_SECRET, CONSOLE_URL, PUBLIC_URL, make } from './auth.fixture.ts';
-import type { WorkerEnv } from './env.ts';
+import { type WorkerEnv, readConfig } from './env.ts';
+import { createFunnel, funnelOn } from './analytics.ts';
 import { type Kv, createMemoryKv } from './kv.ts';
 import { createPostgresKv } from './kv-postgres.ts';
 import type { MailMessage, Mailer } from './mail.ts';
@@ -72,10 +73,26 @@ export async function workerOf(
     signUp?: SignUp;
     /** Changes the options of better-auth before it is built: a control takes a check out. */
     changed?: (options: BetterAuthOptions) => BetterAuthOptions;
+    /**
+     * What the funnel sends to PostHog with (FRU-755). The funnel is the one of `env`, as a worker
+     * builds it: off without `FRUITBACK_POSTHOG_KEY`, and away from the Cloud. Absent: a `fetch` that
+     * throws, so a test that did not ask for PostHog never reaches one.
+     */
+    posthog?: typeof fetch;
   } = {},
 ) {
   await make(database);
   const accounts = createPostgresAccountStore(database);
+  const env = envWith({ ...(more.trackIp === true ? { FRUITBACK_AUTH_TRACK_IP: '1' } : {}), ...more.env });
+  const config = readConfig(env);
+  const funnel = createFunnel(config.ok ? funnelOn(config.config) : undefined, {
+    accounts,
+    http:
+      more.posthog ??
+      (async () => {
+        throw new Error('this test did not expect PostHog');
+      }),
+  });
   const sessions = createPostgresSessionStore(database);
   const connectStore = createPostgresConnectStore(database);
   const instanceAdmin = createPostgresInstanceAdmin(database);
@@ -91,11 +108,11 @@ export async function workerOf(
     sessions,
     more.limits ?? createPostgresKv(database),
     accounts,
+    funnel,
   );
   const auth: Auth = await startAuth(more.changed === undefined ? options : more.changed(options));
   const mail = inbox();
   const kv: Kv = createMemoryKv();
-  const env = envWith({ ...(more.trackIp === true ? { FRUITBACK_AUTH_TRACK_IP: '1' } : {}), ...more.env });
   const received: string[] = [];
   let ip = 0;
 
@@ -126,6 +143,7 @@ export async function workerOf(
         mailer: mail,
         kv,
         auth,
+        funnel,
       },
     );
   };
@@ -158,6 +176,7 @@ export async function workerOf(
     mail,
     kv,
     env,
+    funnel,
     received,
     call,
     lastToken,

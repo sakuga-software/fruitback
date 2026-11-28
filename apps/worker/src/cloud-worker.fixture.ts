@@ -5,6 +5,11 @@ import { handleRequest } from './app.ts';
 import { authConfigOf, authOptions, startAuth } from './auth.ts';
 import { type WorkerEnv, readConfig } from './env.ts';
 import { firstAdminLines } from './first-admin.ts';
+import { FUNNEL_OFF, createFunnel } from './analytics.ts';
+
+/** The key and the host of the PostHog of a process of this file (FRU-755): no project has them. */
+export const TEST_POSTHOG_KEY = 'phc_test_key_of_no_project';
+export const TEST_POSTHOG_HOST = 'https://posthog.test';
 import { createMemoryKv } from './kv.ts';
 import { createPostgresNoteIndex } from './notes-index-postgres.ts';
 import { createPostgresInstanceAdmin } from './instance-admin-postgres.ts';
@@ -35,6 +40,11 @@ export async function cloudWorker(options: {
    * it: the Notes screen reads its list (FRU-723). Without it, the list answers `404`.
    */
   index?: boolean;
+  /**
+   * `true`: the funnel of the Cloud is on (FRU-755), and sends to a PostHog of this process, which
+   * keeps each body it takes: `/__test/posthog` answers them. No request leaves the machine.
+   */
+  posthog?: boolean;
 }) {
   // From the data folder of `initdb` on disk: each spec starts a worker, and `initdb` costs 1.5 to
   // 2.5 s of CPU each time on a loaded machine (measured). The first worker writes the file.
@@ -62,11 +72,26 @@ export async function cloudWorker(options: {
   const connectStore = createPostgresConnectStore(database);
   const instanceAdmin = createPostgresInstanceAdmin(database);
   const noteIndex = options.index === true ? createPostgresNoteIndex(database) : undefined;
+  const posthog: unknown[] = [];
+  const funnel =
+    options.posthog === true
+      ? createFunnel(
+          { key: TEST_POSTHOG_KEY, host: TEST_POSTHOG_HOST },
+          {
+            accounts,
+            http: async (_url, init) => {
+              posthog.push(JSON.parse(String(init?.body)));
+
+              return new Response('{"status":"Ok"}');
+            },
+          },
+        )
+      : FUNNEL_OFF;
   const auth =
     settings === undefined
       ? undefined
       : await startAuth(
-          await authOptions(settings, await database.pool(), sessions, createPostgresKv(database), accounts),
+          await authOptions(settings, await database.pool(), sessions, createPostgresKv(database), accounts, funnel),
         );
   const kv = createMemoryKv();
   const sent: MailMessage[] = [];
@@ -77,6 +102,8 @@ export async function cloudWorker(options: {
     sent,
     /** Every request the worker answered: its path, and whether it had a token or a cookie. */
     received,
+    /** Every body the PostHog of this process took (FRU-755), in order. Empty without `posthog`. */
+    posthog,
     handle(request: Request): Promise<Response> {
       received.push({
         method: request.method,
@@ -95,6 +122,7 @@ export async function cloudWorker(options: {
           ? {}
           : { mailer: { send: async (message: MailMessage) => void sent.push(message) } }),
         kv,
+        funnel,
         ...(auth === undefined ? {} : { auth }),
         ...(noteIndex === undefined ? {} : { noteIndex }),
       });
@@ -166,8 +194,13 @@ if (process.argv[1] === import.meta.filename) {
 
       return;
     }
-    if (path === '/__test/sent' || path === '/__test/received') {
-      const body = JSON.stringify(path === '/__test/sent' ? worker.sent : worker.received);
+    const kept: Record<string, unknown[]> = {
+      '/__test/sent': worker.sent,
+      '/__test/received': worker.received,
+      '/__test/posthog': worker.posthog,
+    };
+    if (Object.hasOwn(kept, path)) {
+      const body = JSON.stringify(kept[path]);
       outgoing.writeHead(200, { 'Content-Type': 'application/json' }).end(body);
 
       return;

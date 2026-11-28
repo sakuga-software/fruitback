@@ -25,6 +25,8 @@ import { checkRateLimit } from './rate-limit.ts';
 import { KvError } from './kv.ts';
 import { type Channel, type NoteIndex } from './notes-index.ts';
 import { seeSite } from './site-seen.ts';
+import { ANALYTICS_PATH, analyticsAnswer, funnelOf } from './analytics.ts';
+import { countingFirstNotes } from './first-note.ts';
 import { sessionStillValid } from './session-check.ts';
 import { ATTACHMENTS_PATH } from './attachments.ts';
 import { handleAttachment } from './attachment-routes.ts';
@@ -363,7 +365,11 @@ async function routed(
     consoleRoute ? consoleCors(request, served) : extension();
   // FRU-467: the routes of OAuth take no cookie, and a client in a page reads them (RFC 8414, 7591).
   const oauthRoute = isOAuthRoute(pathname);
-  const routeCors = (): Promise<CorsDecision> | CorsDecision => (oauthRoute ? openCors(request) : chosen());
+  // FRU-755: the key of the funnel is read by the landing and the console, with no cookie. It is
+  // public, and the same for every caller.
+  const analyticsRoute = pathname === ANALYTICS_PATH;
+  const routeCors = (): Promise<CorsDecision> | CorsDecision =>
+    oauthRoute || analyticsRoute ? openCors(request) : chosen();
   let cors: CorsDecision;
   try {
     cors = pairing ? { allowed: true, headers: {} } : await routeCors();
@@ -392,7 +398,13 @@ async function routed(
   // An unknown path costs quota too now, which is the right answer for something being probed.
   const kv = context.kv ?? kvFor(served);
   // FRU-237: the notes of the sites of the accounts are indexed, in the database of the accounts.
-  const noteIndex = accounts === undefined ? undefined : (context.noteIndex ?? noteIndexFor(served));
+  // FRU-755: the funnel of the Cloud. Off without a key, away from the Cloud, and without accounts.
+  const funnel = funnelOf(context, served, accounts);
+  // FRU-755: the index writes the date of the first note of a site, the step `first_note`.
+  const noteIndex =
+    accounts === undefined
+      ? undefined
+      : countingFirstNotes(context.noteIndex ?? noteIndexFor(served), accounts, funnel);
   // FRU-704: the versions of the notes, on a site that keeps every version.
   const noteVersions = accounts === undefined ? undefined : (context.noteVersions ?? noteVersionsFor(served));
   // FRU-604: who to tell when a note is done, and what writes to them. Nothing without accounts.
@@ -423,6 +435,8 @@ async function routed(
   if (!allowed) {
     return json(429, { error: 'rate-limited' }, cors.headers);
   }
+
+  if (analyticsRoute) return analyticsAnswer(request, funnel, cors.headers);
 
   if (oauthRoute) {
     const issuer = issuerOf(served.publicUrl);
@@ -659,15 +673,24 @@ async function routed(
     ...(accounts === undefined
       ? {}
       : {
-          pageRead: (each: Request, policy: ClientPolicy, site: string, origins: readonly string[]) => {
+          pageRead: (
+            each: Request,
+            policy: ClientPolicy,
+            site: string,
+            workspace: string,
+            origins: readonly string[],
+          ) => {
             const token = readBearerToken(each.headers.get('Authorization'));
+            const way = token === undefined ? 'script' : 'extension';
 
             return seeSite(
               accounts,
               site,
-              token === undefined ? 'script' : 'extension',
+              way,
               () => readBy(each, policy, origins, token),
               Date.now(),
+              // FRU-755: the first date of a way on the site is the step `widget_first_seen`.
+              () => funnel.step({ event: 'widget_first_seen', workspace, way }),
             );
           },
         }),

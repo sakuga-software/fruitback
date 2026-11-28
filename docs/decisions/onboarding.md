@@ -411,7 +411,10 @@ this section.
 
 ### What exists today
 
-Measured on `main` at `581d4f86`.
+Measured on `main` at `581d4f86`. Since FRU-755, the worker sends the five steps of the server
+(`analytics.ts`), keeps the answer of a person on their account (`POST /console/me/analytics-consent`),
+and answers `GET /analytics` on the Cloud; the browser loads nothing of PostHog until FRU-758 and
+FRU-756. The list below is the state before.
 
 - **No analytics, no `/metrics`, no telemetry of a third party.** better-auth's telemetry is forced
   off (`auth.ts`), and `BETTER_AUTH_TELEMETRY` is refused at boot (`env.ts`). The worker logs no

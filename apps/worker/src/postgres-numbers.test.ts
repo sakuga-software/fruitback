@@ -287,6 +287,7 @@ it('knows the sixty-eight BIGINT columns of the worker, and that better-auth has
     'site_shares.created_at',
     'sites.created_at',
     'sites.extension_seen_at',
+    'sites.first_note_at',
     'sites.script_seen_at',
     'workspace_logos.updated_at',
     'workspace_suspensions.since',
@@ -332,7 +333,7 @@ for (const { label, open, skip } of [
         }
       }
 
-      assert.equal(nullable.length, 25);
+      assert.equal(nullable.length, 26);
       assert.deepEqual(wrong, []);
     });
 

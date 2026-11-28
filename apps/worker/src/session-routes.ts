@@ -9,6 +9,7 @@ import { type WorkerConfig, hasSessions } from './env.ts';
 import type { Kv } from './kv.ts';
 import type { NoteIndex } from './notes-index.ts';
 import { pairPage, pairsByCode } from './pair-page.ts';
+import { funnelOf } from './analytics.ts';
 import type { RequestContext, Served } from './request-context.ts';
 import {
   type SessionIdentity,
@@ -83,7 +84,12 @@ export async function handleSessionRoutes(request: Request, pathname: string, se
     if (pathname === SESSION_SITES_PATH && accounts !== undefined && served.identitySecret !== undefined) {
       // FRU-255: the write reads the session again in the store, through `sessionWrites`, the
       // check of every route that writes for an extension.
-      const writes = { kv, session: () => sessionWrites(request, served, context) };
+      const writes = {
+        kv,
+        session: () => sessionWrites(request, served, context),
+        // FRU-755: the step `site_added` of the funnel, on the Cloud with a key only.
+        funnel: funnelOf(context, served, accounts),
+      };
 
       return await handleSessionSites(
         request,
