@@ -13,6 +13,11 @@ export const LINEAR_FAKE_GRAPHQL = 'https://api.linear.app/graphql';
 /** The address `fileUpload` gives for the bytes. It is https, because `linear.ts` refuses another scheme. */
 export const LINEAR_FAKE_STORAGE = 'https://storage.linear.fake';
 export const LINEAR_FAKE_TEAM = 'team_bench';
+/** The organization of the fake: the callback of an OAuth connection refuses a viewer with no id. */
+export const LINEAR_FAKE_ORGANIZATION = 'org_bench';
+/** The routes of the OAuth of Linear that the worker calls (FRU-752): `linear-oauth.ts`. */
+export const LINEAR_FAKE_TOKEN = 'https://api.linear.app/oauth/token';
+export const LINEAR_FAKE_REVOKE = 'https://api.linear.app/oauth/revoke';
 
 export type FakeFile = { uploadUrl: string; assetUrl: string; name: string; type: string; size: number };
 export type FakePut = { url: string; type: string; bytes: number; sha256: string };
@@ -54,6 +59,7 @@ export function createLinearFake(): LinearFake {
   const puts: FakePut[] = [];
   const attachments: FakeAttachment[] = [];
   const labels = new Map<string, string>();
+  let granted = 0;
 
   const graphql = (query: string, variables: Record<string, unknown>): unknown => {
     const operation = /Fruitback\w+/.exec(query)?.[0] ?? 'unknown';
@@ -139,7 +145,7 @@ export function createLinearFake(): LinearFake {
         return { attachmentCreate: { success: true } };
       }
       case 'FruitbackViewer':
-        return { viewer: { name: 'Bench' }, organization: { name: 'Bench' } };
+        return { viewer: { name: 'Bench' }, organization: { id: LINEAR_FAKE_ORGANIZATION, name: 'Bench' } };
       case 'FruitbackTeams':
       case 'FruitbackPlaces': {
         // A search, or the ids of the places of a site (FRU-501), as Linear filters them.
@@ -177,6 +183,29 @@ export function createLinearFake(): LinearFake {
 
         return Promise.resolve(Response.json(body));
       }
+      if (url === LINEAR_FAKE_TOKEN && init?.method === 'POST') {
+        // A code of the consent, or a refresh, gives a new pair of tokens; the code is not checked
+        // further, since the consent page of a test is the test's own.
+        const form = new URLSearchParams(String(init.body));
+        const grant = form.get('grant_type');
+        const usable =
+          (grant === 'authorization_code' && form.get('code') && form.get('code_verifier')) ||
+          (grant === 'refresh_token' && form.get('refresh_token'));
+        if (!usable) return Promise.resolve(Response.json({ error: 'invalid_grant' }, { status: 400 }));
+        granted += 1;
+
+        return Promise.resolve(
+          Response.json({
+            access_token: `lin_oauth_fake_${granted}`,
+            refresh_token: `lin_refresh_fake_${granted}`,
+            token_type: 'Bearer',
+            expires_in: 86_399,
+            scope: 'read,write',
+          }),
+        );
+      }
+      if (url === LINEAR_FAKE_REVOKE && init?.method === 'POST')
+        return Promise.resolve(new Response(null, { status: 200 }));
       if (url.startsWith(`${LINEAR_FAKE_STORAGE}/put/`) && init?.method === 'PUT') {
         return (async () => {
           const bytes = new Uint8Array(await new Response(init.body).arrayBuffer());

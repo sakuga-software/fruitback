@@ -3,7 +3,15 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, it } from 'vitest';
 import { noteFixture } from '@fruitback/shared/note.fixture';
 import { createLinearStore } from './linear.ts';
-import { LINEAR_FAKE_TEAM, createLinearFake, installLinearFake } from './linear-fake.fixture.ts';
+import {
+  LINEAR_FAKE_GRAPHQL,
+  LINEAR_FAKE_ORGANIZATION,
+  LINEAR_FAKE_REVOKE,
+  LINEAR_FAKE_TEAM,
+  LINEAR_FAKE_TOKEN,
+  createLinearFake,
+  installLinearFake,
+} from './linear-fake.fixture.ts';
 
 /**
  * The fake Linear of the bench of the extension (FRU-426). The bench says « the tracker received
@@ -52,6 +60,40 @@ describe('the fake Linear of the bench (FRU-426)', () => {
       read[0]?.attachments?.map((file) => file.name),
       ['area.png'],
     );
+  });
+
+  it('answers the OAuth of a connection: a pair of tokens for a code, and an organization with its id (FRU-752)', async () => {
+    const fake = createLinearFake();
+    const token = (form: Record<string, string>) =>
+      fake.answer(LINEAR_FAKE_TOKEN, { method: 'POST', body: new URLSearchParams(form).toString() });
+
+    const granted = await token({ grant_type: 'authorization_code', code: 'a-code', code_verifier: 'a-verifier' });
+    assert.equal(granted?.status, 200);
+    assert.deepEqual(await granted?.json(), {
+      access_token: 'lin_oauth_fake_1',
+      refresh_token: 'lin_refresh_fake_1',
+      token_type: 'Bearer',
+      expires_in: 86_399,
+      scope: 'read,write',
+    });
+    const refreshed = await token({ grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_1' });
+    assert.equal(
+      ((await refreshed?.json()) as { access_token?: string } | undefined)?.access_token,
+      'lin_oauth_fake_2',
+    );
+    // The control: a code with no verifier of PKCE, as Linear answers it.
+    const refused = await token({ grant_type: 'authorization_code', code: 'a-code' });
+    assert.equal(refused?.status, 400);
+    assert.deepEqual(await refused?.json(), { error: 'invalid_grant' });
+    assert.equal((await fake.answer(LINEAR_FAKE_REVOKE, { method: 'POST', body: '' }))?.status, 200);
+
+    const viewer = await fake.answer(LINEAR_FAKE_GRAPHQL, {
+      method: 'POST',
+      body: JSON.stringify({ query: 'query FruitbackViewer { viewer { name } organization { id name } }' }),
+    });
+    assert.deepEqual(await viewer?.json(), {
+      data: { viewer: { name: 'Bench' }, organization: { id: LINEAR_FAKE_ORGANIZATION, name: 'Bench' } },
+    });
   });
 
   it('leaves every request that is not for Linear to the network', () => {

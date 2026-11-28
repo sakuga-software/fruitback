@@ -6,6 +6,7 @@ import { authConfigOf, authOptions, startAuth } from './auth.ts';
 import { type WorkerEnv, readConfig } from './env.ts';
 import { firstAdminLines } from './first-admin.ts';
 import { createMemoryKv } from './kv.ts';
+import { createLinearFake, installLinearFake } from './linear-fake.fixture.ts';
 import { createPostgresNoteIndex } from './notes-index-postgres.ts';
 import { createPostgresInstanceAdmin } from './instance-admin-postgres.ts';
 import { createPostgresKv } from './kv-postgres.ts';
@@ -22,7 +23,8 @@ import { createPostgresConnectStore, createPostgresSessionStore } from './sessio
  * `CLOUD_WORKER` as JSON): Playwright compiles a spec as CommonJS and cannot import the worker, which
  * is ES modules. The spec starts this file, and hands it each request the console sends to the
  * address of the worker. `/__test/sent` and `/__test/received` answer what a test reads: the mail,
- * and the requests. `/__test/crowd` fills a workspace with members and invitations (FRU-496). It
+ * and the requests. `/__test/crowd` fills a workspace with members and invitations (FRU-496).
+ * `/__test/tracker` answers what the fake Linear received, with the option `linear` (FRU-752). It
  * imports nothing of vitest.
  */
 export async function cloudWorker(options: {
@@ -35,6 +37,12 @@ export async function cloudWorker(options: {
    * it: the Notes screen reads its list (FRU-723). Without it, the list answers `404`.
    */
   index?: boolean;
+  /**
+   * `true`: a Linear that the workspace can connect by OAuth (FRU-752), the fake of the bench in
+   * front of the `fetch` of this process, so no request reaches Linear. The consent page of Linear is
+   * the test's own: it sends the browser back to the callback with a code.
+   */
+  linear?: boolean;
 }) {
   // From the data folder of `initdb` on disk: each spec starts a worker, and `initdb` costs 1.5 to
   // 2.5 s of CPU each time on a loaded machine (measured). The first worker writes the file.
@@ -53,6 +61,13 @@ export async function cloudWorker(options: {
     FRUITBACK_AUTH_SECRET: 'a-secret-of-better-auth-for-a-browser-test',
     // As on the Cloud: the specs sign several people in.
     FRUITBACK_SIGN_UP: 'anyone',
+    ...(options.linear === true
+      ? {
+          // A connector keeps its token sealed with this key; neither value is a secret of anybody.
+          FRUITBACK_SECRETS_KEY: 'a-secrets-key-of-a-browser-test-only!!',
+          FRUITBACK_LINEAR_OAUTH: 'a-client-of-a-test:a-secret-of-a-test',
+        }
+      : {}),
   };
   const config = readConfig(env);
   if (!config.ok) throw new Error(`The worker of a test is misconfigured: ${config.missing.join(', ')}`);
@@ -69,6 +84,8 @@ export async function cloudWorker(options: {
           await authOptions(settings, await database.pool(), sessions, createPostgresKv(database), accounts),
         );
   const kv = createMemoryKv();
+  const linear = options.linear === true ? createLinearFake() : undefined;
+  if (linear !== undefined) installLinearFake(linear);
   const sent: MailMessage[] = [];
   const received: { method: string; path: string; authorization: boolean; cookie: boolean }[] = [];
 
@@ -77,6 +94,8 @@ export async function cloudWorker(options: {
     sent,
     /** Every request the worker answered: its path, and whether it had a token or a cookie. */
     received,
+    /** What the fake Linear received: the issues above all. Empty without the option `linear`. */
+    tracker: () => linear?.received() ?? { issues: [], uploads: [], puts: [], attachments: [] },
     handle(request: Request): Promise<Response> {
       received.push({
         method: request.method,
@@ -163,6 +182,11 @@ if (process.argv[1] === import.meta.filename) {
         Number(asked.get('invitations') ?? 0),
       );
       outgoing.writeHead(204).end();
+
+      return;
+    }
+    if (path === '/__test/tracker') {
+      outgoing.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(worker.tracker()));
 
       return;
     }
