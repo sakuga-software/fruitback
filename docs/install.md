@@ -213,7 +213,11 @@ import { init, type FruitbackTransport } from 'fruitback';
 // The extension puts this on the page. It is not part of the package, so your project declares it.
 declare global {
   interface Window {
-    fruitbackExtension?: { version: number; transport: FruitbackTransport };
+    fruitbackExtension?: {
+      version: number;
+      transport: FruitbackTransport;
+      openSidebar?: () => Promise<boolean>;
+    };
   }
 }
 
@@ -238,6 +242,9 @@ const sync = () => {
     clientId: 'site_…',
     // Every call goes through the extension, which attaches the reviewer's session.
     transport: extension.transport,
+    // The button that shows every note opens the side panel of the extension. When the panel does
+    // not open, the widget opens its own list. An older extension has no `openSidebar`.
+    ...(extension.openSidebar === undefined ? {} : { openSidebar: extension.openSidebar }),
   });
 };
 
@@ -249,6 +256,11 @@ Both halves are needed: the event for a page that loaded before the extension an
 call for one that loaded after. The **same event fires when the extension withdraws**, so `sync`
 reads the property rather than assuming an arrival, and it is written so a second announcement
 cannot mount a second widget.
+
+`openSidebar` opens the side panel of the browser only in the click of the person, at most once in
+2 s for a tab. When the panel is refused or says nothing for 3 s, the widget opens its own list. See
+[the threat model](https://github.com/sakuga-software/fruitback/blob/main/SECURITY.md#the-side-panel-of-the-browser-fru-296)
+for what this gives a script of your site.
 
 The reviewer then turns your origin on in the extension's popup, in « Team » mode, and pairs with
 the worker, from the console. Until they do, the extension relays nothing: see

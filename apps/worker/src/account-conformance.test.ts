@@ -517,8 +517,24 @@ const VIOLATIONS: Violation<AccountStore>[] = [
     breaks: 'keeps the settings of a connector, set from its own workspace only',
     by: 'keeps the switch and loses the exceptions',
     replace: {
-      from: '.set({ settings: JSON.stringify(settings) })',
-      to: '.set({ settings: JSON.stringify({ ...settings, stages: {} }) })',
+      from: 'const next = applySettingsPatch(storedSettingsOf(row.settings), patch);',
+      to: 'const next = applySettingsPatch(storedSettingsOf(row.settings), { ...patch, stages: {} });',
+    },
+  },
+  {
+    breaks: 'keeps the settings of a connector, set from its own workspace only',
+    by: 'writes the save alone, and loses the fields it did not name',
+    replace: {
+      from: 'const next = applySettingsPatch(storedSettingsOf(row.settings), patch);',
+      to: 'const next = applySettingsPatch({}, patch);',
+    },
+  },
+  {
+    breaks: 'keeps the settings of a connector, set from its own workspace only',
+    by: 'keeps no refusal of the tracker',
+    replace: {
+      from: 'const next = noteRefusal(storedSettingsOf(row.settings), place, setting, cause, now);',
+      to: 'const next = storedSettingsOf(row.settings);',
     },
   },
   {

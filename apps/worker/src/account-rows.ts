@@ -35,6 +35,7 @@ import {
   DEFAULT_CONNECTOR_SETTINGS,
   readConnectorSettings,
 } from './accounts.ts';
+import { destinationSettingsOf } from './destination-settings.ts';
 
 /**
  * A row of the accounts as the worker reads it, whatever database answered it (FRU-141).
@@ -201,7 +202,7 @@ export function connectorSettingsOf(value: unknown): ConnectorSettings {
   } catch {
     parsed = undefined;
   }
-  if (typeof parsed !== 'object' || parsed === null) return DEFAULT_CONNECTOR_SETTINGS;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return DEFAULT_CONNECTOR_SETTINGS;
   const { showComments, stages } = parsed as Record<string, unknown>;
   // Entry by entry: one entry that is not an exception does not take the others with it.
   const entries = typeof stages === 'object' && stages !== null ? Object.entries(stages) : [];
@@ -209,7 +210,12 @@ export function connectorSettingsOf(value: unknown): ConnectorSettings {
     entries.filter(([state, stage]) => readConnectorSettings({ stages: { [state]: stage } }) !== undefined),
   ) as ConnectorSettings['stages'];
 
-  return { showComments: typeof showComments === 'boolean' ? showComments : true, stages: kept };
+  return {
+    showComments: typeof showComments === 'boolean' ? showComments : true,
+    stages: kept,
+    // FRU-743: each field of a destination on its own, as the exceptions above.
+    ...destinationSettingsOf(parsed as Record<string, unknown>),
+  };
 }
 
 export function connectorOf(row: Record<string, unknown> | undefined): Connector | undefined {

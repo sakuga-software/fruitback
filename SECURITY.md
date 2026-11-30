@@ -1673,6 +1673,31 @@ sets the list in the console, and a note goes to the first place unless a member
   list is short. A place that cannot be read answers `502` for the page, like one connector that
   cannot be used.
 
+### The settings of a destination (FRU-743)
+
+The settings of a destination say what a note becomes when it arrives at a place of a tracker. They
+are kept in `connectors.settings`, the JSON of the connector, so every site that sends to one place
+shares them. `docs/decisions/worker.md`, « The settings of a destination », is the model.
+
+- Only an owner or an admin of the workspace of the connector writes them, or reads them alone:
+  `GET` and `POST /console/workspaces/<id>/connectors/<connector>/settings`, for every kind
+  (`manage-workspace`). A member or a guest gets `403`. A connector of another workspace answers
+  `404`, as one that does not exist.
+- A kind takes only the settings of its `capabilities`: what its tool takes and this worker applies.
+  Any other setting is refused with `400 setting-not-taken` and its name, and nothing is written. A
+  value that is not a setting is refused with `400 invalid-settings`, the whole request with it.
+- A save is a patch. The worker merges it into the stored JSON in one transaction that holds the row
+  of the connector. A field that the save does not name stays, and so does a field that only a
+  later worker knows. Two saves wait for each other, and neither takes away what the other wrote.
+- `refused` is written by the worker only. It keeps, by place, the setting that the tracker refused
+  when an issue was created, the cause the tracker wrote (300 characters at most), the first moment
+  and the count of issues. A request that names `refused` is refused whole with `400
+  invalid-settings`. A save from the panel of a place (`place` in the body) ends the refusal of that
+  place, and of no other.
+- The settings, `refused` with them, are in the list of the connectors, which every person who sees
+  the tracker reads (`see-tracker`). The cause is the words of the tracker about one setting of the
+  workspace: no key, no note, no person.
+
 ### A domain a workspace proves it owns, to cover its previews (FRU-103)
 
 A wildcard in team mode lends the reviewer's session to every page it covers, and nothing in a
@@ -3219,6 +3244,16 @@ Chrome, `sidebar_action` on Firefox. It is a page of the extension, `sidepanel.h
   test:`is carried only while the window holds the activation of a gesture (review of #648)`). It
   gains nothing: the panel is a page of the extension that reads nothing of the site, and the answer
   says only whether it opened. A page where Fruitback is not on cannot reach the bridge.
+- And from the button of the widget that a site in team mode embeds itself. In team mode the
+  extension puts `openSidebar` on `window.fruitbackExtension`, beside the transport, and the site
+  passes it to `init`. It posts the same `open-panel-request` on the same bridge, so the same
+  conditions bound it: a gesture of the person, read in the isolated world, once in 2 s per tab, and
+  the widget opens its own list when the answer is `false` or does not come in 3 s. A script of the
+  site can call it whenever it wants. It gets nothing that it could not post on the bridge before:
+  the panel may open in the seconds after a click or a key of the person on the page, and the answer
+  says only whether it opened (`e2e/extension-site-panel.spec.ts` calls it from a timer of the page,
+  after the activation expired, and the panel stays closed). The global is there only on an origin
+  the reviewer turned on in team mode, and it goes away when they turn it off.
 - « Hide Fruitback on this page » of the settings of the widget: the widget posts
   `hide-request` on the bridge, which carries no field, and the bridge writes its own origin in
   `hiddenOrigins` of the local storage. A script of a site the reviewer turned on can post that request

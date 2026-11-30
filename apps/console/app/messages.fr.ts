@@ -1357,6 +1357,29 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'Since {when}, the tracker refuses this place, and the notes of this site do not leave: the team or the project is gone, or the project moved to another team. Add the right place, make it the default, then remove this one.':
     'Depuis {when}, l’outil de suivi refuse cet endroit, et les notes de ce site ne partent plus : l’équipe ou le projet n’existe plus, ou le projet a changé d’équipe. Ajoutez le bon endroit, faites-en l’endroit par défaut, puis retirez celui-ci.',
   'Destinations of {site}': 'Destinations de {site}',
+  // FRU-743: the panel « Settings » of a place, in the words of `design/destination-settings/`.
+  'Default settings': 'Réglages par défaut',
+  '1 setting': '1 réglage',
+  '{count} settings': '{count} réglages',
+  'Settings of {place}': 'Réglages de {place}',
+  'Action required': 'Action requise',
+  'Shared by every site that sends to {place}. A site that wants other settings sends to another team or project.':
+    'Partagés par tous les sites qui envoient à {place}. Un site qui veut d’autres réglages envoie à une autre équipe ou un autre projet.',
+  'A change applies to the notes that come after it. The issues already sent do not change.':
+    'Un changement vaut pour les notes qui viennent après. Les tickets déjà envoyés ne changent pas.',
+  Replies: 'Réponses',
+  'For every place of this connector.': 'Pour tous les lieux de ce connecteur.',
+  'These settings did not change. Try again.': 'Ces réglages n’ont pas changé. Réessayez.',
+  '{tool} refused {setting}': '{tool} a refusé {setting}',
+  'Since {when}, one issue arrived without it. Change it, then save.':
+    'Depuis le {when}, un ticket est arrivé sans ce réglage. Changez-le, puis enregistrez.',
+  'Since {when}, {count} issues arrived without it. Change it, then save.':
+    'Depuis le {when}, {count} tickets sont arrivés sans ce réglage. Changez-le, puis enregistrez.',
+  'the status of arrival': 'le statut d’arrivée',
+  'the assignee': 'l’assigné',
+  'the labels': 'les labels',
+  'the priority': 'la priorité',
+  'the milestone': 'le jalon',
   'Add a destination': 'Ajouter une destination',
   '(opens in a new tab)': '(s’ouvre dans un nouvel onglet)',
   'The connectors of this workspace did not load.': 'Les connecteurs de cet espace de travail ne se sont pas chargés.',
