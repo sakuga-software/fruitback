@@ -9,7 +9,7 @@ import { SCREEN_INSET, ScreenHead } from '../parts/screen-head';
 import { msg, t } from '../i18n';
 import { problemOf, writeProblemOf } from '../problems';
 import { useLocale } from '../use-locale';
-import { AddLinear, AddRest, AddRoutine } from '../parts/connector-add';
+import { AddCursor, AddLinear, AddRest, AddRoutine } from '../parts/connector-add';
 import { GITHUB_RETURNS, LINEAR_RETURNS } from '../parts/connector-returns';
 import { GithubPanel } from '../parts/connector-github';
 import { LinearPanel } from '../parts/connector-linear';
@@ -19,7 +19,7 @@ import { RestPanel } from '../parts/connector-rest';
 import { AddPlugin, PLUGIN_RETURNS, PluginPanel, leaveForPlugin, pluginSentence } from '../parts/connector-plugin';
 import { trackerOf } from '../trackers/index.ts';
 import { PLUGIN_KINDS, type PluginKind, isPluginKind } from '../trackers/plugin.ts';
-import { RoutinePanel } from '../parts/connector-routine';
+import { CursorPanel, RoutinePanel } from '../parts/connector-routine';
 import { NoCodeRecipes } from '../parts/agent-recipes';
 import type { LogoKind } from '../connector-logo-kinds.ts';
 import { ADD_TITLE, Catalogue, type Entry, type Offer } from '../parts/connector-catalogue';
@@ -51,6 +51,7 @@ const PANELS: Record<Connector['kind'], (props: PanelProps) => ReactNode> = {
   rest: RestPanel,
   github: GithubPanel,
   'claude-routine': RoutinePanel,
+  'cursor-agent': CursorPanel,
   ...(Object.fromEntries(PLUGIN_KINDS.map((kind) => [kind, PluginPanel])) as Record<
     PluginKind,
     (props: PanelProps) => ReactNode
@@ -337,6 +338,7 @@ export default function Connectors() {
         : { state: 'unset', why: t('The operator of this Fruitback has not set up the GitHub App.') };
     if (kind === 'rest') return { state: 'connect', primary: () => setAdding('rest') };
     if (kind === 'claude-routine') return { state: 'connect', primary: () => setAdding('claude-routine') };
+    if (kind === 'cursor-agent') return { state: 'connect', primary: () => setAdding('cursor-agent') };
     if (!isPluginKind(kind)) return { state: 'soon' };
     const tracker = trackerOf(kind);
     const offer = plugins.find((each) => each.kind === kind);
@@ -367,6 +369,7 @@ export default function Connectors() {
   const formOf = (kind: LogoKind): ReactNode => {
     if (kind === 'linear') return <AddLinear key="form" base={base} onDone={added} />;
     if (kind === 'claude-routine') return <AddRoutine key="form" base={base} onDone={added} />;
+    if (kind === 'cursor-agent') return <AddCursor key="form" base={base} onDone={added} />;
     if (kind === 'rest')
       return (
         <AddRest

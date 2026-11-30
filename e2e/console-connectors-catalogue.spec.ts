@@ -41,7 +41,7 @@ test('the catalogue: a tile for each tracker, its logo, one line, and its state'
   const worker = await workerWith(page);
   worker.connectors = [ADDRESS];
   await open(page);
-  await expect(tiles(page)).toHaveCount(12);
+  await expect(tiles(page)).toHaveCount(13);
   for (const [index, [name, kind]] of NEW_FIRST.entries()) {
     const each = tiles(page).nth(index);
     await expect(each, name).toHaveAttribute('data-source', name);
@@ -185,7 +185,7 @@ test('the new kinds are a group at the top of the catalogue, under « New in Fru
   // A workspace that has connected a routine: the kind is not new to it, and is in its place again.
   worker.connectors = [LINEAR, ADDRESS, ROUTINE];
   await open(page);
-  await expect(tiles(page)).toHaveCount(12);
+  await expect(tiles(page)).toHaveCount(13);
   await expect(newsTitle(page)).toHaveCount(0);
   await expect.poll(() => names(page)).toEqual(CATALOGUE.map(([name]) => name));
   await expect(routine.getByRole('button', { name: 'Add another Claude Code routine (1 connected)' })).toBeVisible();
@@ -197,7 +197,7 @@ test('the new kinds are a group at the top of the catalogue, under « New in Fru
   await expect(news(page).getByRole('listitem')).toHaveCount(1);
   await page.clock.setFixedTime(new Date('2027-01-25T00:00:00Z'));
   await open(page);
-  await expect(tiles(page)).toHaveCount(12);
+  await expect(tiles(page)).toHaveCount(13);
   await expect(newsTitle(page)).toHaveCount(0);
   await expect.poll(() => names(page)).toEqual(CATALOGUE.map(([name]) => name));
 });
@@ -247,7 +247,7 @@ for (const locale of ['en', 'fr'] as const) {
     for (const width of [1440, 834, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await open(page);
-      await expect(items).toHaveCount(12);
+      await expect(items).toHaveCount(13);
       // The name of each tile is the element that holds its words alone. Cut: wider or higher than its
       // box, which hides the rest.
       const found = await items.evaluateAll((tiles) =>
@@ -264,7 +264,7 @@ for (const locale of ['en', 'fr'] as const) {
             : '';
         }),
       );
-      expect(found, `the names found at ${width} px`).toHaveLength(12);
+      expect(found, `the names found at ${width} px`).toHaveLength(13);
       const cut = found.filter((each) => each !== '');
       expect.soft(cut, `the names cut at ${width} px`).toEqual([]);
       const widths = await items.evaluateAll((each) => each.map((item) => item.getBoundingClientRect().width));
@@ -296,7 +296,7 @@ test('the catalogue searches its tiles, and shows one kind at a time', async ({ 
   await group.getByRole('button', { name: 'Developers' }).click();
   await expect.poll(names).toEqual(['Webhook', 'REST API']);
   await group.getByRole('button', { name: 'Agents' }).click();
-  await expect.poll(names).toEqual(['Claude Code routine']);
+  await expect.poll(names).toEqual(['Claude Code routine', 'Cursor agent']);
   await group.getByRole('button', { name: 'Trackers' }).click();
   await expect(tiles(page)).toHaveCount(9);
   await expect(group.getByRole('button', { name: 'Trackers' })).toHaveAttribute('aria-pressed', 'true');
@@ -414,7 +414,7 @@ test('the catalogue waits for the list of the connectors, and its buttons do not
   await expect(connect).toHaveCount(0);
 
   release();
-  await expect(tiles(page)).toHaveCount(12);
+  await expect(tiles(page)).toHaveCount(13);
   await expect(rows(page)).toHaveCount(0);
   const before = await connect.boundingBox();
   await page.mouse.move(before!.x + before!.width / 2, before!.y + before!.height / 2);
@@ -488,7 +488,7 @@ test('a member reads the connectors and the catalogue, and changes nothing', asy
   worker.connectors = [];
   await open(page);
   await expect(page.getByText('An owner or an admin adds a connector')).toBeVisible();
-  await expect(tiles(page)).toHaveCount(12);
+  await expect(tiles(page)).toHaveCount(13);
   // No button that does nothing: the line above says who adds one.
   await expect(catalogue(page).getByRole('button', { name: /^Connect/ })).toHaveCount(0);
   worker.connectors = [LINEAR, ADDRESS];

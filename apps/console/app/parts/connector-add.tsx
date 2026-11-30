@@ -2,7 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { type Connector, call } from '../api';
 import { msg, t } from '../i18n';
 import { copyText, writeProblemOf } from '../problems';
-import { Button, Field, LinkButton, Problem } from '../ui';
+import { Button, Field, LinkButton, Problem, Toggle } from '../ui';
 import { useLocale } from '../use-locale';
 import { KEY_PROBLEMS } from './connector-parts';
 
@@ -231,6 +231,100 @@ export function AddRoutine({ base, onDone }: { base: string; onDone: (connector:
       {problem === undefined ? null : <Problem>{t(problem)}</Problem>}
       <div className="flex flex-wrap items-center gap-x-[16px] gap-y-[8px]">
         <Button type="submit" size="panel" disabled={busy || url.trim() === '' || token.trim() === ''}>
+          {busy ? t('Checking…') : t('Connect')}
+        </Button>
+        <LinkButton onClick={() => onDone(undefined)}>{t('Cancel')}</LinkButton>
+      </div>
+    </form>
+  );
+}
+
+/** What a refused Cursor agent means for the person, and what to do (FRU-596). */
+const CURSOR_PROBLEMS: Record<string, string> = {
+  'invalid-api-key': msg('This is not an API key of Cursor. Make one in the dashboard of Cursor, and paste it whole.'),
+  'invalid-repository': msg(
+    'This is not the address of a repository. Use its https:// address, with its owner and its name: https://github.com/acme/shop.',
+  ),
+  'invalid-starting-ref': msg(
+    'This is not the name of a branch or of a commit. Leave it empty to start from the default branch.',
+  ),
+  'connectors-unavailable': msg('This Fruitback cannot keep a key yet. Its operator must set FRUITBACK_SECRETS_KEY.'),
+  forbidden: msg('Only an owner or an admin of the workspace adds a connector.'),
+};
+
+/**
+ * A Cursor Cloud Agent (FRU-596): an API key of Cursor, the repository and its branch, typed once and
+ * sent once. The worker keeps the key encrypted and never answers it. Nothing is asked of Cursor here:
+ * a call would start an agent, so the first call of a trigger says whether the key works.
+ */
+export function AddCursor({ base, onDone }: { base: string; onDone: (connector: Connector | undefined) => void }) {
+  useLocale();
+  const [apiKey, setApiKey] = useState('');
+  const [repository, setRepository] = useState('');
+  const [startingRef, setStartingRef] = useState('');
+  const [reply, setReply] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | undefined>();
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setProblem(undefined);
+    const added = await call<Connector>('POST', `${base}/connectors`, {
+      kind: 'cursor-agent',
+      apiKey,
+      repository,
+      startingRef,
+      reply,
+    });
+    setBusy(false);
+    if (added.ok) return onDone(added.data);
+    setProblem(
+      CURSOR_PROBLEMS[added.error] ??
+        writeProblemOf(added, msg('The Cursor agent could not be kept just now. Try again.')),
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="flex max-w-[520px] flex-col gap-[12px]" data-add-cursor>
+      <Field
+        label={t('API key')}
+        type="password"
+        autoComplete="off"
+        value={apiKey}
+        onChange={(event) => setApiKey(event.target.value)}
+        hint={t(
+          'A key of a user, or of a service account that may start agents, in the dashboard of Cursor. Fruitback keeps it encrypted, and sends it to api.cursor.com only.',
+        )}
+      />
+      <Field
+        label={t('Repository')}
+        type="url"
+        autoComplete="off"
+        placeholder="https://github.com/acme/shop"
+        value={repository}
+        onChange={(event) => setRepository(event.target.value)}
+        hint={t('The account of the key must read it. The agent opens a pull request there.')}
+      />
+      <Field
+        label={t('Branch to start from (optional)')}
+        autoComplete="off"
+        placeholder="main"
+        value={startingRef}
+        onChange={(event) => setStartingRef(event.target.value)}
+        hint={t('Empty: the default branch of the repository.')}
+      />
+      <Toggle
+        label={t('Reply on the notes')}
+        hint={t(
+          'The agent may answer in the thread of each note it was started for, as « Cursor agent ». It reads no other note.',
+        )}
+        value={reply}
+        onChange={setReply}
+      />
+      {problem === undefined ? null : <Problem>{t(problem)}</Problem>}
+      <div className="flex flex-wrap items-center gap-x-[16px] gap-y-[8px]">
+        <Button type="submit" size="panel" disabled={busy || apiKey.trim() === '' || repository.trim() === ''}>
           {busy ? t('Checking…') : t('Connect')}
         </Button>
         <LinkButton onClick={() => onDone(undefined)}>{t('Cancel')}</LinkButton>
