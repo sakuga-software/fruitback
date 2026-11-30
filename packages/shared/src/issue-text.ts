@@ -52,11 +52,12 @@ export function detailShown(details: IssueText['details'], line: DetailLine): bo
  * Whatever stands in double braces, spaces around it allowed. `{{#if note}}` is one variable that does
  * not exist, so a condition or a loop is refused by its name, never written as text.
  */
+// The group always takes part in a match: `match[1]` is a string, empty at the least.
 const VARIABLE = /\{\{([^{}]*)\}\}/g;
 
 /** The names a template uses, in order, each once. */
 export function templateVariables(template: string): string[] {
-  return [...new Set([...template.matchAll(VARIABLE)].map((match) => (match[1] ?? '').trim()))];
+  return [...new Set([...template.matchAll(VARIABLE)].map((match) => (match[1] as string).trim()))];
 }
 
 /** Why a template is refused, or `undefined`: it is one. */
@@ -90,7 +91,7 @@ export function checkTemplate(template: string, maxLength: number): TemplateProb
 export function renderTemplate(template: string, values: Readonly<Partial<Record<TemplateVariable, string>>>): string {
   const lines: string[] = [];
   for (const line of template.replace(/\r\n?/g, '\n').split('\n')) {
-    const names = [...line.matchAll(VARIABLE)].map((match) => (match[1] ?? '').trim());
+    const names = [...line.matchAll(VARIABLE)].map((match) => (match[1] as string).trim());
     const value = (name: string): string =>
       (TEMPLATE_VARIABLES as readonly string[]).includes(name) ? (values[name as TemplateVariable] ?? '') : '';
     if (names.length > 0 && names.every((name) => value(name).trim() === '')) continue;
