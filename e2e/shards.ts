@@ -46,11 +46,18 @@ export function partSeconds(files: readonly string[], seconds: (file: string) =>
 }
 
 /**
- * The files of `files` that `durations` does not measure. Each one counts as the mean, which is a
- * guess: the suite requires none (`ci-e2e-shards.test.ts`), so a new spec brings its seconds with it.
+ * The files of `files` that `durations` does not measure: no seconds, or seconds that are not a
+ * positive number. No run takes 0 s, so a 0 is a file counted as free, the miscount this guards
+ * against. The suite requires none (`ci-e2e-shards.test.ts`), so a new spec brings its seconds with it.
  */
 export function unmeasured(files: readonly string[], durations: Readonly<Record<string, number>>): string[] {
-  return files.filter((file) => durations[file] === undefined).toSorted();
+  return files
+    .filter((file) => {
+      const seconds = durations[file];
+
+      return seconds === undefined || !Number.isFinite(seconds) || seconds <= 0;
+    })
+    .toSorted();
 }
 
 /**

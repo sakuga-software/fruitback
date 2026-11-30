@@ -87,10 +87,20 @@ describe('the parts of the E2E suite', () => {
   });
 
   it('names each spec file that durations.json does not measure', () => {
-    // The control of the guard above: a planted file with no seconds is named, and only it.
-    assert.deepEqual(unmeasured(['b.spec.ts', 'a.spec.ts', 'c.spec.ts'], { 'a.spec.ts': 12, 'c.spec.ts': 0 }), [
+    // The control of the guard above: a planted file with no seconds is named, and only it. A file
+    // written as 0, below 0 or not a number is not measured either: it would count as free (#1018).
+    assert.deepEqual(unmeasured(['b.spec.ts', 'a.spec.ts', 'c.spec.ts'], { 'a.spec.ts': 12, 'c.spec.ts': 0.1 }), [
       'b.spec.ts',
     ]);
+    assert.deepEqual(
+      unmeasured(['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts'], {
+        'a.spec.ts': 0,
+        'b.spec.ts': -3,
+        'c.spec.ts': Number.NaN,
+        'd.spec.ts': 4,
+      }),
+      ['a.spec.ts', 'b.spec.ts', 'c.spec.ts'],
+    );
     assert.deepEqual(unmeasured(['z.spec.ts', 'y.spec.ts'], {}), ['y.spec.ts', 'z.spec.ts']);
     assert.deepEqual(unmeasured([], { 'a.spec.ts': 1 }), []);
   });
