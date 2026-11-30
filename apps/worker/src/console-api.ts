@@ -2,6 +2,7 @@ import { handleHeld } from './console-held.ts';
 import type { HeldNote, HeldNotes } from './held-notes.ts';
 import type { NoteVersions } from './note-versions.ts';
 import type { DeletedNotes } from './deleted-notes.ts';
+import type { PlaceSite } from './oauth-flow.ts';
 import type { HeldSent } from './feedback-routes.ts';
 import type { NoteIssue } from '@fruitback/shared';
 import type { DoneNoticeSeams } from './done-notices.ts';
@@ -121,6 +122,8 @@ export type ConsoleApiContext = {
   done?: DoneNoticeSeams;
   /** FRU-704: the notes of visitors that wait for a member. Absent: the queue is empty. */
   heldNotes?: HeldNotes;
+  /** FRU-705: whether this worker confirms the address of a visitor (it sends e-mail and signs the link). */
+  confirmsEmail?: boolean;
   /** FRU-704: sends a note a member approved to its place. Absent: an approval answers `502`. */
   sendHeld?: (held: HeldNote) => Promise<HeldSent>;
   /** FRU-704: the versions of the notes. Absent: the page of a note shows none. */
@@ -289,6 +292,8 @@ type SiteView = {
   visitorIdentity: VisitorIdentity;
   /** FRU-706: whether the site has a key its backend signs visitors with. Never the key. */
   identityKey: IdentityKeyState;
+  /** FRU-705: whether this worker can ask a visitor for a confirmed address: it sends e-mail. */
+  confirmedEmail: 'available' | 'unavailable';
   destination?: Destination;
   destinations?: Destination[];
 };
@@ -299,7 +304,7 @@ type SiteView = {
  * `destination` is the first of `destinations`: where a note goes when nobody chose. It stays for a
  * console that knows one destination for a site.
  */
-function siteView(site: Site, seesTracker: boolean, keeps: boolean): SiteView {
+function siteView(site: Site, seesTracker: boolean, keeps: boolean, mails = false): SiteView {
   const [first] = site.destinations;
 
   return {
@@ -317,6 +322,7 @@ function siteView(site: Site, seesTracker: boolean, keeps: boolean): SiteView {
     visitorIdentity: site.visitorIdentity,
     // WARNING: a state, never `site.identityKey`, which is the sealed key.
     identityKey: identityKeyState(site, keeps),
+    confirmedEmail: mails ? 'available' : 'unavailable',
     ...(seesTracker && first !== undefined ? { destination: first, destinations: site.destinations } : {}),
   };
 }
@@ -420,6 +426,20 @@ export async function placeOf(
   if (kept === undefined) throw new UnknownPlace();
 
   return kept;
+}
+
+/**
+ * How a connection that step 3 of the setup started becomes the destination of its site (FRU-753):
+ * the place is checked as `placeOf` checks one from the popup, then written as the one destination of
+ * the site, which must be of the workspace. Given to the callbacks of Linear and of the GitHub App.
+ */
+export function placeSiteFor(context: TrackerContext): PlaceSite {
+  return async (workspace, site, connector, teamId) => {
+    const place = await placeOf(context, workspace, { connector, teamId }).catch(() => undefined);
+    if (place === undefined) return false;
+
+    return context.accounts.setDestinations(workspace, site, [place]);
+  };
 }
 
 /**
@@ -963,7 +983,7 @@ export async function handleConsoleApi(
         : [undefined, undefined];
 
     return sites.map((site) => ({
-      ...siteView(site, seesTracker, context.secretsKey !== undefined),
+      ...siteView(site, seesTracker, context.secretsKey !== undefined, context.confirmsEmail === true),
       ...(notes === undefined ? {} : (notes.get(site.id) ?? noNotes())),
       ...(undelivered === undefined ? {} : { undelivered: undelivered.get(site.id) ?? 0 }),
     }));
@@ -1065,6 +1085,10 @@ export async function handleConsoleApi(
       const known = (await context.accounts.sites(workspaceId as string)).find((each) => each.origin === origin);
       if (known?.identityKey === undefined) return json(400, { error: 'identity-key-required' }, headers);
     }
+    // FRU-705: « A confirmed e-mail » takes a worker that sends the link.
+    if (visitorIdentity === 'email' && context.confirmsEmail !== true) {
+      return json(400, { error: 'identity-email-unavailable' }, headers);
+    }
 
     const site = await context.accounts.addSite(workspaceId as string, {
       origin,
@@ -1084,7 +1108,7 @@ export async function handleConsoleApi(
     return json(
       201,
       {
-        ...siteView(site, allowed('see-tracker'), context.secretsKey !== undefined),
+        ...siteView(site, allowed('see-tracker'), context.secretsKey !== undefined, context.confirmsEmail === true),
         ...(context.noteIndex === undefined ? {} : noNotes()),
         ...(context.noteIndex !== undefined && allowed('see-tracker') ? { undelivered: 0 } : {}),
       },

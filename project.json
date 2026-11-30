@@ -6,7 +6,7 @@
       "command": "oxlint . --ignore-path .oxfmtignore"
     },
     "typecheck": {
-      "command": "tsc --noEmit -p e2e/tsconfig.json"
+      "command": "tsc --noEmit -p e2e/tsconfig.json && tsc --noEmit -p tools/ext-e2e/tsconfig.json"
     },
     "format": {
       "command": "oxfmt --check . --ignore-path .gitignore --ignore-path .oxfmtignore"

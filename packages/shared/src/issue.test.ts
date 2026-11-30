@@ -106,6 +106,55 @@ describe('the read envelope (FRU-10, FRU-13)', () => {
     }
   });
 
+  it('reads withdrawable, versionsKept and canSetStatus, and refuses each when it is not true (FRU-605, FRU-704, FRU-718)', () => {
+    const issue = realisticIssue({
+      mine: true,
+      editable: true,
+      withdrawable: true,
+      versionsKept: true,
+      canSetStatus: true,
+    });
+
+    assert.deepEqual(noteIssueSchema.parse(issue), issue);
+    for (const field of ['withdrawable', 'versionsKept', 'canSetStatus']) {
+      for (const value of [false, 'true', 1]) {
+        assert.equal(
+          noteIssueSchema.safeParse({ ...issue, [field]: value }).success,
+          false,
+          `${field}: ${String(value)}`,
+        );
+      }
+    }
+  });
+
+  it('reads the session of an agent, with its https address or without one (FRU-618)', () => {
+    const working = realisticIssue({ agent: { url: 'https://claude.ai/code/session_01AbCd' } });
+    const hidden = realisticIssue({ agent: {} });
+
+    assert.deepEqual(noteIssueSchema.parse(working), working);
+    assert.deepEqual(noteIssueSchema.parse(hidden), hidden, 'a reviewer reads that an agent works, with no address');
+  });
+
+  it('refuses an address of a session that is not one https address and nothing else (FRU-618)', () => {
+    for (const url of [
+      '',
+      'https://',
+      'http://claude.ai/code/session_01AbCd',
+      'javascript:alert(1)//https://claude.ai',
+      ' https://claude.ai/code/session_01AbCd',
+      'https://claude.ai/code/session_01AbCd now',
+      'https://claude.ai/code/session_01AbCd\nhttps://x.test',
+      7,
+    ]) {
+      assert.equal(noteIssueSchema.safeParse(realisticIssue({ agent: { url } })).success, false, JSON.stringify(url));
+    }
+    assert.equal(
+      noteIssueSchema.safeParse(realisticIssue({ agent: 'https://claude.ai' })).success,
+      false,
+      'not an object',
+    );
+  });
+
   it('reads an answer with no URL, as a store with no web interface gives it', () => {
     const { url: _none, ...issue } = realisticIssue();
 
@@ -123,6 +172,21 @@ describe('the read envelope (FRU-10, FRU-13)', () => {
 
     assert.deepEqual(noteCommentSchema.parse(comment), comment);
     assert.equal(noteCommentSchema.safeParse({ ...comment, id: '' }).success, false);
+  });
+
+  it('reads a reply that an agent wrote, and refuses any other author kind (FRU-464)', () => {
+    const reply = {
+      id: 'c_43',
+      body: 'Fixed in the preview.',
+      createdAt: '2026-11-02T09:00:00.000Z',
+      author: 'Fruitback agent',
+      by: 'agent',
+    };
+
+    assert.deepEqual(noteCommentSchema.parse(reply), reply);
+    for (const by of ['', 'person', 'Agent', true]) {
+      assert.equal(noteCommentSchema.safeParse({ ...reply, by }).success, false, JSON.stringify(by));
+    }
   });
 });
 
