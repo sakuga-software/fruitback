@@ -174,7 +174,16 @@ export function WhereNotesGo({
     };
   }, [base, pending?.connector, pending?.kind]);
 
-  if (read === undefined || read === 'failed') return null;
+  if (read === undefined) return null;
+  // A read that failed draws no choice, but a way back that failed still says why (Kentō, finding
+  // 2d7dd9): the person learns that nothing was connected.
+  if (read === 'failed') {
+    return problem === undefined ? null : (
+      <div className="mt-6">
+        <Problem>{t(problem)}</Problem>
+      </div>
+    );
+  }
   const tools: Kind[] = [...(read.linear ? (['linear'] as const) : []), ...(read.github ? (['github'] as const) : [])];
   // Nothing to choose: no tracker to connect in one move, and the notes stay in Fruitback.
   if (tools.length === 0 && read.tasks) return null;
