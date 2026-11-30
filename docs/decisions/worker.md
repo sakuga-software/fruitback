@@ -1954,9 +1954,9 @@ site opened to anyone, a site closed again when a caller names no `writers`, and
   (`note_versions.status`, `0068`). `POST …/notes/<note>/versions/<version>/restore` puts back the text
   (`putTextBack`, the way of an edit, by the member) or the status (with the rights of `POST
   …/notes/<note>/status`), for `see-tracker`; a deletion is undone by `…/restore` of the note.
-  The status goes back with the rights of that route on purpose: the author of the note or a role
-  that manages the sites. A plain member who may not move the status of a visitor's note gets `403
-  not-allowed` from the history too, so the history never opens more than the status route does.
+  A member undoes any action of a visitor (the decision for FRU-707): the status of before that a
+  visitor changed goes back for any role that sees the tracker and reaches the site, even one that
+  does not manage the sites. A guest, who does not see the tracker, gets `403 forbidden`.
 - **A version that did not happen is taken back**: when a member closes the note between the read
   and the write of a visitor's status, the store answers `status-changed`, `withVersion` forgets the
   version it kept, and the history shows nothing the visitor did not do.

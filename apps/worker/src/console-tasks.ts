@@ -408,8 +408,9 @@ async function restoreNote(
  *
  * - **An edit**: the text of before goes back on the note, the way of an edit, with its reply in the
  *   name of the member (`putTextBack`). `409 not-open` on a note done or closed: its status first.
- * - **A status**: the status of before, with the rights of `POST …/notes/<note>/status` (the author of
- *   the note, or a role that manages the sites).
+ * - **A status**: the status of before that a visitor changed, as `POST …/notes/<note>/status` writes
+ *   it. Any role that sees the tracker may: a member undoes any action of a visitor, whether or not
+ *   the role manages the sites (`writeNoteStatus` with `undoesVisitor`).
  * - **A deletion** is undone by « Restore » of the note (`POST …/notes/<note>/restore`): `409
  *   not-restorable` here.
  *
@@ -441,7 +442,7 @@ async function restoreVersion(
     const own = ownKeyOf(version.status);
     if ('error' in own) return json(409, { error: 'not-restorable' }, headers);
 
-    return writeNoteStatus(context, note, own.key, version.status);
+    return writeNoteStatus(context, note, own.key, version.status, version.author.kind === 'visitor');
   }
   if (version.kind !== 'edit') return json(409, { error: 'not-restorable' }, headers);
   // Read now: a person who left the workspace a second ago is refused, as for a reply.
