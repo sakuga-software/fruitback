@@ -1,5 +1,6 @@
 import { type Dispatch, type SetStateAction, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { onceConsented, setupOpened } from '../funnel';
 import { API, type Me, type Site, type Workspace, call, myInvitations, readSite, saveLanguage } from '../api';
 import { adoptLanguage, t } from '../i18n';
 import { adoptAppearance } from '../appearance';
@@ -155,6 +156,10 @@ export default function Setup() {
   // FRU-635: the address of the site that came with the visit, read once: `?site=`, or the one kept
   // in this tab before a sign-in with a provider.
   const [known] = useState(() => setupAddress(search));
+  // FRU-756: where the visit came from, for `setup_opened`: the landing sends `?site=`.
+  const [from] = useState<'landing' | 'direct'>(() => (search.has('site') ? 'landing' : 'direct'));
+  // FRU-756: the setup opened, once per tab, and after « Accept » only: now, or at the « Accept ».
+  useEffect(() => onceConsented(() => setupOpened(from)), [from]);
   const [stage, setStage] = useState<Stage>({ kind: 'loading' });
   // Kept above the stages: « Use another address » gives the form back with the address in it.
   const [email, setEmail] = useState('');

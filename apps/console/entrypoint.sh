@@ -5,7 +5,7 @@
 # starts, and never compiled in. This script writes the two files that hold it:
 #   - /tmp/fruitback/config.js, which the page loads before its bundle (app/instance.ts);
 #   - /tmp/fruitback/console.conf, the server of nginx, whose Content-Security-Policy lets the page
-#     call that worker and no other origin.
+#     call that worker and no other origin, but the host of PostHog on Fruitback Cloud (FRU-756).
 #
 # WARNING: FRUITBACK_API goes into a header and into a script. It is therefore held to the letters
 # of an address before anything is written: a quote, a space or a semicolon would add a source to
@@ -33,9 +33,19 @@ while [ "${API%/}" != "$API" ]; do API="${API%/}"; done
 # The policy names an origin. A source with a path allows that path alone, and the worker has many.
 ORIGIN=$(printf '%s' "$API" | sed -E 's|^(https?://[^/]+).*$|\1|')
 
+# FRU-756: the console of Fruitback Cloud posts the steps of its funnel to PostHog, after the consent of
+# its person. Its policy names that host, and nothing else: FRUITBACK_POSTHOG_HOST, the EU region by
+# default. Any other console calls no host of PostHog, whatever is set.
+ANALYTICS=""
+if [ "$ORIGIN" = "https://api.fruitback.com" ]; then
+  ANALYTICS="${FRUITBACK_POSTHOG_HOST:-https://eu.i.posthog.com}"
+  printf '%s' "$ANALYTICS" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$' ||
+    fail "FRUITBACK_POSTHOG_HOST is not an https:// address with no path."
+fi
+
 mkdir -p /tmp/fruitback
 printf 'globalThis.__FRUITBACK__ = { api: "%s" };\n' "$API" >/tmp/fruitback/config.js
-sed -e "s|__WORKER_ORIGIN__|$ORIGIN|g" -e "s|__LISTEN__|$PORT|g" /etc/fruitback/console.conf.template >/tmp/fruitback/console.conf
+sed -e "s|__WORKER_ORIGIN__|$ORIGIN|g" -e "s|__ANALYTICS_ORIGIN__|$ANALYTICS|g" -e "s|__LISTEN__|$PORT|g" /etc/fruitback/console.conf.template >/tmp/fruitback/console.conf
 
 echo "fruitback-console: serving on port $PORT, for the worker at $API"
 exec "$@"

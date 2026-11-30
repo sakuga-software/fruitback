@@ -10,6 +10,7 @@
 
 import { type Appearance, forgetAppearance } from './appearance.ts';
 import { type Consent, followConsent } from './consent.ts';
+import { followAccount } from './funnel.ts';
 import { locale } from './i18n.ts';
 import type { PluginKind } from './trackers/plugin.ts';
 import { WORKSPACE_SUSPENDED_ERROR } from './problems.ts';
@@ -603,6 +604,8 @@ async function ask<T>(
       lastMe = result.data as Me;
       // FRU-758: the answer of this browser goes to the account when the account holds another one.
       followConsent(lastMe.account, saveConsent);
+      // FRU-756: PostHog learns who the browser is once signed in, after « Accept » only.
+      followAccount(id);
     }
   }
 

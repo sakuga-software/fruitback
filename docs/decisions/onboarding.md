@@ -384,8 +384,10 @@ this section.
   and `privacy.md` says how long PostHog keeps the events.
 - **`docs/privacy.md`, `SECURITY.md` and the CSP change with the code that sends**, never before: a
   page that says what the product does is written when it does it. The CSP of the console of the
-  Cloud allows the host of PostHog in `connect-src`, and the script of PostHog is a chunk of the
-  console, loaded after the consent, not a script of another host.
+  Cloud allows the host of PostHog in `connect-src`, and nothing more. **No code of PostHog runs in
+  the browser** (decided by the orchestrator on 2026-11-30, FRU-756): the console posts each step
+  itself, as the worker does (`apps/console/app/funnel.ts`), after the consent only. The funnel needs
+  steps, not replays nor autocapture; `posthog-js` can come later if those are asked for.
 
 ### The steps
 
@@ -431,9 +433,9 @@ FRU-756. The list below is the state before.
 
 ### Why
 
-- **Why the consent before any script.** A banner that loads PostHog first and asks after has
-  already set its cookie. The script is a chunk that the console imports after « Accept », so a
-  refusal loads nothing.
+- **Why the consent before any step.** A banner that loads PostHog first and asks after has
+  already set its cookie. The console sends nothing and writes no id before « Accept », and a
+  refusal erases the id: there is no script of PostHog to load or to stop.
 - **Why anonymous server events without the consent.** The worker sees the steps that matter most
   (an account, a workspace, a site) whatever the browser chose. An event with a random id used once,
   no profile, no property that names anything, and the address of the worker, is a count and nothing

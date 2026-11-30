@@ -35,6 +35,7 @@
   "console-first-admin.spec.ts": 15.7,
   "console-frame.spec.ts": 30.2,
   "console-front-door.spec.ts": 4.7,
+  "console-funnel.spec.ts": 4.9,
   "console-github.spec.ts": 30.3,
   "console-gitlab.spec.ts": 9.2,
   "console-invitation.spec.ts": 44.1,
