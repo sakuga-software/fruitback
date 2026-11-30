@@ -192,7 +192,8 @@ async function fakeGitlab(tokens: Record<string, Token>) {
         };
         // A value that is no user id is a `400` of the parameters (« REST API troubleshooting »). A user
         // who is not a member is left out of the issue, which is created all the same.
-        if ((asked.assignee_ids ?? []).some((each) => typeof each !== 'number')) {
+        // 404404: a user GitLab refuses as a parameter, for the test of that refusal.
+        if ((asked.assignee_ids ?? []).some((each) => typeof each !== 'number' || each === 404404)) {
           return send(400, { error: 'assignee_ids is invalid' });
         }
         const assignees = (MEMBERS[id] ?? [])
@@ -522,9 +523,21 @@ describe('the GitLab connector against a fake GitLab (FRU-623)', async () => {
     assert.deepEqual(gitlab.issues.get(42)?.at(-1)?.assignees, []);
     assert.deepEqual(refusals, [['42', 'assignee', 'GitLab did not assign the user 9']]);
 
-    // A value GitLab refuses: the same issue again without it.
+    // A value that is no id of a GitLab user is not sent (review of #1030): one issue, unassigned.
+    const posts = () =>
+      gitlab.calls.filter((call) => call.method === 'POST' && call.path === '/api/v4/projects/42/issues').length;
+    const before = posts();
     await store.create(note, client('42'), placed('not-a-number'));
-    assert.equal(gitlab.issues.get(42)?.length, count + 2, 'one more issue, unassigned');
+    assert.equal(posts(), before + 1, 'one creation, with no assignee');
+    const unsent = gitlab.calls.findLast(
+      (call) => call.method === 'POST' && call.path === '/api/v4/projects/42/issues',
+    );
+    assert.equal(JSON.parse(unsent?.body ?? '{}').assignee_ids, undefined);
+    assert.deepEqual(refusals.at(-1), ['42', 'assignee', 'not-a-number is not the id of a GitLab user']);
+
+    // An input GitLab refuses: the same issue again without the assignee.
+    await store.create(note, client('42'), placed('404404'));
+    assert.equal(gitlab.issues.get(42)?.length, count + 3, 'one more issue, unassigned');
     assert.deepEqual(refusals.at(-1), ['42', 'assignee', 'GitLab responded 400']);
   });
 

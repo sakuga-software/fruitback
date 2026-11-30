@@ -902,6 +902,30 @@ describe('the assignee of a github place (FRU-747)', () => {
     assert.deepEqual(github.issues.get('acme/web')?.[0]?.assignees, [{ login: 'bo' }]);
   });
 
+  it('answers 502 and keeps nothing when GitHub does not list the people on save (review of #1030)', async () => {
+    const installations: Record<number, Installation> = {
+      7: { owner: 'acme', repositories: ['web'], assignable: ['ana'] },
+    };
+    const { world, github, githubApp } = await worldWithGithub(installations);
+    const acme = await tenant(world, githubApp, 7, ['acme/web']);
+    // The installation no longer covers the repository: GitHub answers 404 to its token.
+    github.answerWith((each) =>
+      each.path.endsWith('/assignees') ? { status: 404, body: { message: 'Not Found' } } : undefined,
+    );
+    const save = () =>
+      call(world, githubApp, 'POST', `${acme.base}/connectors/${acme.connector.id}/settings`, {
+        token: acme.token,
+        body: { place: 'acme/web', places: { 'acme/web': { assignee: 'ana' } } },
+      });
+
+    assert.equal((await save()).status, 502);
+    assert.equal((await acme.accounts.sealedKey(acme.connector.id))?.settings.places, undefined);
+    assert.equal(await acme.attention(), 'key-lacks-access', 'the connector says it, as for a note');
+    github.answerWith(() => undefined);
+    assert.equal((await save()).status, 200);
+    assert.equal(github.calls.filter((each) => each.path.endsWith('/assignees')).length, 2, 'one list per save');
+  });
+
   it('creates the issue unassigned when GitHub refuses the person, and says « Action required »', async () => {
     const { world, github, githubApp } = await worldWithGithub({
       7: { owner: 'acme', repositories: ['web'], assignable: ['ana'] },

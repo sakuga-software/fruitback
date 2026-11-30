@@ -62,6 +62,9 @@ const SEARCH_MAX_PAGES = 10;
 const LIST_MAX_PAGES = 10;
 const NOTES_AT_ONCE = 4;
 
+/** The id of a GitLab user, as `assignee_ids` takes it. */
+const GITLAB_USER_ID = /^[1-9][0-9]{0,18}$/;
+
 const createdSchema = z.object({
   id: z.number(),
   iid: z.number(),
@@ -264,7 +267,13 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
       // FRU-747: the assignee of the place, the id of a GitLab user. An input GitLab refuses (`400`,
       // `422`) creates the issue again without it, and the destination says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
-      const assignee = place?.settings.assignee;
+      const kept = place?.settings.assignee;
+      // The id of a GitLab user is a number. Any other value is no person GitLab knows: it is not sent,
+      // and the place says so (review of #1030).
+      const assignee = kept !== undefined && GITLAB_USER_ID.test(kept) ? kept : undefined;
+      if (kept !== undefined && assignee === undefined) {
+        await place?.refused('assignee', `${kept} is not the id of a GitLab user`);
+      }
       let sent = false;
       const created = createdSchema.safeParse(
         await createWithSettings(

@@ -515,12 +515,17 @@ export async function handleConnectors(
       if (unknown !== undefined) return json(400, { error: 'unknown-state', state: unknown.state }, headers);
     }
     // FRU-747: the assignee of a place is one of the people the tracker lists for it now, as the panel
-    // offers them. A place no site of the workspace sends to has nobody.
+    // offers them. A place no site of the workspace sends to has nobody. Each team is asked once. A
+    // tracker that does not answer throws its `StoreError`: the save is `502`, and keeps nothing.
+    const listed = new Map<string, Promise<TrackerPerson[] | undefined>>();
     for (const [place, settings] of Object.entries(read.patch.places ?? {})) {
       const assignee = settings?.assignee;
       if (assignee === undefined) continue;
       const sent = await sentPlace(context.accounts, workspaceId as string, id, place);
-      const people = sent === undefined ? [] : await peopleOf(context, id, kept, sent.teamId);
+      if (sent !== undefined && !listed.has(sent.teamId)) {
+        listed.set(sent.teamId, peopleOf(context, id, kept, sent.teamId));
+      }
+      const people = sent === undefined ? [] : await listed.get(sent.teamId);
       if (people === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
       if (!people.some((person) => person.id === assignee)) {
         return json(400, { error: 'unknown-assignee', assignee }, headers);
