@@ -47,13 +47,14 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
  */
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
-  // FRU-745: the status of arrival of a Linear place.
+  // FRU-745: the status of arrival of a Linear place. FRU-746: of a Jira project (a transition after
+  // the create), a ClickUp list (a status) and an Asana project (a section).
   linear: ['replies', 'state', 'template', 'details'],
   github: ['template', 'details'],
   gitlab: ['template', 'details'],
-  jira: ['template', 'details'],
-  clickup: ['template', 'details'],
-  asana: ['template', 'details'],
+  jira: ['state', 'template', 'details'],
+  clickup: ['state', 'template', 'details'],
+  asana: ['state', 'template', 'details'],
   slack: ['template', 'details'],
   rest: [],
   'claude-routine': [],
@@ -128,6 +129,34 @@ export function placeKey(teamId: string | undefined, projectId: string | undefin
   if (teamId === undefined) return undefined;
 
   return projectId === undefined ? teamId : `${teamId}/${projectId}`;
+}
+
+/**
+ * The settings of the place a note goes to, and how to say that the tracker refused one of them
+ * (FRU-746). A store of a plugin reads them from the policy that `withSettings` (`connectors.ts`)
+ * gives. `refused` never rejects: the issue is made already, and a refusal that is not kept is said
+ * in the log only.
+ */
+export function atPlace(
+  client: { teamId?: string; projectId?: string } | undefined,
+  policy: {
+    places?: Readonly<Record<string, PlaceSettings>>;
+    settingRefused?: (place: string, setting: PlaceSetting, cause: string) => Promise<void>;
+  },
+): { settings: PlaceSettings; refused: (setting: PlaceSetting, cause: string) => Promise<void> } {
+  const key = placeKey(client?.teamId, client?.projectId);
+  const settings = key === undefined ? undefined : policy.places?.[key];
+  const told = policy.settingRefused;
+
+  return {
+    settings: settings ?? {},
+    refused: async (setting, cause) => {
+      if (key === undefined || told === undefined) return;
+      await told(key, setting, cause).catch((failure: unknown) => {
+        console.error('[fruitback] the refusal of a setting was not kept', failure);
+      });
+    },
+  };
 }
 
 /** What a save asks. `null` takes a field away. `place`: the panel of this place saved, and its refusal goes. */

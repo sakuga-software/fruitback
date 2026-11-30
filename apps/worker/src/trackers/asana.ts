@@ -12,6 +12,7 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
+import { atPlace } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import { type FilesAnswer, type NoteStore, StoreError, type TrackerState } from '../store.ts';
 import {
@@ -80,6 +81,21 @@ function bearerOf(credential: Awaited<ReturnType<TrackerAccess['credential']>>):
 }
 
 /**
+ * Asana answered a status that is no refusal of the token or the project. `said`: the words of its
+ * answer (`errors[].message`), for the cause of a setting it refused (FRU-746).
+ */
+export class AsanaAnswered extends StoreError {
+  readonly status: number;
+  readonly said: string | undefined;
+
+  constructor(status: number, said: string | undefined) {
+    super(`Asana responded ${status}`);
+    this.status = status;
+    this.said = said;
+  }
+}
+
+/**
  * A call to Asana. `401` is a token that Asana refuses. `403` is a refusal of rights, and so is a
  * `404` on a project (`project: true`): Asana answers it for a project the token cannot see. `402`
  * is a feature of a paid plan, a refusal too. Anything else is an Asana that is down.
@@ -105,7 +121,15 @@ async function call(
   if (response.status === 402 || response.status === 403 || (project && response.status === 404)) {
     throw new TrackerKeyForbidden(`Asana responded ${response.status} for this project`);
   }
-  if (!response.ok) throw new StoreError(`Asana responded ${response.status}`);
+  if (!response.ok) {
+    const said = z
+      .object({ errors: z.array(z.object({ message: z.string().min(1) })).min(1) })
+      .safeParse(await response.json().catch(() => undefined));
+    throw new AsanaAnswered(
+      response.status,
+      said.success ? said.data.errors.map((each) => each.message).join(' ') : undefined,
+    );
+  }
   const body = (await response.json().catch(() => undefined)) as { data?: unknown } | undefined;
   if (body === undefined || !('data' in body)) throw new StoreError('Asana answered no data');
 
@@ -281,8 +305,10 @@ function createAsanaStore(
     async create(note: Note, client: ClientConfig | undefined, policy, files = []) {
       const project = await projectOf(access, client?.teamId);
       const tag = await tagOf(access, project.workspace.gid, pageTag(project.gid, note.page.url, note.client?.id));
-      const created = z.object({ data: z.object({ gid: z.string(), permalink_url: z.string().optional() }) }).safeParse(
-        await asana(
+      // FRU-746: the section of arrival. A task that names a section joins the project through it.
+      const place = atPlace(client, policy);
+      const post = async (section: string | undefined) =>
+        asana(
           access,
           '/tasks?opt_fields=permalink_url',
           {
@@ -295,14 +321,33 @@ function createAsanaStore(
                   ...policy.issueText,
                   ...(policy.locale === undefined ? {} : { locale: policy.locale }),
                 }),
-                projects: [project.gid],
+                ...(section === undefined
+                  ? { projects: [project.gid] }
+                  : { memberships: [{ project: project.gid, section }] }),
                 tags: [tag],
               },
             }),
           },
-          { project: true },
-        ),
-      );
+          // With a section, a `404` may be the section's: the task without it tells them apart.
+          { project: section === undefined },
+        );
+      let answer: unknown;
+      const section = place.settings.state;
+      if (section === undefined) answer = await post(undefined);
+      else {
+        try {
+          answer = await post(section);
+        } catch (error) {
+          // Asana refused the task with the section: the same task without it tells the section from
+          // the project. It is created: the section was refused. It is refused too: the project is.
+          if (!(error instanceof AsanaAnswered) || (error.status !== 400 && error.status !== 404)) throw error;
+          answer = await post(undefined);
+          await place.refused('state', error.said === undefined ? error.message : `${error.message}: ${error.said}`);
+        }
+      }
+      const created = z
+        .object({ data: z.object({ gid: z.string(), permalink_url: z.string().optional() }) })
+        .safeParse(answer);
       if (!created.success) throw new StoreError('Asana returned no task');
       const gid = created.data.data.gid;
       const issue = {

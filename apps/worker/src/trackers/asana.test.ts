@@ -416,4 +416,103 @@ describe('a workspace connects Asana (FRU-626)', () => {
       extra: {},
     });
   });
+
+  it('offers the sections of a project as places to arrive in, never « Completed » (FRU-746)', async () => {
+    const { env, asana } = await envWith({ FRUITBACK_ASANA_OAUTH: undefined } as Partial<WorkerEnv>);
+    const { token, workspace, site, base } = await acme(env);
+    assert.equal(
+      (await callOn(env, 'POST', `${base}/connectors`, { token, body: { kind: 'asana', token: PERSONAL } })).status,
+      201,
+    );
+    const [connector] = await env.accounts.connectors(workspace.id);
+    const id = connector?.id as string;
+    const set = await callOn(env, 'POST', `${base}/sites/${site.id}/destination`, {
+      token,
+      body: { connector: id, teamId: PROJECT },
+    });
+    assert.equal(set.status, 200, await set.clone().text());
+
+    const states = await callOn(env, 'GET', `${base}/connectors/${id}/states`, { token });
+    assert.equal(states.status, 200, await states.clone().text());
+    assert.deepEqual(
+      ((await states.json()) as { states: { id: string; teamId: string }[] }).states.map((each) => each.id),
+      ['1300000000000001', '1300000000000002'],
+    );
+    const save = (section: string) =>
+      callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+        token,
+        body: { place: PROJECT, places: { [PROJECT]: { state: section } } },
+      });
+    const done = await save(COMPLETED);
+    assert.equal(done.status, 400);
+    assert.deepEqual(await done.json(), { error: 'unknown-state', state: COMPLETED });
+    assert.equal((await save('1300000000000002')).status, 200);
+
+    const written = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
+    assert.equal(written.status, 201, await written.clone().text());
+    assert.equal(asana.state.tasks[0]?.section.name, 'Doing');
+  });
+});
+
+describe('the section a task arrives in, set on its project (FRU-746)', () => {
+  /** The policy of a project whose section of arrival is `section`, and the refusals the store said. */
+  function policyWith(section: string) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { [PROJECT]: { state: section } },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('creates the task in the section chosen for its project', async () => {
+    const asana = fakeAsana();
+    const store = plugin.store(accessTo(asana), { connector: 'con_1' });
+    const { policy, refused } = policyWith('1300000000000002');
+    await store.create(note(), { teamId: PROJECT }, policy);
+
+    assert.equal(asana.state.tasks[0]?.project, PROJECT);
+    assert.deepEqual(asana.state.tasks[0]?.section, { gid: '1300000000000002', name: 'Doing' });
+    assert.deepEqual(refused, []);
+  });
+
+  it('creates the task in the first section when Asana refuses the one chosen, with the words of Asana', async () => {
+    const asana = fakeAsana();
+    const store = plugin.store(accessTo(asana), { connector: 'con_1' });
+    const { policy, refused } = policyWith('1300000000000099');
+    const created = await store.create(note(), { teamId: PROJECT }, policy);
+
+    assert.equal(created.id, asana.state.tasks[0]?.gid, 'the note is not lost for a setting');
+    assert.equal(asana.state.tasks.length, 1);
+    assert.deepEqual(asana.state.tasks[0]?.section, { gid: '1300000000000001', name: 'To do' });
+    assert.deepEqual(refused, [
+      {
+        place: PROJECT,
+        setting: 'state',
+        cause: 'Asana responded 400: memberships[0].section: Not a recognized ID: 1300000000000099',
+      },
+    ]);
+  });
+
+  it('blames no section for a project Asana no longer shows: the note fails as before', async () => {
+    const asana = fakeAsana();
+    const { policy, refused } = policyWith('1300000000000002');
+    // The project is hidden between the read of the project and the create: both creates answer 404.
+    const hidden: typeof asana.http = async (input, init) =>
+      init?.method === 'POST' && new URL(String(input)).pathname === '/api/1.0/tasks'
+        ? Response.json({ errors: [{ message: 'project: Unknown object' }] }, { status: 404 })
+        : asana.http(input, init);
+
+    await assert.rejects(
+      plugin
+        .store({ ...accessTo(asana), http: hidden }, { connector: 'con_1' })
+        .create(note(), { teamId: PROJECT }, policy),
+      TrackerKeyForbidden,
+    );
+    assert.deepEqual(refused, []);
+  });
 });

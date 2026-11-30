@@ -431,4 +431,136 @@ describe('a workspace connects ClickUp (FRU-625)', () => {
       extra: {},
     });
   });
+
+  it('keeps a status of arrival of a list it reads now, creates the task in it, and says one that left (FRU-746)', async () => {
+    const { env, clickup } = await envWith({ FRUITBACK_CLICKUP_OAUTH: undefined } as Partial<WorkerEnv>);
+    const { token, workspace, site, base } = await acme(env);
+    assert.equal(
+      (await callOn(env, 'POST', `${base}/connectors`, { token, body: { kind: 'clickup', token: PERSONAL } })).status,
+      201,
+    );
+    const [connector] = await env.accounts.connectors(workspace.id);
+    const id = connector?.id as string;
+    const set = await callOn(env, 'POST', `${base}/sites/${site.id}/destination`, {
+      token,
+      body: { connector: id, teamId: '124' },
+    });
+    assert.equal(set.status, 200, await set.clone().text());
+    const settings = await callOn(env, 'GET', `${base}/connectors/${id}/settings`, { token });
+    assert.deepEqual(((await settings.json()) as { capabilities: string[] }).capabilities, [
+      'state',
+      'template',
+      'details',
+    ]);
+
+    // The statuses of the list the site sends to, each with its stage, and none of a list nobody sends to.
+    const states = await callOn(env, 'GET', `${base}/connectors/${id}/states?place=124`, { token });
+    assert.equal(states.status, 200, await states.clone().text());
+    assert.deepEqual(
+      ((await states.json()) as { states: { id: string; teamId: string; stage: string }[] }).states.map(
+        ({ id: state, teamId, stage }) => ({ state, teamId, stage }),
+      ),
+      [
+        { state: 'to do', teamId: '124', stage: 'new' },
+        { state: 'in progress', teamId: '124', stage: 'progress' },
+        { state: 'complete', teamId: '124', stage: 'done' },
+      ],
+    );
+    const elsewhere = await callOn(env, 'GET', `${base}/connectors/${id}/states?place=125`, { token });
+    assert.deepEqual(((await elsewhere.json()) as { states: unknown[] }).states, []);
+
+    // A status the list does not have is refused, and nothing is kept.
+    const save = (state: string) =>
+      callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+        token,
+        body: { place: '124', places: { '124': { state } } },
+      });
+    const unknown = await save('in review');
+    assert.equal(unknown.status, 400);
+    assert.deepEqual(await unknown.json(), { error: 'unknown-state', state: 'in review' });
+    assert.equal((await env.accounts.sealedKey(id))?.settings.places, undefined);
+    assert.equal((await save('in progress')).status, 200);
+
+    const written = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
+    assert.equal(written.status, 201, await written.clone().text());
+    assert.deepEqual(clickup.state.tasks[0]?.status, { status: 'in progress', type: 'custom' });
+
+    // The status leaves the list in ClickUp: the next note arrives in the first one, and the place says so.
+    clickup.state.statuses = clickup.state.statuses.filter((each) => each.status !== 'in progress');
+    const again = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
+    assert.equal(again.status, 201, 'the note is not lost for a setting');
+    assert.deepEqual(clickup.state.tasks[1]?.status, { status: 'to do', type: 'open' });
+    const refused = (await env.accounts.sealedKey(id))?.settings.refused?.['124'];
+    assert.deepEqual(
+      { ...refused, since: undefined },
+      { setting: 'state', cause: 'This status is no longer in the list', since: undefined, count: 1 },
+    );
+  });
+});
+
+describe('the status a task arrives in, set on its list (FRU-746)', () => {
+  /** The policy of a list whose status of arrival is `state`, and the refusals the store said. */
+  function policyWith(state: string) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { '124': { state } },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('creates the task in the status chosen for its list, by the name the list gives it', async () => {
+    const clickup = fakeClickup();
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+    const { policy, refused } = policyWith('in progress');
+    await store.create(note(), { teamId: '124' }, policy);
+
+    assert.deepEqual(clickup.state.tasks[0]?.status, { status: 'in progress', type: 'custom' });
+    assert.deepEqual(refused, []);
+  });
+
+  it('creates the task in the first status when the status left the list, and says so', async () => {
+    const clickup = fakeClickup();
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+    const { policy, refused } = policyWith('in review');
+    const created = await store.create(note(), { teamId: '124' }, policy);
+
+    assert.equal(created.identifier, '#86abc1', 'the note is not lost for a setting');
+    assert.deepEqual(clickup.state.tasks[0]?.status, { status: 'to do', type: 'open' });
+    assert.deepEqual(refused, [{ place: '124', setting: 'state', cause: 'This status is no longer in the list' }]);
+  });
+
+  it('creates the task again without the status when ClickUp refuses it, with the words of ClickUp', async () => {
+    const clickup = fakeClickup();
+    clickup.state.refusedStatuses.add('in progress');
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+    const { policy, refused } = policyWith('in progress');
+    await store.create(note(), { teamId: '124' }, policy);
+
+    assert.equal(clickup.state.tasks.length, 1, 'one task: the refused create made none');
+    assert.deepEqual(clickup.state.tasks[0]?.status, { status: 'to do', type: 'open' });
+    assert.deepEqual(refused, [{ place: '124', setting: 'state', cause: 'ClickUp responded 400: Status not found' }]);
+  });
+
+  it('blames no status for a ClickUp that is down: the note fails as before', async () => {
+    const clickup = fakeClickup();
+    const { policy, refused } = policyWith('in progress');
+    // Every create answers 500: the list, not the status.
+    const down: typeof clickup.http = async (input, init) =>
+      init?.method === 'POST' && String(input).endsWith('/task')
+        ? Response.json({ err: 'Internal error' }, { status: 500 })
+        : clickup.http(input, init);
+    const reached = { ...accessTo(clickup), http: down };
+
+    await assert.rejects(
+      plugin.store(reached, { connector: 'con_1' }).create(note(), { teamId: '124' }, policy),
+      ClickupAnswered,
+    );
+    assert.deepEqual(refused, []);
+    assert.equal(clickup.state.tasks.length, 0);
+  });
 });

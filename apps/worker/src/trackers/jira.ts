@@ -11,6 +11,7 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
+import { type PlaceSetting, atPlace } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import type { FilesAnswer } from '../store.ts';
 import { type NoteStore, StoreError, type TrackerState } from '../store.ts';
@@ -120,6 +121,34 @@ function sitesOf(extra: Readonly<Record<string, string>>): Site[] {
   }
 }
 
+/** Jira answered a status that is no refusal of the token or the place. `said`: the words of its answer. */
+export class JiraAnswered extends StoreError {
+  readonly status: number;
+  readonly said: string | undefined;
+
+  constructor(status: number, said: string | undefined) {
+    super(`Jira responded ${status}`);
+    this.status = status;
+    this.said = said;
+  }
+}
+
+/** The words of an error of Jira (`errorMessages`, then `errors` by field), or `undefined`. */
+async function wordsOf(response: Response): Promise<string | undefined> {
+  const read = z
+    .object({ errorMessages: z.array(z.string()).optional(), errors: z.record(z.string(), z.string()).optional() })
+    .safeParse(await response.json().catch(() => undefined));
+  if (!read.success) return undefined;
+  const words = [...(read.data.errorMessages ?? []), ...Object.values(read.data.errors ?? {})].join(' ').trim();
+
+  return words === '' ? undefined : words;
+}
+
+/** The cause of a refusal, as « Action required » shows it: the words of Jira when it gave some. */
+function causeOf(error: StoreError): string {
+  return error instanceof JiraAnswered && error.said !== undefined ? `${error.message}: ${error.said}` : error.message;
+}
+
 /**
  * A call to Jira with the token of the connector. A refusal is said as one, anything else is a Jira
  * that is down.
@@ -151,7 +180,7 @@ async function jira(
   if (response.status === 403 || (project && response.status === 404)) {
     throw new TrackerKeyForbidden(`Jira responded ${response.status} for this place`);
   }
-  if (!response.ok) throw new StoreError(`Jira responded ${response.status}`);
+  if (!response.ok) throw new JiraAnswered(response.status, await wordsOf(response));
   if (response.status === 204) return undefined;
 
   return response.json().catch(() => {
@@ -285,6 +314,48 @@ async function sendFiles(
   return { sent, lost, waiting: [] };
 }
 
+const movesSchema = z.object({
+  fields: z.object({ status: z.object({ id: z.string(), name: z.string() }) }),
+  transitions: z.array(z.object({ id: z.string(), to: z.object({ id: z.string() }) })),
+});
+
+/**
+ * FRU-746: the status of arrival. Jira creates an issue in the first status of its workflow, and
+ * another status is a transition, made right after the create. A status that no transition leads to,
+ * or a transition that Jira refuses, leaves the issue where it is: it is made already, so the note is
+ * kept, and the destination says « Action required » with the cause.
+ */
+async function moveTo(
+  access: TrackerAccess,
+  site: Site,
+  key: string,
+  status: string,
+  refused: (setting: PlaceSetting, cause: string) => Promise<void>,
+): Promise<void> {
+  try {
+    const read = movesSchema.safeParse(
+      await jira(access, `/ex/jira/${site.id}/rest/api/3/issue/${key}?fields=status&expand=transitions`),
+    );
+    if (!read.success) throw new StoreError('Jira returned no transitions');
+    // The first status of the workflow needs no move.
+    if (read.data.fields.status.id === status) return;
+    const transition = read.data.transitions.find((each) => each.to.id === status);
+    if (transition === undefined) {
+      await refused('state', `No transition of the workflow leads from « ${read.data.fields.status.name} » to it`);
+
+      return;
+    }
+    await jira(access, `/ex/jira/${site.id}/rest/api/3/issue/${key}/transitions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transition: { id: transition.id } }),
+    });
+  } catch (error) {
+    if (!(error instanceof StoreError)) throw error;
+    await refused('state', causeOf(error));
+  }
+}
+
 function commentsOf(row: z.infer<typeof issueRowSchema>): NoteComment[] {
   return (row.fields.comment?.comments ?? []).slice(-COMMENTS_PER_ISSUE).map((comment) => ({
     id: comment.id,
@@ -328,6 +399,10 @@ function createJiraStore(
         }),
       );
       if (!created.success) throw new StoreError('Jira returned no issue');
+      const place = atPlace(client, policy);
+      if (place.settings.state !== undefined) {
+        await moveTo(access, site, created.data.key, place.settings.state, place.refused);
+      }
       const issue = {
         id: created.data.id,
         identifier: created.data.key,

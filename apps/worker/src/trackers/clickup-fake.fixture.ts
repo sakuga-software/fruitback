@@ -63,6 +63,8 @@ export function fakeClickup() {
     attachmentsOff: false,
     /** The tags that ClickUp refuses to make, with a 400 that is not « it exists ». */
     refusedTags: new Set<string>(),
+    /** The statuses that the list shows and a create refuses all the same (FRU-746). */
+    refusedStatuses: new Set<string>(),
     /** The lists whose answer says no space. */
     spaceless: new Set<string>(),
     /** Each read of tasks leaves `last_page` out. */
@@ -197,7 +199,21 @@ export function fakeClickup() {
       const found = listOf(tasks[1] as string);
       if (found === undefined) return json({ err: 'List not found', ECODE: 'SUBCAT_016' }, 404);
       if (method === 'POST') {
-        const body = JSON.parse(String(init?.body)) as { name: string; markdown_content: string; tags: string[] };
+        const body = JSON.parse(String(init?.body)) as {
+          name: string;
+          markdown_content: string;
+          tags: string[];
+          status?: string;
+        };
+        // FRU-746: a status of the list, by its name, which ClickUp compares without case. Another one
+        // is refused with the `err` and `ECODE` of every ClickUp error.
+        const status =
+          body.status === undefined
+            ? state.statuses[0]
+            : state.statuses.find((each) => each.status === body.status?.toLowerCase());
+        if (status === undefined || state.refusedStatuses.has(status.status)) {
+          return json({ err: 'Status not found', ECODE: 'CRTSK_001' }, 400);
+        }
         const n = state.tasks.length + 1;
         // ClickUp keeps the tags of a task that its space has, in lower case.
         const known = state.tags.get(found.space) ?? new Set<string>();
@@ -207,7 +223,7 @@ export function fakeClickup() {
           name: body.name,
           markdown: body.markdown_content,
           tags: body.tags.map((each) => each.toLowerCase()).filter((each) => known.has(each)),
-          status: { status: 'to do', type: 'open' },
+          status: { status: status?.status ?? 'to do', type: status?.type ?? 'open' },
           comments: [],
           attachments: [],
           updated: '1762596000000',

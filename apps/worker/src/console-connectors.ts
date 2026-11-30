@@ -32,15 +32,42 @@ import { isAcceptableSecret, newSecret, parseTargetUrl, sealTarget, targetLabel 
 import { OAUTH_LABEL_PREFIX, linearAuthorization, linearTicket, revokeLinear } from './linear-oauth.ts';
 import { isAcceptableToken, parseFireUrl, routineLabel, sealRoutine } from './claude-routine.ts';
 import { seal } from './secrets.ts';
-import { StoreError } from './store.ts';
+import { StoreError, type TrackerState } from './store.ts';
+import { COMPLETED } from './trackers/asana.ts';
+import { pluginOf } from './trackers/index.ts';
 import { isPluginKind } from './trackers/kinds.ts';
 import {
+  accessOf,
+  askPlugin,
   connectPlugin,
   disconnectPlugin,
   listPluginPlaces,
   pluginOffers,
+  readOf,
   startPluginOAuth,
 } from './trackers/routes.ts';
+
+/**
+ * FRU-746: the states a note can arrive in at a place of a plugin, as its tracker lists them now: the
+ * statuses of a Jira project or of a ClickUp list, the sections of an Asana project. « Completed » of
+ * Asana is no section. `undefined`: the kind takes no status of arrival.
+ */
+async function arrivalStates(
+  context: ConsoleApiContext,
+  connector: { id: string; kind: Connector['kind']; sealed: string },
+  place: string,
+): Promise<TrackerState[] | undefined> {
+  const plugin = pluginOf(connector.kind);
+  if (plugin === undefined || !CAPABILITIES[connector.kind].includes('state')) return undefined;
+  const store = plugin.store(accessOf(context, plugin, connector.id, connector.sealed), { connector: connector.id });
+  const read = store.trackerStates;
+  if (read === undefined) return undefined;
+  const states = await askPlugin(context, connector.id, () =>
+    readOf(plugin, () => read({ teamId: place, connector: connector.id })),
+  );
+
+  return connector.kind === 'asana' ? states.filter((each) => each.id !== COMPLETED) : states;
+}
 
 /**
  * The connectors of a workspace in the console (FRU-507): list, add, name, remove, their deliveries,
@@ -447,6 +474,18 @@ export async function handleConnectors(
       );
       if (unknown !== undefined) return json(400, { error: 'unknown-state', state: unknown.state }, headers);
     }
+    // FRU-746: the state of a place of Jira, ClickUp or Asana, against the place itself, read now. The
+    // key of such a place is the place: a plugin has no project beside it.
+    if (isPluginKind(kept.kind)) {
+      if (asked.length > 0 && context.secretsKey === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+      for (const [place, settings] of Object.entries(read.patch.places ?? {})) {
+        if (settings?.state === undefined) continue;
+        const states = await arrivalStates(context, { id, kind: kept.kind, sealed: kept.sealed }, place);
+        if (!states?.some((state) => state.id === settings.state)) {
+          return json(400, { error: 'unknown-state', state: settings.state }, headers);
+        }
+      }
+    }
     const set = await context.accounts.setConnectorSettings(workspaceId as string, id, read.patch);
     if (set === 'not-found') return json(404, { error: 'not-found' }, headers);
     if (set === 'too-many-places') return json(400, { error: 'too-many-places' }, headers);
@@ -460,10 +499,32 @@ export async function handleConnectors(
     if (request.method !== 'GET') return json(405, { error: 'method-not-allowed' }, headers);
     if (!allowed('manage-workspace')) return forbidden();
     const kept = await context.accounts.sealedKey(id);
-    // A connector of another workspace answers like one that does not exist, and so does one of
-    // another kind: only a Linear has states here.
-    if (kept === undefined || kept.workspaceId !== workspaceId || kept.kind !== 'linear') {
+    // A connector of another workspace answers like one that does not exist, and so does one of a
+    // kind with no status of arrival.
+    if (kept === undefined || kept.workspaceId !== workspaceId || !CAPABILITIES[kept.kind].includes('state')) {
       return json(404, { error: 'not-found' }, headers);
+    }
+    if (kept.kind !== 'linear') {
+      // FRU-746: the states of the places of a plugin that the sites of this workspace send to, or of
+      // the one place `?place=` names among them.
+      if (context.secretsKey === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+      const asked = new URL(request.url).searchParams.get('place');
+      const places = [
+        ...new Set(
+          (await context.accounts.sites(workspaceId as string)).flatMap((site) =>
+            site.destinations.flatMap((place) =>
+              place.connector === id && place.teamId !== undefined ? [place.teamId] : [],
+            ),
+          ),
+        ),
+      ].filter((place) => asked === null || place === asked);
+      const states = [];
+      for (const place of places) {
+        const read = await arrivalStates(context, { id, kind: kept.kind, sealed: kept.sealed }, place);
+        states.push(...(read ?? []).map((state) => ({ ...state, teamId: place })));
+      }
+
+      return json(200, { states, settings: kept.settings }, headers);
     }
 
     // The states of the teams the sites of this workspace send to through this connector: those are

@@ -12,6 +12,7 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
+import { atPlace } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import { type FilesAnswer, type NoteStore, StoreError, type TrackerState } from '../store.ts';
 import {
@@ -90,13 +91,18 @@ function authorizationOf(credential: Awaited<ReturnType<TrackerAccess['credentia
   return credential.via === 'token' ? credential.token : `Bearer ${credential.accessToken}`;
 }
 
-/** ClickUp answered a status that is no refusal and no success: a ClickUp that is down, or a `400`. */
+/**
+ * ClickUp answered a status that is no refusal and no success: a ClickUp that is down, or a `400`.
+ * `said`: the words of its answer (`err`), for the cause of a setting it refused (FRU-746).
+ */
 export class ClickupAnswered extends StoreError {
   readonly status: number;
+  readonly said: string | undefined;
 
-  constructor(status: number) {
+  constructor(status: number, said?: string) {
     super(`ClickUp responded ${status}`);
     this.status = status;
+    this.said = said;
   }
 }
 
@@ -126,7 +132,10 @@ async function call(
   if (response.status === 403 || (list && response.status === 404)) {
     throw new TrackerKeyForbidden(`ClickUp responded ${response.status} for this list`);
   }
-  if (!response.ok) throw new ClickupAnswered(response.status);
+  if (!response.ok) {
+    const said = z.object({ err: z.string().min(1) }).safeParse(await response.json().catch(() => undefined));
+    throw new ClickupAnswered(response.status, said.success ? said.data.err : undefined);
+  }
 
   return response.json().catch(() => {
     throw new StoreError('ClickUp answered no JSON');
@@ -289,8 +298,13 @@ function createClickupStore(
       // A list of no space would take tags that ClickUp drops: no read would find its task (review of #868).
       if (list.space === undefined) throw new StoreError('ClickUp said no space of this list');
       await ensureTags(access, list.space.id, tags);
-      const created = z.object({ id: z.string(), url: z.string().optional() }).safeParse(
-        await clickup(
+      // FRU-746: the status of arrival, by its name, as the list has it now.
+      const place = atPlace(client, policy);
+      const wanted = place.settings.state;
+      const status =
+        wanted === undefined ? undefined : (list.statuses ?? []).find((each) => statusKey(each.status) === wanted);
+      const post = async (named: string | undefined) =>
+        clickup(
           access,
           `/v2/list/${list.id}/task`,
           {
@@ -303,11 +317,30 @@ function createClickupStore(
                 ...(policy.locale === undefined ? {} : { locale: policy.locale }),
               }),
               tags,
+              ...(named === undefined ? {} : { status: named }),
             }),
           },
           { list: true },
-        ),
-      );
+        );
+      let answer: unknown;
+      let refusal: string | undefined;
+      if (status === undefined) {
+        answer = await post(undefined);
+        // A status removed from the list since it was chosen: the task opens in the first one.
+        if (wanted !== undefined) refusal = 'This status is no longer in the list';
+      } else {
+        try {
+          answer = await post(status.status);
+        } catch (error) {
+          // ClickUp refused the task with the status: the same task without it tells the status from
+          // the list. It is created: the status was refused. It is refused too: the list is.
+          if (!(error instanceof ClickupAnswered) || error.status !== 400) throw error;
+          answer = await post(undefined);
+          refusal = error.said === undefined ? error.message : `${error.message}: ${error.said}`;
+        }
+      }
+      if (refusal !== undefined) await place.refused('state', refusal);
+      const created = z.object({ id: z.string(), url: z.string().optional() }).safeParse(answer);
       if (!created.success) throw new StoreError('ClickUp returned no task');
       const issue = {
         id: created.data.id,
