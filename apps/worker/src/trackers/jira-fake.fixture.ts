@@ -88,6 +88,19 @@ export function fakeJira() {
     /** The transitions whose screen Jira refuses to pass: a field it requires, `400` with its words. */
     refusedTransitions: new Set<string>(),
     issues: [] as Issue[],
+    /**
+     * FRU-748: the users of the site, as « Find users assignable to issues » gives them. Jira filters a
+     * window of `maxResults` users: the window here is the whole list, of which only the ones assignable
+     * in the project come back, so a page can be short and not the last.
+     */
+    users: [
+      { accountId: '5b10a2844c20165700ede21g', displayName: 'Mia Krystof', active: true, accountType: 'atlassian' },
+      { accountId: 'app-bot', displayName: 'Automation for Jira', active: true, accountType: 'app' },
+      { accountId: '5b10ac8d82e05b22cc7d4ef5', displayName: 'Emma Richards', active: false, accountType: 'atlassian' },
+      { accountId: '5b109f2e9729b51b54dc274d', displayName: 'Ana Lopez', active: true, accountType: 'atlassian' },
+    ],
+    /** The accountIds that cannot be assigned issues of the projects. */
+    notAssignable: new Set<string>(),
     /** Every JQL that a search was asked with. */
     searches: [] as string[],
     /** The answer of an upload of a file: Jira answers 403 where the attachments of the site are off. */
@@ -168,6 +181,17 @@ export function fakeJira() {
 
       return json({ issueTypes: state.issueTypes, maxResults: 50, startAt: 0, total: state.issueTypes.length });
     }
+    if (method === 'GET' && path === '/rest/api/3/user/assignable/search') {
+      const startAt = Number(url.searchParams.get('startAt') ?? '0');
+      const maxResults = Number(url.searchParams.get('maxResults') ?? '50');
+      if (project(url.searchParams.get('project') ?? '') === undefined) {
+        return errorOf(404, 'No project could be found');
+      }
+      // A window of the users of the site, then only the ones that can be assigned.
+      return json(
+        state.users.slice(startAt, startAt + maxResults).filter((user) => !state.notAssignable.has(user.accountId)),
+      );
+    }
     if (method === 'POST' && path === '/rest/api/3/issue') {
       const body = JSON.parse(String(init?.body)) as { fields: Record<string, unknown> };
       const fields = body.fields;
@@ -175,6 +199,12 @@ export function fakeJira() {
       const found = project(id);
       if (found === undefined)
         return json({ errorMessages: [], errors: { project: 'valid project is required' } }, 400);
+      // The words of Jira for a person who cannot take issues (JRACLOUD-80619).
+      const assignee = (fields.assignee as { id?: string } | undefined)?.id;
+      const user = state.users.find((each) => each.accountId === assignee);
+      if (assignee !== undefined && (user === undefined || !user.active || state.notAssignable.has(assignee))) {
+        return json({ errorMessages: [], errors: { assignee: `User '${assignee}' cannot be assigned issues.` } }, 400);
+      }
       if (typeof fields.summary !== 'string' || fields.summary.length > 255) {
         return json({ errorMessages: [], errors: { summary: 'Summary must be less than 255 characters.' } }, 400);
       }

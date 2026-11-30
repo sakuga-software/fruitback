@@ -326,6 +326,61 @@ describe('a note in Asana (FRU-626)', () => {
   });
 });
 
+describe('the assignee of an Asana project (FRU-748)', () => {
+  const placed = (assignee: string, refusals: [string, string, string][]): ClientPolicy => ({
+    ...POLICY,
+    places: { [PROJECT]: { assignee } },
+    settingRefused: async (place, setting, cause) => {
+      refusals.push([place, setting, cause]);
+    },
+  });
+
+  it('lists the users who are members of the project, every page, and no team', async () => {
+    const asana = fakeAsana();
+    asana.state.memberships.push(
+      ...Array.from({ length: 120 }, (_, index) => ({
+        member: { gid: String(1610000000000000 + index), resource_type: 'user', name: `User ${index}` },
+        parent: PROJECT,
+      })),
+    );
+    const people = await plugin.people?.(accessTo(asana), PROJECT);
+
+    assert.deepEqual(people?.slice(0, 2), [
+      { id: '1600000000000001', name: 'Ana Lopez' },
+      { id: '1600000000000002', name: 'Bo' },
+    ]);
+    assert.equal(people?.length, 122, 'two pages of 100, the team left out, no member of another project');
+  });
+
+  it('creates the task assigned to the person of the place', async () => {
+    const asana = fakeAsana();
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(asana), { connector: 'con_1' });
+    await store.create(note(), { teamId: PROJECT }, placed('1600000000000002', refusals));
+
+    assert.deepEqual(asana.state.sentAssignees, ['1600000000000002']);
+    assert.equal(asana.state.tasks.length, 1);
+    assert.deepEqual(refusals, []);
+  });
+
+  it('creates the task unassigned when Asana refuses the person, and says why', async () => {
+    const asana = fakeAsana();
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(asana), { connector: 'con_1' });
+
+    await store.create(note(), { teamId: PROJECT }, placed('1699999999999999', refusals));
+    await store.create(note(), { teamId: PROJECT }, placed('bo@acme.test', refusals));
+
+    assert.equal(asana.state.tasks.length, 2, 'no note is lost for a setting');
+    // Refused, then the same task without it; a value that is no gid is never sent.
+    assert.deepEqual(asana.state.sentAssignees, ['1699999999999999', undefined, undefined]);
+    assert.deepEqual(refusals, [
+      [PROJECT, 'assignee', 'Asana responded 400: assignee: Not a user in Organization: 1699999999999999'],
+      [PROJECT, 'assignee', 'bo@acme.test is not the gid of an Asana user'],
+    ]);
+  });
+});
+
 describe('a workspace connects Asana (FRU-626)', () => {
   const worldWith = worlds();
 
