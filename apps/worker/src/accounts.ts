@@ -6,6 +6,7 @@ import { NOTE_STAGES, type NoteStage, type TaskIssue } from '@fruitback/shared';
 import type { ClientMap } from './clients.ts';
 import { PLUGIN_KINDS } from './trackers/kinds.ts';
 import type { NewTask, TaskChange, TaskLabel, TasksChange } from './task-fields.ts';
+import type { DestinationSettings, PlaceSetting, SettingsPatch } from './destination-settings.ts';
 
 /**
  * People, teams and the sites a team reviews (FRU-96).
@@ -626,8 +627,13 @@ export type ConnectorAttention = { reason: ConnectorTrouble; since: string };
  * - `stages`: the exceptions to the projection by type, by **id** of the state of the tracker, never
  *   by its name. A state that is renamed keeps its colour. A state with no entry takes the stage of
  *   its type, as before.
+ * - The settings of its destinations (FRU-743, `destination-settings.ts`): each one optional, and absent
+ *   is the behaviour of before.
  */
-export type ConnectorSettings = { showComments: boolean; stages: Readonly<Record<string, NoteStage>> };
+export type ConnectorSettings = {
+  showComments: boolean;
+  stages: Readonly<Record<string, NoteStage>>;
+} & DestinationSettings;
 
 export const DEFAULT_CONNECTOR_SETTINGS: ConnectorSettings = { showComments: true, stages: {} };
 
@@ -1224,10 +1230,26 @@ export type AccountStore = {
     now: number,
   ): Promise<void>;
   /**
-   * What a workspace set on its connector (FRU-102). `false` when the connector is not of this
-   * workspace, and then nothing changes.
+   * What a workspace sets on its connector (FRU-102, FRU-743): `patch` merged into what the row keeps,
+   * in one transaction. A field the patch does not name stays, also one this worker does not know.
+   * `not-found` when the connector is not of this workspace, and then nothing changes.
    */
-  setConnectorSettings(workspace: string, connector: string, settings: ConnectorSettings): Promise<boolean>;
+  setConnectorSettings(
+    workspace: string,
+    connector: string,
+    patch: SettingsPatch,
+  ): Promise<ConnectorSettings | 'not-found' | 'too-many-places'>;
+  /**
+   * The tracker refused `setting` for the place `place` of `connector` (FRU-743): the destination says
+   * « Action required » until the next save from its panel. It never rejects.
+   */
+  noteSettingRefused(
+    connector: string,
+    place: string,
+    setting: PlaceSetting,
+    cause: string,
+    now: number,
+  ): Promise<void>;
   /**
    * The name a workspace gives its connector (FRU-404), or `undefined` to take it away. `false` when
    * the connector is not of this workspace, and then nothing changes.

@@ -22,6 +22,7 @@ import {
   accountOf,
   agentTriggerOf,
   connectorOf,
+  connectorSettingsOf,
   destinationOf,
   domainOf,
   dueDeliveryOf,
@@ -111,6 +112,7 @@ import { changedTaskFields, ownStatusName } from './note-events.ts';
 import { queueTaskEvents } from './note-events-postgres.ts';
 import { StoreError } from './store.ts';
 import { keptAppearanceOf } from './appearance.ts';
+import { applySettingsPatch, noteRefusal } from './destination-settings.ts';
 import { MAX_LABELS, type TaskChange, type TaskLabel } from './task-fields.ts';
 
 /**
@@ -155,6 +157,22 @@ import { MAX_LABELS, type TaskChange, type TaskLabel } from './task-fields.ts';
 
 /** A site beside one of its destinations. With a `LEFT JOIN`, a site that has none is one row. */
 /** A row of `workspace_suspensions`, or of a join that found none. */
+/**
+ * The JSON object a row of `connectors.settings` holds, as it is (FRU-743): a field this worker does
+ * not know stays in it, and a value that is not an object reads as `{}`.
+ */
+function storedSettingsOf(value: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(value);
+
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 function suspensionOf(row: { since: number | null; reason: string | null }): WorkspaceSuspension | undefined {
   if (row.since === null) return undefined;
 
@@ -2990,16 +3008,47 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       );
     },
 
-    async setConnectorSettings(workspace, connector, settings) {
-      const changed = await run((db) =>
-        db
-          .update(connectors)
-          .set({ settings: JSON.stringify(settings) })
-          .where(and(eq(connectors.workspace_id, workspace), eq(connectors.id, connector)))
-          .returning({ id: connectors.id }),
-      );
+    async setConnectorSettings(workspace, connector, patch) {
+      // FRU-743: read, merge and write under the lock of the row. Two saves of two places wait for each
+      // other, and neither takes away what the other one wrote.
+      return transaction(async (tx) => {
+        const row = (
+          await tx
+            .select({ settings: connectors.settings })
+            .from(connectors)
+            .where(and(eq(connectors.workspace_id, workspace), eq(connectors.id, connector)))
+            .for('update')
+        )[0];
+        if (row === undefined) return 'not-found' as const;
+        const next = applySettingsPatch(storedSettingsOf(row.settings), patch);
+        if (next === 'too-many-places') return next;
+        const written = JSON.stringify(next);
+        await tx.update(connectors).set({ settings: written }).where(eq(connectors.id, connector));
 
-      return changed.length === 1;
+        return connectorSettingsOf(written);
+      });
+    },
+
+    async noteSettingRefused(connector, place, setting, cause, now) {
+      try {
+        await transaction(async (tx) => {
+          const row = (
+            await tx
+              .select({ settings: connectors.settings })
+              .from(connectors)
+              .where(eq(connectors.id, connector))
+              .for('update')
+          )[0];
+          if (row === undefined) return;
+          const next = noteRefusal(storedSettingsOf(row.settings), place, setting, cause, now);
+          await tx
+            .update(connectors)
+            .set({ settings: JSON.stringify(next) })
+            .where(eq(connectors.id, connector));
+        });
+      } catch (error) {
+        console.error('[fruitback] the refusal of a setting was not kept', error);
+      }
     },
 
     async renameConnector(workspace, connector, name) {

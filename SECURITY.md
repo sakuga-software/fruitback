@@ -1672,6 +1672,31 @@ sets the list in the console, and a note goes to the first place unless a member
   list is short. A place that cannot be read answers `502` for the page, like one connector that
   cannot be used.
 
+### The settings of a destination (FRU-743)
+
+The settings of a destination say what a note becomes when it arrives at a place of a tracker. They
+are kept in `connectors.settings`, the JSON of the connector, so every site that sends to one place
+shares them. `docs/decisions/worker.md`, « The settings of a destination », is the model.
+
+- Only an owner or an admin of the workspace of the connector writes them, or reads them alone:
+  `GET` and `POST /console/workspaces/<id>/connectors/<connector>/settings`, for every kind
+  (`manage-workspace`). A member or a guest gets `403`. A connector of another workspace answers
+  `404`, as one that does not exist.
+- A kind takes only the settings of its `capabilities`: what its tool takes and this worker applies.
+  Any other setting is refused with `400 setting-not-taken` and its name, and nothing is written. A
+  value that is not a setting is refused with `400 invalid-settings`, the whole request with it.
+- A save is a patch. The worker merges it into the stored JSON in one transaction that holds the row
+  of the connector. A field that the save does not name stays, and so does a field that only a
+  later worker knows. Two saves wait for each other, and neither takes away what the other wrote.
+- `refused` is written by the worker only. It keeps, by place, the setting that the tracker refused
+  when an issue was created, the cause the tracker wrote (300 characters at most), the first moment
+  and the count of issues. A request that names `refused` is refused whole with `400
+  invalid-settings`. A save from the panel of a place (`place` in the body) ends the refusal of that
+  place, and of no other.
+- The settings, `refused` with them, are in the list of the connectors, which every person who sees
+  the tracker reads (`see-tracker`). The cause is the words of the tracker about one setting of the
+  workspace: no key, no note, no person.
+
 ### A domain a workspace proves it owns, to cover its previews (FRU-103)
 
 A wildcard in team mode lends the reviewer's session to every page it covers, and nothing in a

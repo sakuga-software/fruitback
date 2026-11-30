@@ -164,6 +164,7 @@ export function accountStoreOn(database: Database): AccountStore {
     noteDelivered: true,
     noteDestination: true,
     setConnectorSettings: true,
+    noteSettingRefused: true,
     renameConnector: true,
     sealedKey: true,
     setDestination: true,

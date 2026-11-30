@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { type Connector, type Destination, type Repository, type Site, placesOf } from '../api';
+import {
+  type Connector,
+  type Destination,
+  type Repository,
+  type Site,
+  hasSettings,
+  placeKey,
+  placesOf,
+  refusalOf,
+} from '../api';
 import { Confirmation } from '../confirm';
 import { msg, t } from '../i18n';
 import type { Listed } from '../listed';
@@ -217,6 +226,7 @@ export function SendersList({
   address,
   repositories,
   statuses,
+  settings = false,
 }: {
   connector: Connector;
   sites: Listed<Site>;
@@ -229,6 +239,11 @@ export function SendersList({
   repositories?: readonly Repository[];
   /** The words that say where the stage of each state is set. Present: each site links to its statuses. */
   statuses?: string;
+  /**
+   * FRU-743: each place links to its panel « Settings », on the tab « Destinations » of the site. For
+   * an owner or an admin, and a connector whose kind has a setting to show.
+   */
+  settings?: boolean;
 }) {
   useLocale();
   const isPublic = (each: Destination): boolean => {
@@ -277,6 +292,23 @@ export function SendersList({
                         <span className="flex items-center gap-[8px] text-muted">
                           <span className="min-w-0 flex-1 truncate">{each.label ?? t(KINDS[connector.kind].name)}</span>
                           {index === 0 ? <Chip>{t('Default')}</Chip> : null}
+                          {settings && hasSettings(connector, each) ? (
+                            <LinkButton
+                              space="flush"
+                              to={`/w/${address}/sites/${site.id}/destinations?${new URLSearchParams({
+                                settings: connector.id,
+                                place: placeKey(each) ?? '',
+                              }).toString()}`}
+                              label={t('Settings of {place}', { place: each.label ?? t(KINDS[connector.kind].name) })}
+                            >
+                              {t('Settings')}
+                            </LinkButton>
+                          ) : null}
+                          {settings && refusalOf(connector, each) !== undefined ? (
+                            <span className="text-hint font-semibold text-danger" data-place-refused>
+                              {t('Action required')}
+                            </span>
+                          ) : null}
                         </span>
                         {/* FRU-382: the worker's word on the repository, for every role that reads it. */}
                         {isPublic(each) ? (
