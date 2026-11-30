@@ -48,6 +48,10 @@ type Worker = {
   account: { id: string; email: string };
   /** What the console sent with each answer. */
   bodies: unknown[];
+  /** The invitations that wait for the account (FRU-754). */
+  invitations: number;
+  /** `false`: the worker refuses to make a workspace (FRU-754). */
+  creates: boolean;
 };
 
 async function workerWith(page: Page, given: Partial<Worker> = {}): Promise<Worker> {
@@ -60,6 +64,8 @@ async function workerWith(page: Page, given: Partial<Worker> = {}): Promise<Work
     signsOut: true,
     account: { id: 'a1', email: EMAIL },
     bodies: [],
+    invitations: 0,
+    creates: true,
     ...given,
   };
   await page.context().route(`${WORKER_ORIGIN}/**`, (route: Route) => {
@@ -86,6 +92,19 @@ async function workerWith(page: Page, given: Partial<Worker> = {}): Promise<Work
       return worker.signedIn
         ? json({ account: { ...worker.account, name: 'Ana', locale: 'en' }, workspaces: worker.workspaces })
         : json({ error: 'identity-required' }, 401);
+    }
+    if (pathname === '/console/auth/organization/list-user-invitations') {
+      return json(Array.from({ length: worker.invitations }, (_, index) => ({ id: `i${index}`, email: EMAIL })));
+    }
+    // The first workspace of an account (FRU-754), as the setup makes it.
+    if (pathname === '/console/workspaces' && request.method() === 'POST') {
+      const { name } = request.postDataJSON() as { name: string };
+      worker.sent.push(`create ${name}`);
+      if (!worker.creates) return json({ error: 'unavailable' }, 503);
+      const made: StubbedWorkspace = { id: 'w9', name, role: 'owner' };
+      worker.workspaces = [made];
+
+      return json(made, 201);
     }
     const asked = /^\/console\/connect\/([^/]+)(?:\/(approve|refuse))?$/.exec(pathname);
     if (asked === null) return route.fulfill({ status: 204 });
@@ -389,14 +408,42 @@ test.describe('Connect this browser (FRU-240)', () => {
     expect(worker.sent).toEqual(['sign-out', 'sign-out']);
   });
 
-  test('an account with no workspace connects, and is sent to the setup', async ({ page }) => {
-    await workerWith(page, { workspaces: [] });
+  test('an account with no workspace gets its first one at « Connect », then connects (FRU-754)', async ({ page }) => {
+    const worker = await workerWith(page, { workspaces: [] });
     await open(page);
     await expect(page.locator('main dl > div').nth(2)).toHaveText('WorkspacesNo workspace yet');
     await connect(page).click();
     await expect(page.locator('main h1')).toHaveText('Chrome is connected');
+    // Made before the answer, named after the address, as the setup names it: the popup finds it.
+    expect(worker.sent).toEqual(['create Acme', 'approve r1']);
+    await expect(page.getByRole('status')).toHaveText('Open the popup on any site of Acme. You can close this tab.');
+    await expect(page.getByRole('link', { name: 'Set up a workspace' })).toHaveCount(0);
+  });
+
+  test('an account an invitation waits for gets no workspace, and is sent to the setup (FRU-754)', async ({ page }) => {
+    const worker = await workerWith(page, { workspaces: [], invitations: 1 });
+    await open(page);
+    await connect(page).click();
+    await expect(page.locator('main h1')).toHaveText('Chrome is connected');
+    expect(worker.sent).toEqual(['approve r1']);
     await expect(page.getByRole('status')).toContainText('you have none yet');
     await expect(page.getByRole('link', { name: 'Set up a workspace' })).toHaveAttribute('href', '/setup');
+  });
+
+  test('a workspace that could not be made connects nothing, and « Connect » tries again (FRU-754)', async ({
+    page,
+  }) => {
+    const worker = await workerWith(page, { workspaces: [], creates: false });
+    await open(page);
+    await connect(page).click();
+    await expect(page.getByRole('alert')).toContainText('Try again');
+    await expect(page.locator('main h1')).toHaveText('Connect this browser');
+    expect(worker.sent).toEqual(['create Acme']);
+
+    worker.creates = true;
+    await connect(page).click();
+    await expect(page.locator('main h1')).toHaveText('Chrome is connected');
+    expect(worker.sent).toEqual(['create Acme', 'create Acme', 'approve r1']);
   });
 
   for (const role of ['owner', 'admin', 'member', 'guest'] as Role[]) {
