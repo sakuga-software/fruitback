@@ -3,6 +3,7 @@ import { json } from './http.ts';
 import { readJsonObject } from './bounded-body.ts';
 import {
   type Account,
+  type AccountStore,
   type Action,
   type Connector,
   type ConnectorAttention,
@@ -318,9 +319,11 @@ export async function handleConnectors(
     if (!linearOAuthReady(context) || context.kv === undefined || context.publicUrl === undefined) {
       return json(404, CONNECTORS_UNAVAILABLE, headers);
     }
+    const from = await setupSiteOf(request, workspaceId as string, context.accounts);
+    if (from === 'unknown') return json(404, { error: 'site-not-found' }, headers);
     const url = await linearTicket(
       { kv: context.kv, publicUrl: context.publicUrl },
-      { workspace: workspaceId as string, account: account.id },
+      { workspace: workspaceId as string, account: account.id, ...from },
     );
 
     return json(201, { url }, headers);
@@ -373,9 +376,11 @@ export async function handleConnectors(
     if (!githubAppReady(context) || context.kv === undefined || context.publicUrl === undefined) {
       return json(404, CONNECTORS_UNAVAILABLE, headers);
     }
+    const from = await setupSiteOf(request, workspaceId as string, context.accounts);
+    if (from === 'unknown') return json(404, { error: 'site-not-found' }, headers);
     const url = await githubAppTicket(
       { kv: context.kv, publicUrl: context.publicUrl },
-      { workspace: workspaceId as string, account: account.id },
+      { workspace: workspaceId as string, account: account.id, ...from },
     );
 
     return json(201, { url }, headers);
@@ -586,4 +591,22 @@ export async function handleConnectors(
   }
 
   return undefined;
+}
+
+/**
+ * The site of the setup that starts a connection (FRU-753): `{ site }` in the body, a site of this
+ * workspace. The connection becomes its destination at the callback, which checks it again. No body,
+ * or no `site`: a connection of « Connectors », which changes no site. `unknown`: a site that is not
+ * of this workspace, which starts nothing.
+ */
+async function setupSiteOf(
+  request: Request,
+  workspace: string,
+  accounts: Pick<AccountStore, 'site'>,
+): Promise<{ site?: string } | 'unknown'> {
+  const site = (await readJsonObject(request))?.site;
+  if (site === undefined) return {};
+  if (typeof site !== 'string' || site === '') return 'unknown';
+
+  return (await accounts.site(workspace, site)) === undefined ? 'unknown' : { site };
 }

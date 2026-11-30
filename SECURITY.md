@@ -1797,6 +1797,14 @@ by consent at Linear, and no personal key is typed.
   console or in the popup. The
   connector keeps its id, its sites and its settings. A consent for another workspace of Linear than
   the one of the connector changes nothing on that connector.
+- A connection that step 3 of the setup starts names a site in its ticket. The start route
+  takes only a site of the workspace of the ticket (`404 site-not-found` otherwise), and the site
+  goes with the `state`, which the browser never sees. At the way back, after the role is asked
+  again, the worker writes the team as the one destination of that site only when Linear answers
+  one team, through the check of a place that the console uses (`placeOf`: a connector and a site
+  of the workspace, a team the token reaches). With several teams it writes nothing, and the person
+  chooses in the console with the usual route and its `manage-sites`. A connection of « Connectors »
+  names no site and changes none. « Reconnect Linear », which names its connector, changes no site either. A consent from step 3 that finds the connector of the same workspace of Linear in this workspace makes that connector the destination of the site, as a new one would: the person chose « Send to Linear » for that site.
 - Disconnecting removes the connector whatever Linear answers, then revokes the pair at Linear when
   no connector of the instance still holds it. A pair kept before the worker knew its workspace of
   Linear was made for its connector alone, and is revoked.
@@ -1914,6 +1922,12 @@ of a workspace installs it on GitHub, and GitHub sends the person back to
   does not revoke the token: that call sends the token and the secret to another route. Keep
   « Expire user authorization tokens » on in the settings of the App, so the token ends in eight
   hours. With that setting off, the token stays valid until the person revokes the App.
+- An installation that step 3 of the setup starts names a site, as for Linear: a site of
+  the workspace of the ticket, carried by the `state`. Once the installation is attached, the worker
+  writes its repository as the one destination of that site only when the installation covers one
+  repository, through `placeOf`. A public repository is written all the same, as a person who chose
+  it in the console can: the setup says « An issue in a repository », and the tab « Destinations »
+  warns about a public one. An installation of « Connectors » changes no site.
 - No code, no connector. GitHub sends the `code` only when « Request user authorization (OAuth)
   during installation » is on in the settings of the App. Without a `code`, the worker cannot check who
   reaches the installation: it attaches nothing, answers `unauthorized-app`, and says the setting in
@@ -2877,6 +2891,46 @@ browser, and no more.
 - Each guard is taken out of a copy of its module in `visitor-signed.test.ts`, and the case that
   holds it fails.
 
+### A visitor known by a confirmed address
+
+A site can recognise its visitors by an address they confirm: « A confirmed e-mail » in the tab
+« Access ». Their notes are theirs on every browser that confirmed the same address, with the rights
+of a visitor and no more.
+
+- An address not confirmed gives no right. On such a site, a browser that confirmed none reads its own
+  notes, and its edit and its deletion are refused with `403 email-required`.
+  test:`gives no right to a browser that confirmed no address, and says so in the read`.
+- The link. `POST /feedback/visitor/email` takes an address and a page of the site, with the key of
+  the browser, and sends one message: a link to that page, `#fruitback-confirm=<token>`. The token is
+  an HMAC-SHA256 under a key derived from `FRUITBACK_AUTH_SECRET` for this use alone, and names the
+  site, the digest of the key of the browser that asked, the digest of the address and the expiry. It
+  works 30 minutes, and once: the first open claims it in `Kv` with one atomic count, so a second open,
+  at the same moment too, is refused; a confirmation that the database did not keep gives the claim
+  back, and the link stays good. The worker keeps nothing for a link nobody opens.
+  test:`keeps the link good when the confirmation was not kept, then spends it once it is (review of #1013)`,
+  test:`confirms once when the link is opened twice at the same moment (review of #1013)`.
+- What a confirmation proves, and no more: that the person who opened the link reads the mailbox of
+  the address, in the browser that asked for it. It is the design: whoever reads a mailbox is the
+  visitor of that address on the site, and gets the open notes of every browser that confirmed it.
+  An address typed and never opened from its mailbox proves nothing and gives nothing.
+  test:`sends a link to the page, holding no address and no key, and lets the browser that asked confirm it once`,
+  test:`refuses a link that ran out, of another site, or edited`.
+- Only the browser that asked confirms. `POST /feedback/visitor/confirm` compares the key of the
+  browser with the one the link names: a link sent to the address of somebody else, or forwarded,
+  opens nothing in another browser (`403 other-browser`), and stays good for the browser that asked.
+  test:`confirms only in the browser that asked: a link opened elsewhere opens nothing, and stays good`.
+- What is kept. `visitor_addresses` holds the digest of the key of the browser and the digest of the
+  site and of the address, never the key and never the address. Once confirmed, the notes of that
+  browser on the site are the notes of the address, on every browser that confirms it.
+  test:`gives the notes of the address to another browser that confirms the same address, and to nobody else`.
+- The sends are counted as the address of a note done: per caller and per site, before any message.
+  A page of another origin, or an address of another shape, sends nothing.
+  test:`refuses an address of another shape, and a page of another origin`.
+- A worker that sends no e-mail has neither route, and the console refuses the option.
+  test:`refuses « A confirmed e-mail » on a worker that sends no e-mail, and offers it on one that does`.
+- The guards are taken out of a copy of their module in `visitor-email.test.ts`, and the case that
+  holds each one fails.
+
 ### The versions of a note (FRU-704)
 
 The line « Keep every version » of the card « Safeguards » keeps, for the members of the site, what an
@@ -3167,6 +3221,16 @@ Chrome, `sidebar_action` on Firefox. It is a page of the extension, `sidepanel.h
   test:`is carried only while the window holds the activation of a gesture (review of #648)`). It
   gains nothing: the panel is a page of the extension that reads nothing of the site, and the answer
   says only whether it opened. A page where Fruitback is not on cannot reach the bridge.
+- And from the button of the widget that a site in team mode embeds itself. In team mode the
+  extension puts `openSidebar` on `window.fruitbackExtension`, beside the transport, and the site
+  passes it to `init`. It posts the same `open-panel-request` on the same bridge, so the same
+  conditions bound it: a gesture of the person, read in the isolated world, once in 2 s per tab, and
+  the widget opens its own list when the answer is `false` or does not come in 3 s. A script of the
+  site can call it whenever it wants. It gets nothing that it could not post on the bridge before:
+  the panel may open in the seconds after a click or a key of the person on the page, and the answer
+  says only whether it opened (`e2e/extension-site-panel.spec.ts` calls it from a timer of the page,
+  after the activation expired, and the panel stays closed). The global is there only on an origin
+  the reviewer turned on in team mode, and it goes away when they turn it off.
 - « Hide Fruitback on this page » of the settings of the widget: the widget posts
   `hide-request` on the bridge, which carries no field, and the bridge writes its own origin in
   `hiddenOrigins` of the local storage. A script of a site the reviewer turned on can post that request

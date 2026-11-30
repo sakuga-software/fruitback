@@ -27,12 +27,15 @@ export async function spend(kv: Kv, key: string): Promise<Record<string, unknown
   }
 }
 
+/**
+ * Who starts a flow. `connector`: the connector it connects again. `site`: the site of the setup that
+ * started it (FRU-753), which the connection becomes the destination of; the start route checked that
+ * the site is of `workspace`, and the callback checks it again.
+ */
+export type Who = { workspace: string; account: string; connector?: string; site?: string };
+
 /** A ticket as the console reads it: a value of the Kv that says who starts, and the address of the start. */
-export async function issueTicket(
-  kv: Kv,
-  prefix: string,
-  who: { workspace: string; account: string; connector?: string },
-): Promise<string> {
+export async function issueTicket(kv: Kv, prefix: string, who: Who): Promise<string> {
   const ticket = random(24);
   await kv.set(`${prefix}${ticket}`, JSON.stringify(who), TICKET_TTL_MS);
 
@@ -40,11 +43,7 @@ export async function issueTicket(
 }
 
 /** Who a ticket names, once, or `undefined` for a ticket that is malformed, spent or unknown. */
-export async function spendTicket(
-  kv: Kv,
-  prefix: string,
-  ticket: string,
-): Promise<{ workspace: string; account: string; connector?: string } | undefined> {
+export async function spendTicket(kv: Kv, prefix: string, ticket: string): Promise<Who | undefined> {
   const who = /^[\w-]{16,64}$/.test(ticket) ? await spend(kv, `${prefix}${ticket}`) : undefined;
   if (typeof who?.workspace !== 'string' || typeof who.account !== 'string') return undefined;
 
@@ -52,7 +51,28 @@ export async function spendTicket(
     workspace: who.workspace,
     account: who.account,
     ...(typeof who.connector === 'string' ? { connector: who.connector } : {}),
+    ...(typeof who.site === 'string' ? { site: who.site } : {}),
   };
+}
+
+/**
+ * Writes `connector` and its place `teamId` (a team of Linear, a repository of GitHub) as the one
+ * destination of `site` (FRU-753), checked as the console checks a place: a site and a connector of
+ * `workspace`, and a place the key reaches. `false` when nothing was written. Given by the routes:
+ * the flows cannot import the console API, which imports them.
+ */
+export type PlaceSite = (workspace: string, site: string, connector: string, teamId: string) => Promise<boolean>;
+
+/**
+ * The way back of a connection that the setup started (FRU-753): the setup, not « Connectors ».
+ * `connected=<kind>` and the connector once the connection is made, or `<kind>=<word>` for anything
+ * else, with the words of the connectors screen. Nothing of the provider is echoed.
+ */
+export function setupReturn(consoleUrl: string, kind: 'linear' | 'github', word: string, connector?: string): string {
+  const query = new URLSearchParams(word === 'connected' ? { connected: kind } : { [kind]: word });
+  if (connector !== undefined) query.set('connector', connector);
+
+  return `${consoleUrl}/setup?${query.toString()}`;
 }
 
 export function redirect(location: string, cookies: string[] = []): Response {
