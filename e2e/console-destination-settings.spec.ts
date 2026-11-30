@@ -19,6 +19,7 @@ type Settings = {
   template?: { title?: string; description?: string };
   details?: Record<string, boolean>;
   places?: Record<string, { state?: string }>;
+  capture?: { join: boolean; area: 'element' | 'window' };
   stages: Record<string, string>;
   refused?: Record<string, { setting: string; cause: string; since: string; count: number }>;
 };
@@ -50,7 +51,7 @@ type Worker = {
  * What each kind lists in `capabilities`. FRU-744: the template and the details join Linear and Slack;
  * a Slack absent here is a worker of before FRU-743, which lists none.
  */
-type Takes = { linear: string[]; slack?: string[] };
+type Takes = { linear: string[]; slack?: string[]; github?: string[] };
 
 async function workerWith(
   page: Page,
@@ -73,7 +74,7 @@ async function workerWith(
       label: 'GitHub App · acme',
       createdAt: '2026-10-20T10:00:00.000Z',
       settings: DEFAULTS,
-      capabilities: [],
+      capabilities: takes.github ?? [],
     },
     // A worker of before FRU-743 lists no capabilities: its places have no panel.
     {
@@ -107,8 +108,9 @@ async function workerWith(
       template?: Settings['template'] | null;
       details?: Settings['details'] | null;
       places?: Record<string, { state?: string } | null>;
+      capture?: Settings['capture'] | null;
     };
-    const { refused, template, details, places, ...kept } = worker.linear;
+    const { refused, template, details, places, capture, ...kept } = worker.linear;
     const nextPlaces = Object.fromEntries(
       Object.entries({ ...places, ...body.places }).filter(
         (entry): entry is [string, { state?: string }] => entry[1] !== null,
@@ -117,11 +119,13 @@ async function workerWith(
     const left = Object.fromEntries(Object.entries(refused ?? {}).filter(([key]) => key !== body.place));
     const nextTemplate = body.template === undefined ? template : (body.template ?? undefined);
     const nextDetails = body.details === undefined ? details : (body.details ?? undefined);
+    const nextCapture = body.capture === undefined ? capture : (body.capture ?? undefined);
     worker.linear = {
       ...kept,
       ...(body.showComments === undefined ? {} : { showComments: body.showComments }),
       ...(nextTemplate === undefined ? {} : { template: nextTemplate }),
       ...(nextDetails === undefined ? {} : { details: nextDetails }),
+      ...(nextCapture === undefined ? {} : { capture: nextCapture }),
       ...(Object.keys(nextPlaces).length === 0 ? {} : { places: nextPlaces }),
       ...(Object.keys(left).length === 0 ? {} : { refused: left }),
     };
@@ -390,4 +394,61 @@ test('an owner chooses the status a note arrives in, and a status removed says �
   expect(worker.saves).toEqual([{ place: 't1', places: { t1: { state: 'st_triage' } } }]);
   await expect(row(page, 'Linear · Web').locator('[data-place-refused]')).toHaveCount(0);
   await expect(row(page, 'Linear · Web')).toContainText('1 setting');
+});
+
+test('an owner sets the capture joined by default, and GitHub, which takes no file, says so (FRU-750)', async ({
+  page,
+}) => {
+  const worker = await workerWith(page, DEFAULTS, {
+    linear: ['replies', 'capture'],
+    github: ['template', 'details'],
+  });
+  await openDestinations(page);
+
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  const capture = drawer(page).locator('[data-settings-capture]');
+  // Nothing set is the composer of before: the element, joined.
+  const join = capture.getByRole('switch', { name: 'Join a capture by default' });
+  await expect(join).toBeChecked();
+  await expect(capture.getByRole('radio', { name: 'The element' })).toBeChecked();
+  await expect(capture).toContainText('The person can still remove it, or add a file.');
+  // A save that changes nothing sends no capture.
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves).toEqual([{ place: 't1' }]);
+
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await capture.getByText('The visible window', { exact: true }).click();
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  await expect(row(page, 'Linear · Web')).toContainText('1 setting');
+
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await expect(capture.getByRole('radio', { name: 'The visible window' })).toBeChecked();
+  await capture.getByText('Join a capture by default', { exact: true }).click();
+  await expect(join).not.toBeChecked();
+  // Off, there is nothing to choose between.
+  await expect(capture.getByRole('radio', { name: 'The element' })).toBeDisabled();
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  // Back to the element, joined: the setting goes, as the composer of before needs none.
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await capture.getByText('Join a capture by default', { exact: true }).click();
+  await capture.getByText('The element', { exact: true }).click();
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves).toEqual([
+    { place: 't1' },
+    { place: 't1', capture: { join: true, area: 'window' } },
+    { place: 't1', capture: { join: false, area: 'window' } },
+    { place: 't1', capture: null },
+  ]);
+
+  // GitHub takes no file: no control, one line that says why.
+  await row(page, 'GitHub · acme/shop').getByRole('button', { name: 'Settings of GitHub · acme/shop' }).click();
+  const github = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'GitHub · acme/shop' }) });
+  await expect(github.locator('[data-settings-capture-none]')).toContainText(
+    'GitHub takes no file: no capture is sent there.',
+  );
+  await expect(github.getByRole('switch', { name: 'Join a capture by default' })).toHaveCount(0);
 });

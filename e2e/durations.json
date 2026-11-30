@@ -100,6 +100,7 @@
   "extension-badge.spec.ts": 4.8,
   "extension-bench.spec.ts": 23.3,
   "extension-capture-refused.spec.ts": 5.1,
+  "extension-capture-default.spec.ts": 6.0,
   "extension-capture.spec.ts": 6.9,
   "extension-connect.spec.ts": 17.9,
   "extension-dock-position.spec.ts": 2.8,

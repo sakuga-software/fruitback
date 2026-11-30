@@ -6001,6 +6001,21 @@ type PlaceSettings = {
 - **The stage of the note is whatever Linear says at the next read**: a note that arrives in « Todo »
   is « To do » at once, and leaves the new notes. The panel says so under the list.
 
+**What FRU-750 built:**
+
+- **`capture` joins the list of every kind that takes the files of a note**: Linear, GitLab, Jira,
+  ClickUp, Asana, Slack and an address. Not GitHub, which takes no file: its panel says so in one line.
+  The column and its check (`captureOf`) were there since FRU-743.
+- **The store says it**: `withSettings` puts `capture` on the store of a tracker, and so does the store
+  of a receiver (an address, Slack). The routed store answers `captureFor(client)`, and
+  `captureDefault` of `store.ts` gives nothing for a store that takes no file.
+- **The read says it**, beside `canAttach` and to the same readers only (`filesOf` of
+  `feedback-routes.ts`): at the top for the first place, and in each entry of `destinations`. Absent:
+  the composer of before, which joins the element. It is a default of the composer, so the worker
+  filters no file.
+- **The extension first** (decision 2): `shotOf` of `embed.ts` takes the element, the visible window,
+  or none. The widget of a script joins a capture only through `captureScreenshot`, as before.
+
 ### The decisions
 
 The orchestrator decided where the settings live, what a template touches, and that hiding a detail

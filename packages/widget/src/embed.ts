@@ -74,8 +74,11 @@ import {
   withPlacesOfNow,
 } from './drafts.ts';
 import {
+  type CaptureDefault,
   type Destination,
   type OfferedDestinations,
+  captureOf,
+  captureToJoin,
   createOfferedDestinations,
   destinationToSend,
   offeredDestinations,
@@ -1069,13 +1072,22 @@ export function init(given: FruitbackOptions): Fruitback {
    */
   async function shotOf(element: Element, live: () => boolean): Promise<ElementCapture | undefined> {
     if (options.captureVisible === undefined) return undefined;
+    // FRU-750: what the connector of the place the composer opens on sets: the element, the visible
+    // window, or none. That place is the one the composer chooses: the one remembered, or the first.
+    const offered = destinations.get();
+    const remembered = config.get().destination;
+    const opensOn = (offered.find((place) => place.id === remembered) ?? offered[0])?.id;
+    const joined = captureToJoin(readerIdentity.capture, offered, opensOn);
+    if (joined === 'none') return undefined;
     const box = element.getBoundingClientRect();
     const width = view.innerWidth;
     const height = view.innerHeight;
-    const left = Math.max(0, box.left - SHOT_MARGIN);
-    const top = Math.max(0, box.top - SHOT_MARGIN);
-    const right = Math.min(width, box.right + SHOT_MARGIN);
-    const bottom = Math.min(height, box.bottom + SHOT_MARGIN);
+    // The visible window is the whole viewport; the element is a box with some page around it.
+    const margin = joined === 'window' ? Number.POSITIVE_INFINITY : SHOT_MARGIN;
+    const left = Math.max(0, box.left - margin);
+    const top = Math.max(0, box.top - margin);
+    const right = Math.min(width, box.right + margin);
+    const bottom = Math.min(height, box.bottom + margin);
     if (right - left < 8 || bottom - top < 8) return undefined;
     const area: CaptureArea = {
       left,
@@ -1093,7 +1105,7 @@ export function init(given: FruitbackOptions): Fruitback {
 
     return {
       ...taken,
-      name: 'element.png',
+      name: joined === 'window' ? 'window.png' : 'element.png',
       frame: {
         left: (box.left - left) / area.width,
         top: (box.top - top) / area.height,
@@ -1785,6 +1797,7 @@ function createReader(
         canReply?: unknown;
         canWrite?: unknown;
         canAttach?: unknown;
+        capture?: unknown;
       };
       if (mine !== generation) return 'stale';
 
@@ -1808,6 +1821,8 @@ function createReader(
       identity.canWrite = body.canWrite !== false;
       // The same rule (FRU-332): absent, this reader sends no file; `false`, the note has no tracker.
       identity.canAttach = typeof body.canAttach === 'boolean' ? body.canAttach : undefined;
+      // The same rule (FRU-750): absent, the composer joins the element, as before.
+      identity.capture = captureOf(body.capture);
       // Like the stages: an answer with no list draws every pin by its stage (FRU-370).
       show(body.issues, offeredStatuses(body.statuses));
       onRead();
@@ -2084,6 +2099,8 @@ type ReaderIdentity = {
   canWrite: boolean;
   /** FRU-332: `true` the worker takes files of this reader, `false` the note has no tracker. */
   canAttach?: boolean | undefined;
+  /** FRU-750: the capture the composer joins by default for the first place. Absent: the element. */
+  capture?: CaptureDefault | undefined;
 };
 
 /**

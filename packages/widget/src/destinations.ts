@@ -16,7 +16,43 @@ export type Destination = {
   label?: string;
   /** Whether a note to this place takes files (FRU-332), when the worker says it to this reader. */
   canAttach?: boolean;
+  /** FRU-750: the capture the composer joins by default for this place. Absent: the element. */
+  capture?: CaptureDefault;
 };
+
+/**
+ * The capture the composer of the extension joins by default (FRU-750), as the connector of a place
+ * sets it: joined or not, of the element or of the visible window. The person can still take it away,
+ * or add a file.
+ */
+export type CaptureDefault = { join: boolean; area: 'element' | 'window' };
+
+/** A capture by default read from an answer, or `undefined` for anything else: the element, as before. */
+export function captureOf(value: unknown): CaptureDefault | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { join, area } = value as Record<string, unknown>;
+  if (typeof join !== 'boolean' || (area !== 'element' && area !== 'window')) return undefined;
+
+  return { join, area };
+}
+
+/**
+ * What the composer joins by default for the place chosen (FRU-750): the capture of the element, of
+ * the visible window, or none. A place the worker names says it for itself, and a place that says
+ * nothing is the element, as before; the site says it for its first place, and for a note that names
+ * none.
+ */
+export function captureToJoin(
+  site: CaptureDefault | undefined,
+  places: readonly Destination[],
+  chosen: string | undefined,
+): 'element' | 'window' | 'none' {
+  const place = places.find((each) => each.id === chosen);
+  const capture = place === undefined ? site : place.capture;
+  if (capture === undefined) return 'element';
+
+  return capture.join ? capture.area : 'none';
+}
 
 /** An id is a short digest. The limit keeps a hostile answer from putting a document in a URL. */
 export const DESTINATION_ID_MAX = 200;
@@ -40,15 +76,18 @@ export function offeredDestinations(value: unknown): Destination[] {
   for (const entry of value as unknown[]) {
     if (typeof entry !== 'object' || entry === null) return [];
 
-    const { id, label, canAttach } = entry as Record<string, unknown>;
+    const { id, label, canAttach, capture } = entry as Record<string, unknown>;
     if (typeof id !== 'string' || id === '' || id.length > DESTINATION_ID_MAX || seen.has(id)) return [];
     seen.add(id);
 
     const name = typeof label === 'string' ? label.trim().slice(0, LABEL_MAX) : '';
+    // A capture that is not one costs the capture only: the element, as before.
+    const captured = captureOf(capture);
     places.push({
       id,
       ...(name === '' ? {} : { label: name }),
       ...(typeof canAttach === 'boolean' ? { canAttach } : {}),
+      ...(captured === undefined ? {} : { capture: captured }),
     });
   }
 

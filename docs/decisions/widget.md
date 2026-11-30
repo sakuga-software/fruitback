@@ -979,7 +979,11 @@ restyle, how a pin says how sure it is, and who carries the calls to the worker.
   - **The capture of the element joins the note at the open**, where the host captures the visible
     page (`captureVisible`, the extension) and the note takes files. `embed.ts` takes it at the
     choice of the element, before the composer stands over the page (`shotOf`: the element and 24 px
-    around it), and hands it through `AttachSeam.captureElement`. It shows as a thumbnail with the
+    around it), and hands it through `AttachSeam.captureElement`. FRU-750: the read says, beside
+    `canAttach`, the `capture` of the place the composer opens on (the one remembered, or the first):
+    `{ join: false }` takes none, `area: 'window'` takes the whole visible tab (`window.png`, framed on
+    the element). `captureToJoin` of `destinations.ts` decides; a place that says nothing is the
+    element, as before, and a widget of before ignores the field. It shows as a thumbnail with the
     element framed (the frame is in fractions of the picture), a cross removes it, a click opens it
     whole, and Esc gives the focus back to the thumbnail. **It waits in the composer (`local`) and
     is sent only with the note**: a person who removes it, or who never sends, sent nothing. Nothing

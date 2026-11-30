@@ -48,14 +48,15 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
   // FRU-745: the status of arrival of a Linear place.
-  linear: ['replies', 'state', 'template', 'details'],
+  // FRU-750: the capture by default, for every tool that takes the files of a note: not GitHub.
+  linear: ['replies', 'state', 'template', 'details', 'capture'],
   github: ['template', 'details'],
-  gitlab: ['template', 'details'],
-  jira: ['template', 'details'],
-  clickup: ['template', 'details'],
-  asana: ['template', 'details'],
-  slack: ['template', 'details'],
-  rest: [],
+  gitlab: ['template', 'details', 'capture'],
+  jira: ['template', 'details', 'capture'],
+  clickup: ['template', 'details', 'capture'],
+  asana: ['template', 'details', 'capture'],
+  slack: ['template', 'details', 'capture'],
+  rest: ['capture'],
   'claude-routine': [],
 };
 

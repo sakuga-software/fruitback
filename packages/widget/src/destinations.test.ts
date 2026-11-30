@@ -1,6 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createOfferedDestinations, destinationToSend, offeredDestinations } from './destinations.ts';
+import {
+  captureOf,
+  captureToJoin,
+  createOfferedDestinations,
+  destinationToSend,
+  offeredDestinations,
+} from './destinations.ts';
 
 describe('the places a read offers (FRU-123)', () => {
   const WEB = { id: 'dst_web', label: 'Linear · Web' };
@@ -79,5 +85,35 @@ describe('the places a read offers (FRU-123)', () => {
     stop();
     offered.set([]);
     assert.equal(told, 2);
+  });
+});
+
+describe('the capture the composer joins by default (FRU-750)', () => {
+  const WINDOW = { join: true, area: 'window' } as const;
+  const OFF = { join: false, area: 'element' } as const;
+  const WEB = { id: 'dst_web', label: 'Linear · Web', capture: WINDOW };
+  const SLACK = { id: 'dst_slack', label: 'Slack · #qa' };
+
+  it('reads a capture of an answer, and nothing for anything else', () => {
+    assert.deepEqual(captureOf(WINDOW), WINDOW);
+    assert.deepEqual(captureOf(OFF), OFF);
+    for (const wrong of [undefined, null, 'window', { join: 'yes', area: 'window' }, { join: true, area: 'page' }]) {
+      assert.equal(captureOf(wrong), undefined, JSON.stringify(wrong));
+    }
+  });
+
+  it('keeps the capture of each place, and a bad one costs the capture only', () => {
+    assert.deepEqual(offeredDestinations([WEB, { ...SLACK, capture: { join: true, area: 'page' } }]), [WEB, SLACK]);
+  });
+
+  it('is the element, the window or none, for the place chosen, and the element where nothing is said', () => {
+    // No place offered: the site says it for its first place.
+    assert.equal(captureToJoin(undefined, [], undefined), 'element');
+    assert.equal(captureToJoin(WINDOW, [], undefined), 'window');
+    assert.equal(captureToJoin(OFF, [], undefined), 'none');
+    // A place chosen says it for itself, and one that says nothing is the element, not the site's.
+    const places = offeredDestinations([WEB, SLACK]);
+    assert.equal(captureToJoin(OFF, places, 'dst_web'), 'window');
+    assert.equal(captureToJoin(OFF, places, 'dst_slack'), 'element');
   });
 });

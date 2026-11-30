@@ -58,7 +58,8 @@ describe('the patch of a save (FRU-743)', () => {
       error: 'setting-not-taken',
       setting: 'replies',
     });
-    assert.deepEqual(readSettingsPatch({ capture: { join: true, area: 'window' } }, 'linear'), {
+    // FRU-750: GitHub takes no file, so no capture by default.
+    assert.deepEqual(readSettingsPatch({ capture: { join: true, area: 'window' } }, 'github'), {
       error: 'setting-not-taken',
       setting: 'capture',
     });
@@ -70,8 +71,9 @@ describe('the patch of a save (FRU-743)', () => {
       error: 'setting-not-taken',
       setting: 'state',
     });
-    // An address of your own receives the whole note: nothing of it is set.
-    assert.deepEqual(CAPABILITIES.rest, []);
+    // An address of your own receives the whole note: nothing of its text is set. FRU-750: it takes
+    // the files as links, so the capture by default is.
+    assert.deepEqual(CAPABILITIES.rest, ['capture']);
     assert.deepEqual(readSettingsPatch({ place: 'x' }, 'rest'), { patch: { place: 'x' } });
   });
 });

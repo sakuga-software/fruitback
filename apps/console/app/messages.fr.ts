@@ -1363,6 +1363,16 @@ export const FRENCH: Readonly<Record<string, string>> = {
   '{count} settings': '{count} réglages',
   'Settings of {place}': 'Réglages de {place}',
   'Action required': 'Action requise',
+  // FRU-750: the section « Capture » of the panel, in the words of `design/destination-settings/`.
+  Capture: 'Capture',
+  'Join a capture by default': 'Joindre une capture par défaut',
+  'The person can still remove it, or add a file.': 'La personne peut toujours la retirer, ou ajouter un fichier.',
+  'What it shows': 'Ce qu’elle montre',
+  'The element': 'L’élément',
+  'The visible window': 'La fenêtre visible',
+  'In the composer of the extension. The widget of a site joins one only when the site takes it.':
+    'Dans le composer de l’extension. Le widget d’un site n’en joint une que si le site la prend.',
+  'GitHub takes no file: no capture is sent there.': 'GitHub ne prend aucun fichier : aucune capture n’y part.',
   'Shared by every site that sends to {place}. A site that wants other settings sends to another team or project.':
     'Partagés par tous les sites qui envoient à {place}. Un site qui veut d’autres réglages envoie à une autre équipe ou un autre projet.',
   'A change applies to the notes that come after it. The issues already sent do not change.':

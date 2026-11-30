@@ -12,6 +12,8 @@ import { type CallOptions, type World, callOn, memberOf, signInTo, worlds } from
 import { createMemoryKv } from './kv.ts';
 import { seal } from './secrets.ts';
 import { createMemoryStore } from './linear-memory.ts';
+import { createPairing, redeemPairing } from './session.ts';
+import { createMemoryAttachmentStore } from './attachments-memory.fixture.ts';
 import { type NoteStore, StoreError, takesEdits, takesReplies, takesWithdrawals } from './store.ts';
 
 const SECRETS_KEY = 'another-secret-that-opens-the-connectors';
@@ -504,9 +506,9 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const path = (connector: string) => `${acme.base}/connectors/${connector}/settings`;
 
     for (const [connector, capabilities] of [
-      [acme.connector, ['replies', 'state', 'template', 'details']],
-      [rest.id, []],
-      [slack.id, ['template', 'details']],
+      [acme.connector, ['replies', 'state', 'template', 'details', 'capture']],
+      [rest.id, ['capture']],
+      [slack.id, ['template', 'details', 'capture']],
     ] as const) {
       const read = await call(env, 'GET', path(connector), { token: acme.token });
       assert.equal(read.status, 200, await read.clone().text());
@@ -516,21 +518,16 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const kinds = ((await listed.json()) as { connectors: { kind: string; capabilities: string[] }[] }).connectors;
     // Two connectors made in the same millisecond come in either order: compared by kind.
     assert.deepEqual(Object.fromEntries(kinds.map((each) => [each.kind, each.capabilities])), {
-      linear: ['replies', 'state', 'template', 'details'],
-      rest: [],
-      slack: ['template', 'details'],
+      linear: ['replies', 'state', 'template', 'details', 'capture'],
+      rest: ['capture'],
+      slack: ['template', 'details', 'capture'],
     });
 
-    // Slack posts no reply back, and this worker applies no capture yet: both are refused on save.
+    // Slack posts no reply back: refused on save. FRU-750: GitHub, which takes no file, refuses a
+    // capture (`destination-settings.test.ts`); every kind here takes one.
     const replies = await call(env, 'POST', path(slack.id), { token: acme.token, body: { showComments: false } });
     assert.equal(replies.status, 400);
     assert.deepEqual(await replies.json(), { error: 'setting-not-taken', setting: 'replies' });
-    const template = await call(env, 'POST', path(acme.connector), {
-      token: acme.token,
-      body: { capture: { join: true, area: 'element' } },
-    });
-    assert.equal(template.status, 400);
-    assert.deepEqual(await template.json(), { error: 'setting-not-taken', setting: 'capture' });
     const address = await call(env, 'POST', path(rest.id), {
       token: acme.token,
       body: { details: { viewport: false } },
@@ -653,6 +650,51 @@ describe('the template and the details of a destination (FRU-744)', () => {
       ['The price wraps.'],
       'the block is read back',
     );
+  });
+});
+
+describe('the capture joined by default, said to the read of a member (FRU-750)', () => {
+  it('saves the capture of a Linear, and a member of the workspace reads it beside canAttach', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const { code } = await createPairing(env.sessions, { subject: acme.account.id, workspace: acme.workspace.id });
+    const redeemed = await redeemPairing(env.sessions, code, env.env.FRUITBACK_IDENTITY_SECRET as string);
+    assert.ok(redeemed.ok);
+    const read = async () =>
+      (await (
+        await callOn(
+          env,
+          'GET',
+          `/feedback?url=${encodeURIComponent('https://staging.acme.dev/pricing')}&client=${acme.site.id}`,
+          { origin: 'https://staging.acme.dev', headers: { Authorization: `Bearer ${redeemed.session.accessToken}` } },
+          { kv: createMemoryKv(), attachments: createMemoryAttachmentStore() },
+        )
+      ).json()) as { canAttach?: boolean; capture?: unknown };
+
+    // The control: nothing saved, nothing said; the composer joins the element, as before.
+    const before = await read();
+    assert.equal(before.canAttach, true);
+    assert.equal('capture' in before, false);
+
+    for (const capture of [
+      { join: true, area: 'window' },
+      { join: false, area: 'element' },
+    ]) {
+      const saved = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+        token: acme.token,
+        body: { capture },
+      });
+      assert.equal(saved.status, 200, await saved.clone().text());
+      assert.deepEqual((await read()).capture, capture);
+    }
+    // A capture that is not one is refused, and the one kept stays.
+    const refused = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+      token: acme.token,
+      body: { capture: { join: true, area: 'page' } },
+    });
+    assert.equal(refused.status, 400);
+    assert.deepEqual((await read()).capture, { join: false, area: 'element' });
   });
 });
 
