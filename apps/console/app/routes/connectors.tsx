@@ -20,7 +20,7 @@ import { AddPlugin, PLUGIN_RETURNS, PluginPanel, leaveForPlugin, pluginSentence 
 import { trackerOf } from '../trackers/index.ts';
 import { PLUGIN_KINDS, type PluginKind, isPluginKind } from '../trackers/plugin.ts';
 import { RoutinePanel } from '../parts/connector-routine';
-import { NoCodeRecipes } from '../parts/agent-recipes';
+import { AgentRecipes } from '../parts/agent-recipes';
 import type { LogoKind } from '../connector-logo-kinds.ts';
 import { ADD_TITLE, Catalogue, type Entry, type Offer } from '../parts/connector-catalogue';
 import { type Late, receives } from '../parts/connector-health';
@@ -243,6 +243,19 @@ export default function Connectors() {
       if (field === null) return;
       field.focus({ preventScroll: true });
       document.getElementById(ADD_TITLE)?.scrollIntoView({ block: 'start' });
+    });
+  }
+
+  /**
+   * The form of a Linear key, in its tile, from a recipe (FRU-593): its field takes focus once the
+   * dialog of the recipe has closed.
+   */
+  function keyForLinear() {
+    setAdding('linear');
+    window.requestAnimationFrame(() => {
+      const field = document.querySelector<HTMLInputElement>('[data-source="Linear"] input');
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: 'center' });
     });
   }
 
@@ -488,8 +501,6 @@ export default function Connectors() {
               onRetry={(connector, ids) => void retry(connector, ids)}
               onOpen={setSelected}
             />
-            {/* FRU-595: the recipes start from the issue of a note, so they come with a tracker that makes one. */}
-            <NoCodeRecipes kinds={connectors.map((connector) => connector.kind)} />
           </section>
         ) : null}
 
@@ -503,6 +514,29 @@ export default function Connectors() {
             offerOf={offerOf}
             underOf={underOf}
             searchRef={searchField}
+          />
+        ) : null}
+
+        {/*
+         * FRU-593: the recipes that start an agent, after the catalogue (the board `design/agent-recipes/`).
+         * For an owner or an admin: every step of a recipe is theirs to do.
+         */}
+        {answered && manages ? (
+          <AgentRecipes
+            workspace={workspace}
+            connectors={connectors ?? []}
+            sites={sites}
+            available={available}
+            trackers={{
+              linear: available
+                ? { connect: () => (oauth ? void connectLinear() : keyForLinear()) }
+                : { why: t(KEY_PROBLEMS['connectors-unavailable'] ?? '') },
+              github:
+                available && githubApp
+                  ? { connect: () => void connectGithub() }
+                  : { why: t('The operator of this Fruitback has not set up the GitHub App.') },
+            }}
+            onAdded={reload}
           />
         ) : null}
       </div>

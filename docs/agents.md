@@ -314,7 +314,9 @@ times an hour at most, and the calls above that limit are tried again later.
 
 ## Recipes with no code
 
-Two recipes start an agent with no receiver of your own and no new secret in Fruitback. They use
+Two recipes start an agent with no receiver of your own and no new secret in Fruitback. In the
+console, « Connectors », « Start an agent » leads an owner or an admin through each recipe of this
+page, the routine above included, step by step. They use
 the issue that a connector already makes of each note: Linear or GitHub. The issue holds the whole
 note, the text, the page, the element, the component, and the file and line, in its block of
 Fruitback; the files of a note do not go to GitHub. An agent reads the issue there, and a comment
