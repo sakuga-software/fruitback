@@ -209,10 +209,14 @@ describe('the guards of the deletion of a visitor, each planted out (FRU-702)', 
     {
       guard: 'a site whose visitors may not delete lets no visitor delete (FRU-703)',
       file: 'visitor-key.ts',
-      from: "client?.visitorDelete) === 'while-open';",
-      to: 'client?.visitorDelete) !== undefined;',
+      // The withdrawal reads the right to edit: only the delete right closed tells the two apart.
+      from: "(action === 'edit' ? client?.visitorEdit : client?.visitorDelete)",
+      to: "(action === 'edit' ? client?.visitorEdit : client?.visitorEdit)",
       holds: async ({ world, site, withdraw, issue }) => {
-        await rowsOf(world.database, `UPDATE sites SET visitor_delete = 'never' WHERE id = '${site}'`);
+        await rowsOf(
+          world.database,
+          `UPDATE sites SET visitor_delete = 'never', visitor_edit = 'while-open' WHERE id = '${site}'`,
+        );
 
         return (await withdraw(issue, { key: KEY_A })).status === 403;
       },
