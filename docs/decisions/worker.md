@@ -5925,7 +5925,9 @@ type PlaceSettings = {
   `FOR UPDATE`, merges the patch (`applySettingsPatch`), and writes the result. A field the patch does
   not name stays, also a field that only a later worker knows: a worker of after does not lose its
   settings to a save of this one. `null` takes a field away, or a place. The places stay under
-  `MAX_PLACES` (200) after the merge, or the save is refused.
+  `MAX_PLACES` (200) after the merge, or the save is refused. `stages` is replaced whole, as since FRU-102: the
+  exceptions of a Linear are one value, and the console no longer sends them since FRU-368 (the
+  stages are set per site). `account-conformance.fixture.ts` holds it.
 - **`refused` belongs to the worker.** `noteSettingRefused` keeps, by place, the setting the tracker
   refused, its cause (300 characters at most), the first moment and the count of issues. A request
   that names `refused` is refused whole (`400 invalid-settings`), and `destination-settings.test.ts`
