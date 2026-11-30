@@ -10,7 +10,7 @@ import {
   type ConnectorSettings,
   workspaceName,
 } from './accounts.ts';
-import { CAPABILITIES, type DestinationSetting, readSettingsPatch } from './destination-settings.ts';
+import { CAPABILITIES, type DestinationSetting, placeKey, readSettingsPatch } from './destination-settings.ts';
 import { noteConnectorCall } from './connector-health.ts';
 import {
   type GithubApp,
@@ -67,6 +67,28 @@ async function arrivalStates(
   );
 
   return connector.kind === 'asana' ? states.filter((each) => each.id !== COMPLETED) : states;
+}
+
+/**
+ * FRU-746: the places of a connector that the sites of a workspace send to, by their key in `places`
+ * (`placeKey`), each with the team its store reads. A key no site sends to is not here.
+ */
+async function placesOf(
+  context: ConsoleApiContext,
+  workspace: string,
+  connector: string,
+): Promise<Map<string, string>> {
+  const places = new Map<string, string>();
+  for (const site of await context.accounts.sites(workspace)) {
+    for (const place of site.destinations) {
+      const key = placeKey(place.teamId, place.projectId);
+      if (place.connector === connector && key !== undefined && place.teamId !== undefined) {
+        places.set(key, place.teamId);
+      }
+    }
+  }
+
+  return places;
 }
 
 /**
@@ -474,13 +496,16 @@ export async function handleConnectors(
       );
       if (unknown !== undefined) return json(400, { error: 'unknown-state', state: unknown.state }, headers);
     }
-    // FRU-746: the state of a place of Jira, ClickUp or Asana, against the place itself, read now. The
-    // key of such a place is the place: a plugin has no project beside it.
-    if (isPluginKind(kept.kind)) {
-      if (asked.length > 0 && context.secretsKey === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
-      for (const [place, settings] of Object.entries(read.patch.places ?? {})) {
+    // FRU-746: the state of a place of Jira, ClickUp or Asana, against the place a site sends to under
+    // that key, read now. A key no site sends to has no state to check, and is refused.
+    if (isPluginKind(kept.kind) && asked.length > 0) {
+      if (context.secretsKey === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+      const places = await placesOf(context, workspaceId as string, id);
+      for (const [key, settings] of Object.entries(read.patch.places ?? {})) {
         if (settings?.state === undefined) continue;
-        const states = await arrivalStates(context, { id, kind: kept.kind, sealed: kept.sealed }, place);
+        const team = places.get(key);
+        const states =
+          team === undefined ? [] : await arrivalStates(context, { id, kind: kept.kind, sealed: kept.sealed }, team);
         if (!states?.some((state) => state.id === settings.state)) {
           return json(400, { error: 'unknown-state', state: settings.state }, headers);
         }
@@ -505,26 +530,20 @@ export async function handleConnectors(
       return json(404, { error: 'not-found' }, headers);
     }
     if (kept.kind !== 'linear') {
-      // FRU-746: the states of the places of a plugin that the sites of this workspace send to, or of
-      // the one place `?place=` names among them.
-      if (context.secretsKey === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+      // FRU-746: the states of the one place of a plugin that `?place=<key>` names, among the places
+      // the sites of this workspace send to: one read of the tracker, as the panel of a place asks.
       const asked = new URL(request.url).searchParams.get('place');
-      const places = [
-        ...new Set(
-          (await context.accounts.sites(workspaceId as string)).flatMap((site) =>
-            site.destinations.flatMap((place) =>
-              place.connector === id && place.teamId !== undefined ? [place.teamId] : [],
-            ),
-          ),
-        ),
-      ].filter((place) => asked === null || place === asked);
-      const states = [];
-      for (const place of places) {
-        const read = await arrivalStates(context, { id, kind: kept.kind, sealed: kept.sealed }, place);
-        states.push(...(read ?? []).map((state) => ({ ...state, teamId: place })));
-      }
+      if (asked === null) return json(400, { error: 'place-required' }, headers);
+      if (context.secretsKey === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+      const team = (await placesOf(context, workspaceId as string, id)).get(asked);
+      const read =
+        team === undefined ? [] : await arrivalStates(context, { id, kind: kept.kind, sealed: kept.sealed }, team);
 
-      return json(200, { states, settings: kept.settings }, headers);
+      return json(
+        200,
+        { states: (read ?? []).map((state) => ({ ...state, teamId: team })), settings: kept.settings },
+        headers,
+      );
     }
 
     // The states of the teams the sites of this workspace send to through this connector: those are

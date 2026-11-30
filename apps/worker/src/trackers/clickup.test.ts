@@ -496,6 +496,41 @@ describe('a workspace connects ClickUp (FRU-625)', () => {
       { setting: 'state', cause: 'This status is no longer in the list', since: undefined, count: 1 },
     );
   });
+
+  it('reads the place of a key that names a project too, by the destination that holds it (review of #1031)', async () => {
+    const { env } = await envWith({ FRUITBACK_CLICKUP_OAUTH: undefined } as Partial<WorkerEnv>);
+    const { token, workspace, site, base } = await acme(env);
+    assert.equal(
+      (await callOn(env, 'POST', `${base}/connectors`, { token, body: { kind: 'clickup', token: PERSONAL } })).status,
+      201,
+    );
+    const [connector] = await env.accounts.connectors(workspace.id);
+    const id = connector?.id as string;
+    // A destination with a project beside its list: its key in `places` is `<list>/<project>`.
+    assert.equal(
+      await env.accounts.setDestinations(workspace.id, site.id, [{ connector: id, teamId: '124', projectId: 'p9' }]),
+      true,
+    );
+
+    const states = await callOn(env, 'GET', `${base}/connectors/${id}/states?place=124%2Fp9`, { token });
+    assert.equal(states.status, 200, await states.clone().text());
+    assert.deepEqual(
+      ((await states.json()) as { states: { id: string; teamId: string }[] }).states.map((each) => each.teamId),
+      ['124', '124', '124'],
+    );
+    const saved = await callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+      token,
+      body: { place: '124/p9', places: { '124/p9': { state: 'in progress' } } },
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+    // A key no site sends to has no state to check.
+    const nowhere = await callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+      token,
+      body: { places: { '125': { state: 'in progress' } } },
+    });
+    assert.equal(nowhere.status, 400);
+    assert.deepEqual(await nowhere.json(), { error: 'unknown-state', state: 'in progress' });
+  });
 });
 
 describe('the status a task arrives in, set on its list (FRU-746)', () => {

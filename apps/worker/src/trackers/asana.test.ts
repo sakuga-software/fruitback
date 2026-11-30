@@ -432,7 +432,11 @@ describe('a workspace connects Asana (FRU-626)', () => {
     });
     assert.equal(set.status, 200, await set.clone().text());
 
-    const states = await callOn(env, 'GET', `${base}/connectors/${id}/states`, { token });
+    // The panel names its place: a read of every place is not offered (review of #1031, #3aab16).
+    const all = await callOn(env, 'GET', `${base}/connectors/${id}/states`, { token });
+    assert.equal(all.status, 400);
+    assert.deepEqual(await all.json(), { error: 'place-required' });
+    const states = await callOn(env, 'GET', `${base}/connectors/${id}/states?place=${PROJECT}`, { token });
     assert.equal(states.status, 200, await states.clone().text());
     assert.deepEqual(
       ((await states.json()) as { states: { id: string; teamId: string }[] }).states.map((each) => each.id),

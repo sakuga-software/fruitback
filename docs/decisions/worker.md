@@ -6008,8 +6008,11 @@ type PlaceSettings = {
   beside it. `GET …/connectors/<id>/states?place=<key>` reads the states of that place with the
   `trackerStates` of its store, the read of the statuses of a site: the statuses of a Jira project and
   of a ClickUp list, the sections of an Asana project. « Completed » of Asana is no section, so it is
-  not offered, and refused on save. The save checks the state against the place, read now (`400
-  unknown-state`), as for Linear.
+  not offered, and refused on save. `?place=` is required for a plugin: the panel asks for its own
+  place, and one read of the tracker answers it. The key is resolved to its place by the destinations
+  of the sites of the workspace, so a key `<team>/<project>` reads its team. The save checks the state
+  against the place, read now (`400 unknown-state`), as for Linear; a key no site sends to has no
+  state to check, and is refused.
 - **Jira: a transition right after the create.** The issue opens in the first status of its workflow.
   The store reads the issue with its transitions (`?fields=status&expand=transitions`), makes none when
   the issue is there already, and else posts the transition that leads to the status. No transition
