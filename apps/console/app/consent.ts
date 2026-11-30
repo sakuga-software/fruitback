@@ -131,7 +131,7 @@ export function forgetAnalyticsTarget(): void {
 }
 
 /**
- * `save`, one call at a time, in the order they were asked (#b382b6): a write of the account that
+ * `save`, one call at a time, in the order they were asked (finding b382b6 of Kentō): a write of the account that
  * `followConsent` started just before a click on the banner reaches the worker before the click's, so
  * the newer answer is the one the account keeps.
  */
@@ -160,7 +160,7 @@ export function followConsent(
   save: (consent: Consent) => Promise<boolean>,
   answer: Answer | undefined = consentOfBrowser(),
 ): void {
-  // A click of this page that no account heard yet is newer than any answer the account holds (#8e26a4).
+  // A click of this page that no account heard yet is newer than any answer the account holds (finding 8e26a4 of Kentō).
   const click = unsaved;
   unsaved = undefined;
   if (click !== undefined) {

@@ -43,7 +43,7 @@ export function ConsentBanner() {
     chooseConsent(consent);
     setOpen(false);
     // The worker knows the answer of a signed-in person: their steps name them, or nobody. A click given
-    // before the page knows who is signed in goes to the account at the next `/console/me` (#8e26a4).
+    // before the page knows who is signed in goes to the account at the next `/console/me` (finding 8e26a4 of Kentō).
     if (signedIn()) void saveConsent(consent);
     else keepUnsavedClick(consent);
   };
