@@ -228,8 +228,12 @@ function Ask({ request, asked, onAnswered, onRead, onSignedOut }: AskProps) {
   useLocale();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
+  // FRU-754: the workspace that a press made, kept when its answer failed: the list says it, and the
+  // next press names it (Kentō, findings 6e58fc and 00087b).
+  const [made, setMade] = useState<NonNullable<ConnectRequest['workspaces']>>();
+  const held = made ?? asked.workspaces ?? [];
   const browser = short(asked.browser);
-  const names = (asked.workspaces ?? []).map((each) => each.name);
+  const names = held.map((each) => each.name);
 
   async function answer(approve: boolean) {
     // One answer at a time: a second press while the first is on its way sends nothing.
@@ -238,17 +242,17 @@ function Ask({ request, asked, onAnswered, onRead, onSignedOut }: AskProps) {
     setProblem(undefined);
     // FRU-754: the first workspace, before the answer. A workspace that could not be made connects
     // nothing: the person reads why, and presses again.
-    const made =
-      approve && (asked.workspaces ?? []).length === 0 ? await connectWorkspace(SETUP_CALLS, asked.account) : undefined;
-    if (made?.problem !== undefined) {
+    const first = approve && held.length === 0 ? await connectWorkspace(SETUP_CALLS, asked.account) : undefined;
+    if (first?.problem !== undefined) {
       setBusy(false);
-      setProblem(made.problem);
+      setProblem(first.problem);
 
       return;
     }
+    const workspaces = first?.workspace === undefined ? held : [first.workspace];
+    if (first?.workspace !== undefined) setMade(workspaces);
     const answered = await answerConnect(request, asked, approve);
     setBusy(false);
-    const workspaces = made?.workspace === undefined ? asked.workspaces : [made.workspace];
     if (answered.ok) return onAnswered(stageOf({ ...asked, ...answered.data, workspaces }));
     // Answered in another tab or by the clock, another account signed in since the page read it, or a
     // word the worker does not take: the page reads what the request is now, for this session.

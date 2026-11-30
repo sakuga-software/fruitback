@@ -456,6 +456,8 @@ test.describe('Connect this browser (FRU-240)', () => {
     await connect(page).click();
     await expect(page.getByRole('alert')).toBeVisible();
     expect(worker.sent).toEqual(['create Acme', 'approve r1']);
+    // The question names the workspace that the press made (Kentō, finding 00087b).
+    await expect(page.locator('main dl > div').nth(2)).toHaveText('WorkspacesAcme');
 
     // The second press makes nothing more, and names the workspace that the first press made.
     worker.answers = true;
