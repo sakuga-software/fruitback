@@ -60,6 +60,8 @@ const TEXTS: readonly [Key, readonly Key[]][] = [
   ['muted', ['page', 'subtle', 'hover', 'selected', 'sidebar']],
   ['accentStrong', ['page', 'subtle', 'hover', 'selected']],
   ['done', ['page', 'subtle', 'selected']],
+  // FRU-741: the title of the new kinds of connectors, on the page of the screen.
+  ['fresh', ['page', 'subtle']],
   ['onInk', ['ink', 'avatar']],
   ['onDanger', ['accentStrong']],
   ['onDone', ['done']],

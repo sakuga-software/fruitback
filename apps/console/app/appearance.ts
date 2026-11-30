@@ -50,6 +50,8 @@ export type Palette = {
   onDone: string;
   /** The border of the danger zone (FRU-693). */
   dangerLine: string;
+  /** The title of the group of the new kinds of connectors (FRU-741). */
+  fresh: string;
   /** The panels of HeroUI that the kit does not name: a second and a third surface, a segment. */
   surfaceSecondary: string;
   surfaceTertiary: string;
@@ -75,6 +77,7 @@ export const VARIABLES: Readonly<Record<Exclude<keyof Palette, 'scheme'>, string
   onDanger: '--danger-foreground',
   onDone: '--success-foreground',
   dangerLine: '--color-danger-line',
+  fresh: '--color-fresh',
   surfaceSecondary: '--surface-secondary',
   surfaceTertiary: '--surface-tertiary',
 };
@@ -139,6 +142,7 @@ const SLATE: Palette = {
   onDanger: '#ffffff',
   onDone: '#ffffff',
   dangerLine: '#f1c2c0',
+  fresh: '#9a3412',
   surfaceSecondary: '#f7f9fb',
   surfaceTertiary: '#e8edf3',
 };
@@ -200,6 +204,7 @@ const MIDNIGHT: Palette = {
   onDanger: '#0b1220',
   onDone: '#0b1220',
   dangerLine: '#7f1d1d',
+  fresh: '#fdba74',
   surfaceSecondary: '#16213a',
   surfaceTertiary: '#1e293b',
 };
