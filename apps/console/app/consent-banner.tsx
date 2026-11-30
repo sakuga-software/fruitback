@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { analyticsTarget, chooseConsent, consentOfBrowser, onReopen } from './consent';
+import { analyticsTarget, chooseConsent, consentOfBrowser, keepUnsavedClick, onReopen } from './consent';
 import { saveConsent, signedIn } from './api';
 import { t } from './i18n';
 import { Button } from './ui';
@@ -42,8 +42,10 @@ export function ConsentBanner() {
   const answer = (consent: 'granted' | 'denied') => {
     chooseConsent(consent);
     setOpen(false);
-    // The worker knows the answer of a signed-in person: their steps name them, or nobody.
+    // The worker knows the answer of a signed-in person: their steps name them, or nobody. A click given
+    // before the page knows who is signed in goes to the account at the next `/console/me` (finding 8e26a4 of Kentō).
     if (signedIn()) void saveConsent(consent);
+    else keepUnsavedClick(consent);
   };
 
   return (

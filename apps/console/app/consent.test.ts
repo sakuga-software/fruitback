@@ -8,6 +8,7 @@ import {
   cookieDomainOf,
   followConsent,
   forgetAnalyticsTarget,
+  keepUnsavedClick,
   readConsent,
 } from './consent.ts';
 
@@ -100,6 +101,24 @@ describe('whether the console asks (FRU-758)', () => {
 });
 
 describe('the answer written on the account (FRU-758)', () => {
+  it('writes a click given before /console/me answered, even over an answer of the account (#8e26a4)', () => {
+    const sent: string[] = [];
+    const save = async (consent: string) => {
+      sent.push(consent);
+
+      return true;
+    };
+    // The person clicked « Accept » on the setup, then signed in to an account that had refused.
+    keepUnsavedClick('granted');
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'granted', day: '2026-11-30' });
+    // Written once: the next /console/me finds the account as the click left it.
+    followConsent({ analyticsConsent: 'granted' }, save, { consent: 'granted', day: '2026-11-30' });
+    // A click that matches the account writes nothing.
+    keepUnsavedClick('denied');
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'denied', day: '2026-11-30' });
+    assert.deepEqual(sent, ['granted']);
+  });
+
   it('writes one answer at a time, in the order asked, so the newer one is kept (#b382b6)', async () => {
     const started: string[] = [];
     const done: string[] = [];
