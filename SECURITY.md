@@ -3617,7 +3617,7 @@ Cursor offers no OAuth for its API: the key is held as the token of a routine is
   attempts before it (none of them started it, or Cursor would answer `409`), and a call given up
   drops the keys of all its attempts. After a `409` the keys of the attempts with no answer stay to
   their end: the worker cannot tell which one the run holds. A drop that fails is said in the log (the
-  call, never the key), and the key ends at its hour. test:`drops the keys of the attempts before one that started the agent, and of every attempt of a call given up (review)`,
+  call, never the key), and the next pass of the deliveries drops the keys of every call given up. test:`drops the keys of the attempts before one that started the agent, and of every attempt of a call given up (review)`,
   test:`drops the keys of a call given up after its last attempt, and logs a drop that fails, never the key (review)`.
 - A worker with no public address calls nothing: no agent could reach `/mcp`.
   test:`calls nothing from a worker with no public address: no agent could reach /mcp`.

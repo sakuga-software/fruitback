@@ -3629,7 +3629,19 @@ export function createPostgresAccountStore(database: Database): AccountStore {
     async dropRunKeys(before) {
       given(before, 'dropRunKeys: before');
       const dropped = await run((db) =>
-        db.delete(agent_run_keys).where(lt(agent_run_keys.expires_at, before)).returning({ id: agent_run_keys.id }),
+        db
+          .delete(agent_run_keys)
+          .where(
+            or(
+              lt(agent_run_keys.expires_at, before),
+              // A call given up started no agent: a drop that failed at its attempt is done here.
+              inArray(
+                agent_run_keys.delivery_id,
+                db.select({ id: deliveries.id }).from(deliveries).where(isNull(deliveries.next_at)),
+              ),
+            ),
+          )
+          .returning({ id: agent_run_keys.id }),
       );
 
       return dropped.length;

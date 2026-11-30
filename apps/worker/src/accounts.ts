@@ -1442,7 +1442,10 @@ export type AccountStore = {
   dropRunKey(id: string): Promise<boolean>;
   /** Removes the keys of the attempts of a call, but `keep`. Answers how many went. */
   dropRunKeysOf(delivery: string, keep?: string): Promise<number>;
-  /** Removes the keys of the runs that ended before `before`. Answers how many. */
+  /**
+   * Removes the keys of the runs that ended before `before`, and the keys of the calls given up (a
+   * delivery with no next attempt), whose drop failed at the attempt. Answers how many.
+   */
   dropRunKeys(before: number): Promise<number>;
   /**
    * Keeps a domain for a workspace (FRU-103), not proven yet. The same domain twice is the same row,

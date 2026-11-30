@@ -380,10 +380,10 @@ export async function deliverDue({
    * in an error kept on the delivery, not in the log. Only its digest is written.
    */
   const attemptCursor = async (delivery: DueDelivery, sealed: string, workspace: string): Promise<boolean> => {
-    // A key that cannot be dropped still ends at its hour, and the pass drops it then (`dropRunKeys`):
-    // the log says it, with the call and never the key (review of #1037).
+    // A key that cannot be dropped is dropped by the next pass (`dropRunKeys`: a call given up), or at
+    // its hour: the log says it, with the call and never the key (review of #1037).
     const unkept = (): number => {
-      console.error('[fruitback] the keys of a Cursor call were not dropped: they end at their hour', delivery.id);
+      console.error('[fruitback] the keys of a Cursor call were not dropped: the next pass drops them', delivery.id);
 
       return 0;
     };
@@ -692,7 +692,8 @@ export async function deliverDue({
   await accounts.dropAbandonedDeliveries(now() - ABANDONED_KEPT_DAYS * 24 * 60 * 60 * 1_000);
   // FRU-594: the sessions of the routines, shown 30 days on the panel of their connector.
   await accounts.dropAgentSessions(now() - AGENT_SESSION_KEPT_DAYS * 24 * 60 * 60 * 1_000);
-  // FRU-596: the keys of the runs of Cursor whose hour ended. A key past its end opens nothing already.
+  // FRU-596: the keys of the runs of Cursor whose hour ended (a key past its end opens nothing already),
+  // and those of the calls given up whose drop failed at their attempt.
   await accounts.dropRunKeys(now()).catch(() => {
     console.error('[fruitback] the keys of the Cursor runs that ended were not dropped');
   });

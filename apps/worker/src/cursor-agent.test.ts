@@ -629,7 +629,7 @@ describe('what Cursor answers (FRU-596)', () => {
     assert.deepEqual(await rowsOf(world.database, 'SELECT id FROM agent_run_keys'), [], 'its key goes');
 
     // The same, with a store that refuses the drop: the call is still given up, the log says it, and
-    // the key ends at its hour, when the pass drops it.
+    // the next pass drops the key of a call given up, long before its hour.
     await write('sd_last_unkept');
     await rowsOf(
       world.database,
@@ -637,7 +637,9 @@ describe('what Cursor answers (FRU-596)', () => {
     );
     const failing = new Proxy(world.accounts, {
       get: (target, key) =>
-        key === 'dropRunKeysOf' ? () => Promise.reject(new Error('the database is gone')) : Reflect.get(target, key),
+        key === 'dropRunKeysOf' || key === 'dropRunKeys'
+          ? () => Promise.reject(new Error('the database is gone'))
+          : Reflect.get(target, key),
     });
     const said: string[] = [];
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void said.push(args.map(String).join(' ')));
@@ -651,8 +653,9 @@ describe('what Cursor answers (FRU-596)', () => {
     );
     assert.ok(!said.join('\n').includes(runKeyOf(1)), 'the log holds the key');
     assert.equal((await rowsOf(world.database, 'SELECT id FROM agent_run_keys')).length, 1);
-    await deliverPending(world.env, fake.send, () => at + RUN_KEY_MS + 1, world.accounts);
-    assert.deepEqual(await rowsOf(world.database, 'SELECT id FROM agent_run_keys'), [], 'the pass drops it at its end');
+    await deliverPending(world.env, fake.send, () => at + 60_000, world.accounts);
+    assert.deepEqual(await rowsOf(world.database, 'SELECT id FROM agent_run_keys'), [], 'the next pass drops it');
+    assert.equal(fake.calls.length, 2, 'the call given up was not tried again');
   });
 
   it('keeps the key of a 503, which may have started the run, until its end', async () => {
