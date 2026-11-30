@@ -12,6 +12,16 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
+import {
+  MAX_OPTIONS,
+  MAX_PEOPLE,
+  type PlaceOptions,
+  type TrackerPerson,
+  askedSettings,
+  createWithSettings,
+  isReadLabel,
+  placeDefaultsOf,
+} from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import { type FilesAnswer, type NoteStore, StoreError, type TrackerState } from '../store.ts';
 import {
@@ -90,13 +100,18 @@ function authorizationOf(credential: Awaited<ReturnType<TrackerAccess['credentia
   return credential.via === 'token' ? credential.token : `Bearer ${credential.accessToken}`;
 }
 
-/** ClickUp answered a status that is no refusal and no success: a ClickUp that is down, or a `400`. */
+/**
+ * ClickUp answered a status that is no refusal and no success: a ClickUp that is down, or a `400`.
+ * `said`: the words of its answer (`err`), for the cause of a setting it refused (FRU-746).
+ */
 export class ClickupAnswered extends StoreError {
   readonly status: number;
+  readonly said: string | undefined;
 
-  constructor(status: number) {
+  constructor(status: number, said?: string) {
     super(`ClickUp responded ${status}`);
     this.status = status;
+    this.said = said;
   }
 }
 
@@ -126,7 +141,10 @@ async function call(
   if (response.status === 403 || (list && response.status === 404)) {
     throw new TrackerKeyForbidden(`ClickUp responded ${response.status} for this list`);
   }
-  if (!response.ok) throw new ClickupAnswered(response.status);
+  if (!response.ok) {
+    const said = z.object({ err: z.string().min(1) }).safeParse(await response.json().catch(() => undefined));
+    throw new ClickupAnswered(response.status, said.success ? said.data.err : undefined);
+  }
 
   return response.json().catch(() => {
     throw new StoreError('ClickUp answered no JSON');
@@ -207,6 +225,41 @@ async function ensureTags(access: TrackerAccess, space: string, tags: readonly s
   }
 }
 
+const spaceTagsSchema = z.object({ tags: z.array(z.object({ name: z.string() })) });
+
+/** The tags of a space, in lower case as ClickUp keeps them (`GET /space/{id}/tag`). */
+async function spaceTagsOf(access: TrackerAccess, space: string): Promise<string[]> {
+  const read = spaceTagsSchema.safeParse(await clickup(access, `/v2/space/${space}/tag`));
+  if (!read.success) throw new StoreError('ClickUp returned no tags');
+
+  return read.data.tags.map((each) => each.name.toLowerCase());
+}
+
+/** FRU-749: the priorities of ClickUp, by the number its API takes. */
+export const CLICKUP_PRIORITIES = [
+  { id: '1', name: 'Urgent' },
+  { id: '2', name: 'High' },
+  { id: '3', name: 'Normal' },
+  { id: '4', name: 'Low' },
+] as const;
+
+/**
+ * What a ClickUp list offers (FRU-749): the tags of its space, less the tags of the read, and the four
+ * priorities (« Get Space Tags », read on 2026-11-30). A tag is its name, in lower case.
+ */
+async function optionsOf(access: TrackerAccess, place: string): Promise<PlaceOptions> {
+  const list = await listOf(access, place);
+  const tags = list.space === undefined ? [] : await spaceTagsOf(access, list.space.id);
+
+  return {
+    labels: tags
+      .filter((name) => !isReadLabel(name))
+      .slice(0, MAX_OPTIONS)
+      .map((name) => ({ id: name, name })),
+    priorities: CLICKUP_PRIORITIES.map((priority) => ({ ...priority })),
+  };
+}
+
 /** A date of ClickUp, milliseconds as a string, as ISO; an empty string for one that is not a date. */
 function dateOf(value: string | null | undefined): string {
   const moment = value === undefined || value === null || value.trim() === '' ? Number.NaN : Number(value);
@@ -273,6 +326,64 @@ async function commentsOf(access: TrackerAccess, task: string): Promise<NoteComm
     }));
 }
 
+/**
+ * Whether `value` is the id of a ClickUp user, as `assignees` takes it: digits that a JSON number holds
+ * exactly. A longer one would reach ClickUp as another number (review of #1030).
+ */
+function isClickupUserId(value: string): boolean {
+  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
+}
+
+const createdTaskSchema = z.object({
+  id: z.string(),
+  url: z.string().optional(),
+  // FRU-748: who ClickUp assigned (« Create Task » answers `assignees`).
+  assignees: z
+    .array(z.object({ id: z.number() }))
+    .nullable()
+    .optional(),
+});
+
+const teamMembersSchema = z.object({
+  teams: z.array(
+    z.object({
+      id: z.string(),
+      members: z
+        .array(z.object({ user: z.object({ id: z.number(), username: z.string().nullable().optional() }) }))
+        .optional(),
+    }),
+  ),
+});
+
+/**
+ * The people a task of `list` can be assigned to (FRU-748): the members of the Workspace that holds
+ * the list, as « Get Teams » lists them. The documentation of « Create Task » says to take the ids of
+ * `assignees` there. « Get List Members » would give only the people with an explicit access to the
+ * list, not the ones of its space. A member who cannot reach the list is refused or left out at the
+ * creation, and the destination says so. A member with no username is named by its id: Fruitback
+ * reads no address. `MAX_PEOPLE` at most.
+ */
+async function listMembersOf(access: TrackerAccess, place: string): Promise<TrackerPerson[]> {
+  const list = await listOf(access, place);
+  if (list.space === undefined) throw new StoreError('ClickUp said no space of this list');
+  const authorization = authorizationOf(await access.credential());
+  const read = teamMembersSchema.safeParse(await call(access.http, authorization, '/v2/team'));
+  if (!read.success) throw new StoreError('ClickUp returned no Workspaces');
+  for (const team of read.data.teams) {
+    const spaces = spacesSchema.safeParse(
+      await call(access.http, authorization, `/v2/team/${team.id}/space?archived=false`),
+    );
+    if (!spaces.success) throw new StoreError('ClickUp returned no spaces');
+    if (!spaces.data.spaces.some((space) => space.id === list.space?.id)) continue;
+
+    return (team.members ?? [])
+      .map(({ user }) => ({ id: String(user.id), name: user.username ?? String(user.id) }))
+      .slice(0, MAX_PEOPLE);
+  }
+
+  return [];
+}
+
 function createClickupStore(
   access: TrackerAccess,
   { connector, stages = {} }: { connector: string; stages?: StageExceptions },
@@ -289,25 +400,80 @@ function createClickupStore(
       // A list of no space would take tags that ClickUp drops: no read would find its task (review of #868).
       if (list.space === undefined) throw new StoreError('ClickUp said no space of this list');
       await ensureTags(access, list.space.id, tags);
-      const created = z.object({ id: z.string(), url: z.string().optional() }).safeParse(
-        await clickup(
-          access,
-          `/v2/list/${list.id}/task`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              name: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
-              markdown_content: buildIssueDescription(note, {
-                ...policy.issueText,
-                ...(policy.locale === undefined ? {} : { locale: policy.locale }),
-              }),
-              tags,
-            }),
+      // FRU-748: the assignee of the place, the id of a ClickUp user, a number. A value that is no
+      // number is not sent; a person ClickUp refuses (`400`) or leaves out leaves the task unassigned,
+      // and the destination says so.
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      // FRU-746: the status of arrival, by its name, as the list has it now.
+      const wanted = place?.settings.state;
+      const status =
+        wanted === undefined ? undefined : (list.statuses ?? []).find((each) => statusKey(each.status) === wanted);
+      const kept = place?.settings.assignee;
+      const assignee = kept !== undefined && isClickupUserId(kept) ? Number(kept) : undefined;
+      if (kept !== undefined && assignee === undefined) {
+        await place?.refused('assignee', `${kept} is not the id of a ClickUp user`);
+      }
+      // FRU-749: the tags of the place, among the tags the space has now (ClickUp drops another one with
+      // no error), and the priority, 1 to 4.
+      const settings = place?.settings ?? {};
+      const wantedTags = (settings.labels ?? []).filter((name) => !tags.includes(name));
+      const present = wantedTags.length === 0 ? [] : await spaceTagsOf(access, list.space.id);
+      const own = wantedTags.filter((name) => present.includes(name.toLowerCase()));
+      let sent = false;
+      const created = createdTaskSchema.safeParse(
+        await createWithSettings(
+          askedSettings(
+            {
+              ...settings,
+              state: status === undefined ? undefined : settings.state,
+              assignee: assignee === undefined ? undefined : settings.assignee,
+              labels: own,
+            },
+            ['state', 'assignee', 'labels', 'priority'],
+          ),
+          (asked) => {
+            sent = asked.includes('assignee');
+
+            return clickup(
+              access,
+              `/v2/list/${list.id}/task`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  name: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
+                  markdown_content: buildIssueDescription(note, {
+                    ...policy.issueText,
+                    ...(policy.locale === undefined ? {} : { locale: policy.locale }),
+                  }),
+                  tags: asked.includes('labels') ? [...tags, ...own] : tags,
+                  ...(asked.includes('state') && status !== undefined ? { status: status.status } : {}),
+                  ...(asked.includes('priority') ? { priority: Number(settings.priority) } : {}),
+                  ...(sent ? { assignees: [assignee] } : {}),
+                }),
+              },
+              { list: true },
+            );
           },
-          { list: true },
+          (error) => error instanceof ClickupAnswered && error.status === 400,
+          place?.refused,
+          (error) =>
+            error instanceof ClickupAnswered && error.said !== undefined
+              ? `${error.message}: ${error.said}`
+              : String(error instanceof Error ? error.message : error),
         ),
       );
+      // A person who cannot reach the list can be left out of a task that ClickUp still creates.
+      const assigned = created.success ? created.data.assignees : undefined;
+      if (sent && assigned != null && !assigned.some((each) => each.id === assignee)) {
+        await place?.refused('assignee', `ClickUp did not assign the user ${kept}`);
+      }
+      // A status removed from the list since it was chosen: the task opened in the first one.
+      if (wanted !== undefined && status === undefined) {
+        await place?.refused('state', 'This status is no longer in the list');
+      }
+      const gone = wantedTags.filter((name) => !own.includes(name));
+      if (gone.length > 0) await place?.refused('labels', `No longer in the space: ${gone.join(', ')}`);
       if (!created.success) throw new StoreError('ClickUp returned no task');
       const issue = {
         id: created.data.id,
@@ -496,6 +662,8 @@ export const plugin: TrackerPlugin = {
     };
   },
   readPlace: (value) => (typeof value === 'string' && LIST.test(value) ? value : undefined),
+  // FRU-749: the tags of the space of the list, and the four priorities.
+  options: (access, place) => optionsOf(access, place),
   async placeName(access, place) {
     try {
       const list = await listOf(access, place);
@@ -508,5 +676,7 @@ export const plugin: TrackerPlugin = {
       throw error;
     }
   },
+  // FRU-748: the members of the Workspace of the list.
+  people: listMembersOf,
   store: (access, options) => createClickupStore(access, options),
 };

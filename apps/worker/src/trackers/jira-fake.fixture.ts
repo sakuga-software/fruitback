@@ -11,7 +11,10 @@ import type { Http } from './plugin.ts';
  * - the OpenAPI of the REST API v3 (`swagger-v3.v3.json`, version 1001.0.0): `CreatedIssue`,
  *   `PageOfCreateMetaIssueTypes`, `PageBeanProject`, `SearchAndReconcileResults`,
  *   `IssueTypeWithStatus`, and `Attachment` for `POST /issue/{key}/attachments`, which wants
- *   `X-Atlassian-Token: no-check` and a multipart field named `file`.
+ *   `X-Atlassian-Token: no-check` and a multipart field named `file`;
+ * - FRU-746: `GET /issue/{key}?expand=transitions` (`IssueBean` with `Transitions`, the moves that
+ *   the workflow offers from the status of the issue) and `POST /issue/{key}/transitions` with
+ *   `{ transition: { id } }`, `204` when it moves, `400` for a transition it does not offer.
  *
  * It refuses what Jira refuses: a call with no bearer, an upload without its header, a JQL that is
  * not bounded by a project.
@@ -73,7 +76,37 @@ export function fakeJira() {
       { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate' } },
       { id: '10001', name: 'Done', statusCategory: { key: 'done' } },
     ],
+    /**
+     * The transitions of the workflow (FRU-746): from a status, or from any (`from: '*'`, a global
+     * transition), to a status. An issue opens in the first status of `statuses`.
+     */
+    workflow: [
+      { id: '21', name: 'Start', from: '10000', to: '3' },
+      { id: '31', name: 'Finish', from: '3', to: '10001' },
+      { id: '11', name: 'Reopen', from: '10001', to: '10000' },
+    ] as { id: string; name: string; from: string; to: string }[],
+    /** FRU-749: the labels of the site (`GET /label`) and the priorities (`GET /priority/search`). */
+    labels: ['bug', 'fruitback', 'web'],
+    priorities: [
+      { id: '1', name: 'Highest' },
+      { id: '3', name: 'Medium' },
+    ],
+    /** The transitions whose screen Jira refuses to pass: a field it requires, `400` with its words. */
+    refusedTransitions: new Set<string>(),
     issues: [] as Issue[],
+    /**
+     * FRU-748: the users of the site, as « Find users assignable to issues » gives them. Jira filters a
+     * window of `maxResults` users: the window here is the whole list, of which only the ones assignable
+     * in the project come back, so a page can be short and not the last.
+     */
+    users: [
+      { accountId: '5b10a2844c20165700ede21g', displayName: 'Mia Krystof', active: true, accountType: 'atlassian' },
+      { accountId: 'app-bot', displayName: 'Automation for Jira', active: true, accountType: 'app' },
+      { accountId: '5b10ac8d82e05b22cc7d4ef5', displayName: 'Emma Richards', active: false, accountType: 'atlassian' },
+      { accountId: '5b109f2e9729b51b54dc274d', displayName: 'Ana Lopez', active: true, accountType: 'atlassian' },
+    ],
+    /** The accountIds that cannot be assigned issues of the projects. */
+    notAssignable: new Set<string>(),
     /** Every JQL that a search was asked with. */
     searches: [] as string[],
     /** The answer of an upload of a file: Jira answers 403 where the attachments of the site are off. */
@@ -154,6 +187,17 @@ export function fakeJira() {
 
       return json({ issueTypes: state.issueTypes, maxResults: 50, startAt: 0, total: state.issueTypes.length });
     }
+    if (method === 'GET' && path === '/rest/api/3/user/assignable/search') {
+      const startAt = Number(url.searchParams.get('startAt') ?? '0');
+      const maxResults = Number(url.searchParams.get('maxResults') ?? '50');
+      if (project(url.searchParams.get('project') ?? '') === undefined) {
+        return errorOf(404, 'No project could be found');
+      }
+      // A window of the users of the site, then only the ones that can be assigned.
+      return json(
+        state.users.slice(startAt, startAt + maxResults).filter((user) => !state.notAssignable.has(user.accountId)),
+      );
+    }
     if (method === 'POST' && path === '/rest/api/3/issue') {
       const body = JSON.parse(String(init?.body)) as { fields: Record<string, unknown> };
       const fields = body.fields;
@@ -161,10 +205,24 @@ export function fakeJira() {
       const found = project(id);
       if (found === undefined)
         return json({ errorMessages: [], errors: { project: 'valid project is required' } }, 400);
+      // The words of Jira for a person who cannot take issues (JRACLOUD-80619).
+      const assignee = (fields.assignee as { id?: string } | undefined)?.id;
+      const user = state.users.find((each) => each.accountId === assignee);
+      if (assignee !== undefined && (user === undefined || !user.active || state.notAssignable.has(assignee))) {
+        return json({ errorMessages: [], errors: { assignee: `User '${assignee}' cannot be assigned issues.` } }, 400);
+      }
       if (typeof fields.summary !== 'string' || fields.summary.length > 255) {
         return json({ errorMessages: [], errors: { summary: 'Summary must be less than 255 characters.' } }, 400);
       }
       const labels = (fields.labels ?? []) as string[];
+      // FRU-749: a priority the project does not have, by the words of Jira.
+      const priority = (fields.priority as { id?: string } | undefined)?.id;
+      if (priority !== undefined && !state.priorities.some((each) => each.id === priority)) {
+        return json(
+          { errorMessages: [], errors: { priority: 'Specify the Priority (id or name) in the string format' } },
+          400,
+        );
+      }
       if (labels.some((label) => /\s/.test(label))) {
         return json({ errorMessages: [], errors: { labels: 'The label cannot contain spaces.' } }, 400);
       }
@@ -209,6 +267,61 @@ export function fakeJira() {
       return json(
         added.map((each, index) => ({ ...each, id: String(20_000 + index), created: '2026-11-08T10:00:00.000+0000' })),
       );
+    }
+    const issue = /^\/rest\/api\/3\/issue\/([A-Z]+-[0-9]+)$/.exec(path);
+    if (method === 'GET' && issue !== null) {
+      const found = state.issues.find((each) => each.key === issue[1]);
+      if (found === undefined) return errorOf(404, 'Issue does not exist or you do not have permission to see it.');
+      const offered = state.workflow.filter((each) => each.from === '*' || each.from === found.status.id);
+
+      return json({
+        id: found.id,
+        key: found.key,
+        fields: { status: found.status },
+        ...(url.searchParams.get('expand')?.split(',').includes('transitions')
+          ? {
+              transitions: offered.map((each) => ({
+                id: each.id,
+                name: each.name,
+                to: state.statuses.find((status) => status.id === each.to),
+                hasScreen: false,
+                isGlobal: each.from === '*',
+                isInitial: false,
+                isAvailable: true,
+                isConditional: false,
+                isLooped: false,
+              })),
+            }
+          : {}),
+      });
+    }
+    const move = /^\/rest\/api\/3\/issue\/([A-Z]+-[0-9]+)\/transitions$/.exec(path);
+    if (method === 'POST' && move !== null) {
+      const found = state.issues.find((each) => each.key === move[1]);
+      if (found === undefined) return errorOf(404, 'Issue does not exist or you do not have permission to see it.');
+      const id = (JSON.parse(String(init?.body)) as { transition?: { id?: string } }).transition?.id ?? '';
+      const transition = state.workflow.find(
+        (each) => each.id === id && (each.from === '*' || each.from === found.status.id),
+      );
+      if (transition === undefined) return errorOf(400, `Transition id '${id}' is not valid for this issue.`);
+      if (state.refusedTransitions.has(id)) {
+        return json({ errorMessages: [], errors: { resolution: 'Resolution is required.' } }, 400);
+      }
+      found.status = state.statuses.find((each) => each.id === transition.to) as Issue['status'];
+
+      return new Response(null, { status: 204 });
+    }
+    if (method === 'GET' && path === '/rest/api/3/label') {
+      return json({ isLast: true, maxResults: 1000, startAt: 0, total: state.labels.length, values: state.labels });
+    }
+    if (method === 'GET' && path === '/rest/api/3/priority/search') {
+      return json({
+        isLast: true,
+        maxResults: 50,
+        startAt: 0,
+        total: state.priorities.length,
+        values: state.priorities,
+      });
     }
     if (method === 'GET' && path === '/rest/api/3/search/jql') {
       const jql = url.searchParams.get('jql') ?? '';

@@ -26,6 +26,7 @@ type Task = {
   markdown: string;
   tags: string[];
   status: { status: string; type: string };
+  priority?: number;
   comments: { id: string; comment_text: string; date: string; user: { username: string } }[];
   attachments: { title: string; mimetype: string; size: number }[];
   updated: string;
@@ -37,7 +38,27 @@ export function fakeClickup() {
     valid: new Set<string>([PERSONAL]),
     codes: new Set<string>(),
     generation: 0,
-    teams: [{ id: '9001', name: 'Acme', color: '#000000', avatar: null, members: [] }],
+    /**
+     * FRU-748: the members of each Workspace, as « Get Teams » gives them. `assignable`: the users a
+     * task can take; ClickUp answers `400` for another one. `dropped`: users ClickUp leaves out of the
+     * task with no error.
+     */
+    teams: [
+      {
+        id: '9001',
+        name: 'Acme',
+        color: '#000000',
+        avatar: null,
+        members: [
+          { user: { id: 183, username: 'Ana Lopez', email: 'ana@acme.test', color: '#000000' } },
+          { user: { id: 184, username: null as string | null, email: 'bo@acme.test', color: '#000000' } },
+        ],
+      },
+    ],
+    assignable: new Set<number>([183, 184]),
+    dropped: new Set<number>(),
+    /** The `assignees` of each creation of a task, as the worker sent them. */
+    sentAssignees: [] as (number[] | undefined)[],
     spaces: [
       { id: '790', name: 'Product', team: '9001' },
       { id: '791', name: 'Marketing', team: '9001' },
@@ -63,6 +84,8 @@ export function fakeClickup() {
     attachmentsOff: false,
     /** The tags that ClickUp refuses to make, with a 400 that is not « it exists ». */
     refusedTags: new Set<string>(),
+    /** The statuses that the list shows and a create refuses all the same (FRU-746). */
+    refusedStatuses: new Set<string>(),
     /** The lists whose answer says no space. */
     spaceless: new Set<string>(),
     /** Each read of tasks leaves `last_page` out. */
@@ -197,7 +220,32 @@ export function fakeClickup() {
       const found = listOf(tasks[1] as string);
       if (found === undefined) return json({ err: 'List not found', ECODE: 'SUBCAT_016' }, 404);
       if (method === 'POST') {
-        const body = JSON.parse(String(init?.body)) as { name: string; markdown_content: string; tags: string[] };
+        const body = JSON.parse(String(init?.body)) as {
+          name: string;
+          markdown_content: string;
+          tags: string[];
+          status?: string;
+          priority?: number;
+          assignees?: number[];
+        };
+        // FRU-749: a priority of ClickUp is 1 to 4.
+        if (body.priority !== undefined && ![1, 2, 3, 4].includes(body.priority)) {
+          return json({ err: 'Priority invalid', ECODE: 'CRTSK_002' }, 400);
+        }
+        // FRU-746: a status of the list, by its name, which ClickUp compares without case. Another one
+        // is refused with the `err` and `ECODE` of every ClickUp error.
+        const status =
+          body.status === undefined
+            ? state.statuses[0]
+            : state.statuses.find((each) => each.status === body.status?.toLowerCase());
+        if (status === undefined || state.refusedStatuses.has(status.status)) {
+          return json({ err: 'Status not found', ECODE: 'CRTSK_001' }, 400);
+        }
+        state.sentAssignees.push(body.assignees);
+        const assignees = body.assignees ?? [];
+        if (assignees.some((id) => !state.assignable.has(id) && !state.dropped.has(id))) {
+          return json({ err: 'Assignee not found', ECODE: 'ITEM_015' }, 400);
+        }
         const n = state.tasks.length + 1;
         // ClickUp keeps the tags of a task that its space has, in lower case.
         const known = state.tags.get(found.space) ?? new Set<string>();
@@ -207,14 +255,18 @@ export function fakeClickup() {
           name: body.name,
           markdown: body.markdown_content,
           tags: body.tags.map((each) => each.toLowerCase()).filter((each) => known.has(each)),
-          status: { status: 'to do', type: 'open' },
+          status: { status: status?.status ?? 'to do', type: status?.type ?? 'open' },
+          ...(body.priority === undefined ? {} : { priority: body.priority }),
           comments: [],
           attachments: [],
           updated: '1762596000000',
         };
         state.tasks.push(task);
 
-        return json(view(task));
+        return json({
+          ...view(task),
+          assignees: assignees.filter((id) => !state.dropped.has(id)).map((id) => ({ id, username: `user ${id}` })),
+        });
       }
       const wanted = url.searchParams.getAll('tags[]');
       state.reads.push(wanted);

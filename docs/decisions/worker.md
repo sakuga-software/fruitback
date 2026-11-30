@@ -6001,6 +6001,121 @@ type PlaceSettings = {
 - **The stage of the note is whatever Linear says at the next read**: a note that arrives in « Todo »
   is « To do » at once, and leaves the new notes. The panel says so under the list.
 
+**What FRU-746 built:**
+
+- **`state` joins the lists of Jira, ClickUp and Asana.** The key of their place is the place itself
+  (`<cloud>/<project>` of Jira, the list of ClickUp, the project of Asana): a plugin has no project
+  beside it. `GET …/connectors/<id>/states?place=<key>` reads the states of that place with the
+  `trackerStates` of its store, the read of the statuses of a site: the statuses of a Jira project and
+  of a ClickUp list, the sections of an Asana project. « Completed » of Asana is no section, so it is
+  not offered, and refused on save. `?place=` is required for a plugin: the panel asks for its own
+  place, and one read of the tracker answers it. The key is resolved to its place by the destinations
+  of the sites of the workspace, so a key `<team>/<project>` reads its team. The save checks the state
+  against the place, read now (`400 unknown-state`), as for Linear; a key no site sends to has no
+  state to check, and is refused.
+- **Jira: a transition right after the create.** The issue opens in the first status of its workflow.
+  The store reads the issue with its transitions (`?fields=status&expand=transitions`), makes none when
+  the issue is there already, and else posts the transition that leads to the status. No transition
+  that leads there, a transition Jira refuses (a field its screen requires), or a Jira that does not
+  answer at that moment: the issue stays where it opened, it is returned with its files, and the place
+  says « Action required » with the words of Jira. The note is never written twice.
+- **ClickUp: `status` at the create.** The id kept is the name of the status in lower case, as the
+  statuses of a site key it; the store sends the name the list gives now. A status no longer in the
+  list is not sent: the task opens in the first status, and the place says so. A `400` of ClickUp with
+  the status: the same task without it tells the status from the list, as for Linear.
+- **Asana: `memberships` with the section.** A task that names a section joins its project through it.
+  A `400` or a `404` with the section: the same task with `projects` alone tells the section from the
+  project. Created, the section was refused; refused too, the project is, and the answer is the one
+  of before.
+- **The cause is the tracker's words** (`JiraAnswered`, `ClickupAnswered`, `AsanaAnswered` keep them),
+  so the panel says what to change. `placeDefaultsOf` (`destination-settings.ts`) gives a store the
+  settings of its place and a way to say a refusal that never rejects, and `createWithSettings` creates
+  again without the setting refused (the helpers of FRU-747, shared).
+- **GitHub and GitLab have no status of arrival.** Their panel says it in one line under « When an
+  issue arrives » (frame C). Slack draws nothing there.
+
+**What FRU-747 built:**
+
+- **`assignee` joins the list of Linear, GitHub and GitLab.** The panel of a place reads its people
+  from `GET …/connectors/<id>/people?place=<key>` when it opens, and offers them after « Nobody »: the
+  active members of a Linear team, the assignable people of a GitHub repository (`GET
+  /repos/{owner}/{repo}/assignees`, with the token a note of that repository uses), and the active
+  members of a GitLab project with the ones of its groups (`GET /projects/:id/members/all`). The id
+  kept is what the tracker takes to assign: the id of a Linear user, a GitHub login, a GitLab number.
+- **The route answers a place a site of the workspace sends to, and no other** (`404`): a workspace
+  cannot read the people of a team or a repository it does not send to. The save checks the assignee
+  against the same list (`400 unknown-assignee`).
+- **A plugin lists people with `people(access, place)`** (`TrackerPlugin`), and its store reads
+  `places[…].assignee` from the policy. GitLab has it; Jira, ClickUp and Asana follow (FRU-748).
+- **One way to drop a refused setting, for every tracker** (`createWithSettings`,
+  `destination-settings.ts`). The issue is created with every setting of the place; when the tracker
+  refuses the input, again without the last one, then the one before. The first creation that goes
+  through blames the setting it left out last. A creation with no setting that is refused too is a
+  refusal of the place, the `502` of before. With a state and an assignee both refused, the state is
+  blamed first, and the assignee at a later note, once the state is changed.
+- **A person the tracker leaves out with no error is a refusal too.** GitHub drops an assignee the
+  App may not set (« Create an issue »), and GitLab can leave out a user who is not a member; both
+  answer `201`. The answer of the creation is read, and an assignee missing from it makes the place
+  « Action required », with no second creation. A login GitHub does not know is a `422`, and Linear
+  refuses a user it does not find with `INPUT_ERROR`. Read in the documentation of each tool, not
+  measured on a real one: the tests use the fakes of the repository.
+- **A batch of notes** (FRU-124) keeps the issues of today: no state and no assignee, as since
+  FRU-745.
+
+**What FRU-748 built:**
+
+- **`assignee` joins the list of Jira, ClickUp and Asana**, through `people(access, place)` of each
+  plugin and `places[…].assignee` of the policy, as GitLab in FRU-747. The route, the check on save
+  and the panel are the ones of FRU-747.
+- **Jira**: the people are « Find users assignable to issues » (`GET /user/assignable/search?project=`),
+  active, of an Atlassian account (no app, no customer). Jira filters a window of its users up to the
+  thousandth, so a short page is not the last one: the read stops at an empty page. The issue takes
+  `fields.assignee: { id: <accountId> }`, as the example of « Create issue » writes it. A `400` drops
+  it, and the cause is the words of Jira (`errors.assignee`).
+- **ClickUp**: the people are the members of the Workspace that holds the list (« Get Teams »), as the
+  documentation of « Create Task » says to find the ids of `assignees`. « Get List Members » gives only
+  the people with an explicit access to the list. A member who cannot reach the list is refused
+  (`400`) or left out of the answer, and both make the place « Action required ».
+- **Asana**: the people are the users who are members of the project, « Get memberships »
+  (`GET /memberships?parent=`, every page; « Get memberships from a project » is deprecated). A team
+  member is left out. The task takes `assignee`, its answer is asked with `opt_fields=assignee`, and a
+  `400` (« Not a user in Organization ») or an answer with no such assignee makes the place « Action
+  required ».
+- **A kept value that the tool cannot read is not sent**: a ClickUp id that is no number, an Asana
+  gid that is no gid. The task is created unassigned, and the place says so.
+- **The classes of an answer of the tool** (`JiraAnswered`, `ClickupAnswered` with `said`,
+  `AsanaAnswered`) are the ones of FRU-746, written the same way, so that the two changes meet.
+- Read in the documentation of each tool on 2026-11-30, not measured on a real one: the tests use the
+  fakes of the repository. To measure on a real tool: that Jira answers `assignable/search` with
+  `project` alone, and the words and status of a refused assignee in ClickUp.
+
+**What FRU-749 built:**
+
+- **`labels`, `priority` and `milestone` join the lists of the kinds that take them**: Linear all
+  three, GitHub and GitLab labels and a milestone, Jira labels and a priority, ClickUp tags and a
+  priority, Asana tags. They are settings of the place, `places["<key>"]`, ids at the tracker: the id
+  of a Linear label, the name of a GitHub, GitLab or Jira label or of a ClickUp tag, the gid of an
+  Asana tag; the number of a Linear or ClickUp priority (1 to 4), the id of a Jira priority; the id of
+  a Linear milestone of the project of the place, the number of a GitHub milestone, the id of a GitLab
+  one. Ten labels at most (`MAX_LABELS`).
+- **`GET …/connectors/<id>/options?place=<key>`** answers what the place offers, read from the tracker
+  now, only the lists of what the kind takes: `labels`, `priorities`, `milestones`. A place no site of
+  the workspace sends to is `404`. The labels of the read (`fruitback`, `fruitback:<client>`, the
+  label of a page) are never offered (`isReadLabel`), and a Linear group is no label. A Linear place
+  with no project offers no milestone, and the panel draws no list for it. A plugin answers it with
+  `options` of `TrackerPlugin`.
+- **The save checks each value against that list** (`400 unknown-label`, `unknown-priority`,
+  `unknown-milestone`, with the value): the list the console offers is the list the worker accepts.
+- **The labels of the read always stay.** Every store adds the labels of the place after them, and a
+  creation that leaves the labels of the place out keeps them: a read still finds the note.
+- **A refusal keeps the note.** Each store creates through `createWithSettings`, which leaves out the
+  last setting first (milestone, priority, labels, then the state): Linear on an `INPUT_ERROR`,
+  GitHub on a `422`, GitLab on a `400`, a `422`, or a `404` (a milestone it does not find reads as the
+  project's: the issue with no setting tells them apart), Jira on a `400`, ClickUp on a `400`, Asana
+  on a `400` or a `404`. A tool that drops a value with no error is read back: a label GitHub or GitLab
+  did not set, a GitLab milestone, a ClickUp tag that left the space (ClickUp drops it, so it is not
+  sent). The place says « Action required » with the setting and the cause.
+
 **What FRU-751 built** (decision 4, a setting of the site):
 
 - **One column, `sites.task_defaults`**, text with JSON in it, as `connectors.settings` (`0067`): the

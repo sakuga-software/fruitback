@@ -52,6 +52,19 @@ export function fakeAsana() {
     ],
     tags: [] as { gid: string; name: string; workspace: string }[],
     tasks: [] as Task[],
+    /**
+     * FRU-748: the memberships of each project, as « Get memberships » gives them: users, and a team.
+     * `users`: the users of the workspace, who a task can take; Asana answers `400` for another one.
+     */
+    memberships: [
+      { member: { gid: '1600000000000001', resource_type: 'user', name: 'Ana Lopez' }, parent: '1200000000000010' },
+      { member: { gid: '1700000000000001', resource_type: 'team', name: 'Design' }, parent: '1200000000000010' },
+      { member: { gid: '1600000000000002', resource_type: 'user', name: 'Bo' }, parent: '1200000000000010' },
+      { member: { gid: '1600000000000003', resource_type: 'user', name: 'Cy' }, parent: '1200000000000011' },
+    ],
+    users: new Set<string>(['1600000000000001', '1600000000000002', '1600000000000003']),
+    /** The `assignee` of each creation of a task, as the worker sent it. */
+    sentAssignees: [] as (string | undefined)[],
     attachmentsOff: false,
     next: undefined as { status: number; body?: unknown } | undefined,
   };
@@ -175,6 +188,18 @@ export function fakeAsana() {
 
       return json({ data: state.sections });
     }
+    // FRU-749: the tags of a workspace, a page at a time.
+    const tagsOf = /^\/workspaces\/([0-9]+)\/tags$/.exec(path);
+    if (method === 'GET' && tagsOf !== null) {
+      return json(
+        page(
+          state.tags
+            .filter((each) => each.workspace === tagsOf[1])
+            .map(({ gid, name }) => ({ gid, name, resource_type: 'tag' })),
+          url,
+        ),
+      );
+    }
     const typeahead = /^\/workspaces\/([0-9]+)\/typeahead$/.exec(path);
     if (method === 'GET' && typeahead !== null) {
       if (url.searchParams.get('resource_type') !== 'tag') return error(400, 'resource_type: Missing input');
@@ -196,10 +221,28 @@ export function fakeAsana() {
     }
     if (method === 'POST' && path === '/tasks') {
       const { data } = JSON.parse(String(init?.body)) as {
-        data: { name: string; notes: string; projects: string[]; tags: string[] };
+        data: {
+          name: string;
+          notes: string;
+          projects?: string[];
+          memberships?: { project: string; section: string }[];
+          tags: string[];
+          assignee?: string;
+        };
       };
-      const found = projectOf(data.projects[0] ?? '');
+      // FRU-746: a task joins its project, or a section of it through `memberships`.
+      const [membership] = data.memberships ?? [];
+      const found = projectOf(membership?.project ?? data.projects?.[0] ?? '');
       if (found === undefined) return error(404, 'projects: Unknown object');
+      state.sentAssignees.push(data.assignee);
+      // The words a forum of Asana quotes for a person out of the workspace.
+      if (data.assignee !== undefined && !state.users.has(data.assignee)) {
+        return error(400, `assignee: Not a user in Organization: ${data.assignee}`);
+      }
+      const section =
+        membership === undefined ? state.sections[0] : state.sections.find((each) => each.gid === membership.section);
+      if (section === undefined)
+        return error(400, `memberships[0].section: Not a recognized ID: ${membership?.section}`);
       if (data.tags.some((gid) => state.tags.find((each) => each.gid === gid)?.workspace !== found.workspace)) {
         return error(400, 'tags: Tag is not in the same workspace');
       }
@@ -210,16 +253,38 @@ export function fakeAsana() {
         project: found.gid,
         tags: data.tags,
         completed: false,
-        section: state.sections[0] as Task['section'],
+        section: section as Task['section'],
         stories: [],
         attachments: [],
         modified: '2026-11-08T10:00:00.000Z',
       };
       state.tasks.push(task);
 
+      const fields = (url.searchParams.get('opt_fields') ?? '').split(',');
       return json(
-        { data: { gid: task.gid, permalink_url: `https://app.asana.com/0/${task.project}/${task.gid}` } },
+        {
+          data: {
+            gid: task.gid,
+            permalink_url: `https://app.asana.com/0/${task.project}/${task.gid}`,
+            ...(fields.includes('assignee')
+              ? {
+                  assignee:
+                    data.assignee === undefined ? null : { gid: data.assignee, resource_type: 'user', name: 'someone' },
+                }
+              : {}),
+          },
+        },
         201,
+      );
+    }
+    if (method === 'GET' && path === '/memberships') {
+      const parent = url.searchParams.get('parent') ?? '';
+      if (projectOf(parent) === undefined) return error(404, 'parent: Unknown object');
+      return json(
+        page(
+          state.memberships.filter((each) => each.parent === parent),
+          url,
+        ),
       );
     }
     const tagged = /^\/tags\/([0-9]+)\/tasks$/.exec(path);

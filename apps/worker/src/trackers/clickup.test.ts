@@ -327,6 +327,66 @@ describe('a note in ClickUp (FRU-625)', () => {
   });
 });
 
+describe('the assignee of a ClickUp list (FRU-748)', () => {
+  const placed = (assignee: string, refusals: [string, string, string][]): ClientPolicy => ({
+    ...POLICY,
+    places: { '124': { assignee } },
+    settingRefused: async (place, setting, cause) => {
+      refusals.push([place, setting, cause]);
+    },
+  });
+
+  it('lists the members of the Workspace of the list, and no member of another Workspace', async () => {
+    const clickup = fakeClickup();
+    // A Workspace the token reaches, listed first, that does not hold the list.
+    clickup.state.teams.unshift({
+      id: '9002',
+      name: 'Other',
+      color: '#000000',
+      avatar: null,
+      members: [{ user: { id: 900, username: 'Outsider', email: 'out@other.test', color: '#000000' } }],
+    });
+
+    assert.deepEqual(await plugin.people?.(accessTo(clickup), '124'), [
+      { id: '183', name: 'Ana Lopez' },
+      { id: '184', name: '184' },
+    ]);
+  });
+
+  it('creates the task assigned to the person of the place', async () => {
+    const clickup = fakeClickup();
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+    await store.create(note(), { teamId: '124' }, placed('183', refusals));
+
+    assert.deepEqual(clickup.state.sentAssignees, [[183]]);
+    assert.equal(clickup.state.tasks.length, 1);
+    assert.deepEqual(refusals, []);
+  });
+
+  it('creates the task unassigned when ClickUp refuses the person or leaves them out, and says why', async () => {
+    const clickup = fakeClickup();
+    clickup.state.dropped.add(185);
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+
+    await store.create(note(), { teamId: '124' }, placed('999', refusals));
+    await store.create(note(), { teamId: '124' }, placed('185', refusals));
+    await store.create(note(), { teamId: '124' }, placed('ana', refusals));
+    await store.create(note(), { teamId: '124' }, placed('9007199254740993', refusals));
+
+    assert.equal(clickup.state.tasks.length, 4, 'no note is lost for a setting');
+    // 999: refused, then the same task without it. 185: taken and left out. « ana »: never sent.
+    assert.deepEqual(clickup.state.sentAssignees, [[999], undefined, [185], undefined, undefined]);
+    assert.deepEqual(refusals, [
+      ['124', 'assignee', 'ClickUp responded 400: Assignee not found'],
+      ['124', 'assignee', 'ClickUp did not assign the user 185'],
+      ['124', 'assignee', 'ana is not the id of a ClickUp user'],
+      ['124', 'assignee', '9007199254740993 is not the id of a ClickUp user'],
+    ]);
+  });
+});
+
 describe('a workspace connects ClickUp (FRU-625)', () => {
   const worldWith = worlds();
 
@@ -430,5 +490,254 @@ describe('a workspace connects ClickUp (FRU-625)', () => {
       token: PERSONAL,
       extra: {},
     });
+  });
+
+  it('keeps a status of arrival of a list it reads now, creates the task in it, and says one that left (FRU-746)', async () => {
+    const { env, clickup } = await envWith({ FRUITBACK_CLICKUP_OAUTH: undefined } as Partial<WorkerEnv>);
+    const { token, workspace, site, base } = await acme(env);
+    assert.equal(
+      (await callOn(env, 'POST', `${base}/connectors`, { token, body: { kind: 'clickup', token: PERSONAL } })).status,
+      201,
+    );
+    const [connector] = await env.accounts.connectors(workspace.id);
+    const id = connector?.id as string;
+    const set = await callOn(env, 'POST', `${base}/sites/${site.id}/destination`, {
+      token,
+      body: { connector: id, teamId: '124' },
+    });
+    assert.equal(set.status, 200, await set.clone().text());
+    const settings = await callOn(env, 'GET', `${base}/connectors/${id}/settings`, { token });
+    assert.deepEqual(((await settings.json()) as { capabilities: string[] }).capabilities, [
+      'state',
+      'assignee',
+      'template',
+      'details',
+      'labels',
+      'priority',
+    ]);
+
+    // The statuses of the list the site sends to, each with its stage, and none of a list nobody sends to.
+    const states = await callOn(env, 'GET', `${base}/connectors/${id}/states?place=124`, { token });
+    assert.equal(states.status, 200, await states.clone().text());
+    assert.deepEqual(
+      ((await states.json()) as { states: { id: string; teamId: string; stage: string }[] }).states.map(
+        ({ id: state, teamId, stage }) => ({ state, teamId, stage }),
+      ),
+      [
+        { state: 'to do', teamId: '124', stage: 'new' },
+        { state: 'in progress', teamId: '124', stage: 'progress' },
+        { state: 'complete', teamId: '124', stage: 'done' },
+      ],
+    );
+    const elsewhere = await callOn(env, 'GET', `${base}/connectors/${id}/states?place=125`, { token });
+    assert.deepEqual(((await elsewhere.json()) as { states: unknown[] }).states, []);
+
+    // A status the list does not have is refused, and nothing is kept.
+    const save = (state: string) =>
+      callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+        token,
+        body: { place: '124', places: { '124': { state } } },
+      });
+    const unknown = await save('in review');
+    assert.equal(unknown.status, 400);
+    assert.deepEqual(await unknown.json(), { error: 'unknown-state', state: 'in review' });
+    assert.equal((await env.accounts.sealedKey(id))?.settings.places, undefined);
+    assert.equal((await save('in progress')).status, 200);
+
+    const written = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
+    assert.equal(written.status, 201, await written.clone().text());
+    assert.deepEqual(clickup.state.tasks[0]?.status, { status: 'in progress', type: 'custom' });
+
+    // The status leaves the list in ClickUp: the next note arrives in the first one, and the place says so.
+    clickup.state.statuses = clickup.state.statuses.filter((each) => each.status !== 'in progress');
+    const again = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
+    assert.equal(again.status, 201, 'the note is not lost for a setting');
+    assert.deepEqual(clickup.state.tasks[1]?.status, { status: 'to do', type: 'open' });
+    const refused = (await env.accounts.sealedKey(id))?.settings.refused?.['124'];
+    assert.deepEqual(
+      { ...refused, since: undefined },
+      { setting: 'state', cause: 'This status is no longer in the list', since: undefined, count: 1 },
+    );
+  });
+
+  it('reads the place of a key that names a project too, by the destination that holds it (review of #1031)', async () => {
+    const { env } = await envWith({ FRUITBACK_CLICKUP_OAUTH: undefined } as Partial<WorkerEnv>);
+    const { token, workspace, site, base } = await acme(env);
+    assert.equal(
+      (await callOn(env, 'POST', `${base}/connectors`, { token, body: { kind: 'clickup', token: PERSONAL } })).status,
+      201,
+    );
+    const [connector] = await env.accounts.connectors(workspace.id);
+    const id = connector?.id as string;
+    // A destination with a project beside its list: its key in `places` is `<list>/<project>`.
+    assert.equal(
+      await env.accounts.setDestinations(workspace.id, site.id, [{ connector: id, teamId: '124', projectId: 'p9' }]),
+      true,
+    );
+
+    const states = await callOn(env, 'GET', `${base}/connectors/${id}/states?place=124%2Fp9`, { token });
+    assert.equal(states.status, 200, await states.clone().text());
+    assert.deepEqual(
+      ((await states.json()) as { states: { id: string; teamId: string }[] }).states.map((each) => each.teamId),
+      ['124', '124', '124'],
+    );
+    const saved = await callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+      token,
+      body: { place: '124/p9', places: { '124/p9': { state: 'in progress' } } },
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+    // Two keys of one list: the list is read once for the save (review of #1031, #9140cc).
+    assert.equal(
+      await env.accounts.setDestinations(workspace.id, site.id, [
+        { connector: id, teamId: '124', projectId: 'p9' },
+        { connector: id, teamId: '124', projectId: 'p8' },
+      ]),
+      true,
+    );
+    const reads: string[] = [];
+    const counted = env.context.trackerHttp as NonNullable<typeof env.context.trackerHttp>;
+    env.context.trackerHttp = async (input, init) => {
+      if ((init?.method ?? 'GET') === 'GET' && new URL(String(input)).pathname === '/api/v2/list/124') {
+        reads.push(String(input));
+      }
+
+      return counted(input, init);
+    };
+    const both = await callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+      token,
+      body: { places: { '124/p9': { state: 'complete' }, '124/p8': { state: 'to do' } } },
+    });
+    assert.equal(both.status, 200, await both.clone().text());
+    assert.equal(reads.length, 1);
+    env.context.trackerHttp = counted;
+    // A key no site sends to has no state to check.
+    const nowhere = await callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+      token,
+      body: { places: { '125': { state: 'in progress' } } },
+    });
+    assert.equal(nowhere.status, 400);
+    assert.deepEqual(await nowhere.json(), { error: 'unknown-state', state: 'in progress' });
+  });
+});
+
+describe('the status a task arrives in, set on its list (FRU-746)', () => {
+  /** The policy of a list whose status of arrival is `state`, and the refusals the store said. */
+  function policyWith(state: string) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { '124': { state } },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('creates the task in the status chosen for its list, by the name the list gives it', async () => {
+    const clickup = fakeClickup();
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+    const { policy, refused } = policyWith('in progress');
+    await store.create(note(), { teamId: '124' }, policy);
+
+    assert.deepEqual(clickup.state.tasks[0]?.status, { status: 'in progress', type: 'custom' });
+    assert.deepEqual(refused, []);
+  });
+
+  it('creates the task in the first status when the status left the list, and says so', async () => {
+    const clickup = fakeClickup();
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+    const { policy, refused } = policyWith('in review');
+    const created = await store.create(note(), { teamId: '124' }, policy);
+
+    assert.equal(created.identifier, '#86abc1', 'the note is not lost for a setting');
+    assert.deepEqual(clickup.state.tasks[0]?.status, { status: 'to do', type: 'open' });
+    assert.deepEqual(refused, [{ place: '124', setting: 'state', cause: 'This status is no longer in the list' }]);
+  });
+
+  it('creates the task again without the status when ClickUp refuses it, with the words of ClickUp', async () => {
+    const clickup = fakeClickup();
+    clickup.state.refusedStatuses.add('in progress');
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+    const { policy, refused } = policyWith('in progress');
+    await store.create(note(), { teamId: '124' }, policy);
+
+    assert.equal(clickup.state.tasks.length, 1, 'one task: the refused create made none');
+    assert.deepEqual(clickup.state.tasks[0]?.status, { status: 'to do', type: 'open' });
+    assert.deepEqual(refused, [{ place: '124', setting: 'state', cause: 'ClickUp responded 400: Status not found' }]);
+  });
+
+  it('blames no status for a ClickUp that is down: the note fails as before', async () => {
+    const clickup = fakeClickup();
+    const { policy, refused } = policyWith('in progress');
+    // Every create answers 500: the list, not the status.
+    const down: typeof clickup.http = async (input, init) =>
+      init?.method === 'POST' && String(input).endsWith('/task')
+        ? Response.json({ err: 'Internal error' }, { status: 500 })
+        : clickup.http(input, init);
+    const reached = { ...accessTo(clickup), http: down };
+
+    await assert.rejects(
+      plugin.store(reached, { connector: 'con_1' }).create(note(), { teamId: '124' }, policy),
+      ClickupAnswered,
+    );
+    assert.deepEqual(refused, []);
+    assert.equal(clickup.state.tasks.length, 0);
+  });
+});
+
+describe('the tags and the priority of a ClickUp list (FRU-749)', () => {
+  function policyWith(settings: { labels?: string[]; priority?: string }) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { '124': settings },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('offers the tags of the space of the list, less the tags of the read, and the four priorities', async () => {
+    const clickup = fakeClickup();
+    clickup.state.tags.set('790', new Set(['bug', 'fruitback', 'web']));
+    assert.deepEqual(await plugin.options?.(accessTo(clickup), '124'), {
+      labels: [
+        { id: 'bug', name: 'bug' },
+        { id: 'web', name: 'web' },
+      ],
+      priorities: [
+        { id: '1', name: 'Urgent' },
+        { id: '2', name: 'High' },
+        { id: '3', name: 'Normal' },
+        { id: '4', name: 'Low' },
+      ],
+    });
+  });
+
+  it('creates the task with the tags of the place beside the tags of the read, and its priority', async () => {
+    const clickup = fakeClickup();
+    clickup.state.tags.set('790', new Set(['bug']));
+    const { policy, refused } = policyWith({ labels: ['bug'], priority: '2' });
+    await plugin.store(accessTo(clickup), { connector: 'con_1' }).create(note(), { teamId: '124' }, policy);
+
+    const [task] = clickup.state.tasks;
+    assert.deepEqual(task?.tags, ['fruitback', pageTag(PAGE, 'site_1'), 'bug']);
+    assert.equal(task?.priority, 2);
+    assert.deepEqual(refused, []);
+  });
+
+  it('leaves out a tag that left the space, keeps the rest, and says which', async () => {
+    const clickup = fakeClickup();
+    clickup.state.tags.set('790', new Set(['bug']));
+    const { policy, refused } = policyWith({ labels: ['bug', 'old'], priority: '1' });
+    await plugin.store(accessTo(clickup), { connector: 'con_1' }).create(note(), { teamId: '124' }, policy);
+
+    assert.deepEqual(clickup.state.tasks[0]?.tags, ['fruitback', pageTag(PAGE, 'site_1'), 'bug']);
+    assert.equal(clickup.state.tasks[0]?.priority, 1);
+    assert.deepEqual(refused, [{ place: '124', setting: 'labels', cause: 'No longer in the space: old' }]);
   });
 });

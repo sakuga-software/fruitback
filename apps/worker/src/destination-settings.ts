@@ -1,5 +1,6 @@
 import {
   DETAIL_LINES,
+  FRUITBACK_LABEL,
   type DetailLine,
   type IssueText,
   MAX_TEMPLATE_DESCRIPTION,
@@ -47,13 +48,16 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
  */
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
-  // FRU-745: the status of arrival of a Linear place.
-  linear: ['replies', 'state', 'template', 'details'],
-  github: ['template', 'details'],
-  gitlab: ['template', 'details'],
-  jira: ['template', 'details'],
-  clickup: ['template', 'details'],
-  asana: ['template', 'details'],
+  // FRU-745: the status of arrival of a Linear place. FRU-746: of a Jira project (a transition after
+  // the create), a ClickUp list (a status) and an Asana project (a section). FRU-747: the assignee of
+  // Linear, GitHub and GitLab. FRU-748: the assignee of Jira, ClickUp and Asana. FRU-749: the labels,
+  // the priority and the milestone that each tool takes (« What each tool takes »).
+  linear: ['replies', 'state', 'assignee', 'template', 'details', 'labels', 'priority', 'milestone'],
+  github: ['assignee', 'template', 'details', 'labels', 'milestone'],
+  gitlab: ['assignee', 'template', 'details', 'labels', 'milestone'],
+  jira: ['state', 'assignee', 'template', 'details', 'labels', 'priority'],
+  clickup: ['state', 'assignee', 'template', 'details', 'labels', 'priority'],
+  asana: ['state', 'assignee', 'template', 'details', 'labels'],
   slack: ['template', 'details'],
   rest: [],
   'claude-routine': [],
@@ -101,11 +105,130 @@ export type DestinationSettings = {
   refused?: Readonly<Record<string, SettingRefusal>>;
 };
 
+/**
+ * A person of a place, as the tracker lists the people an issue can be assigned to (FRU-747). `id` is
+ * what the tracker takes to assign: the id of a Linear user, the login of GitHub, the id of a GitLab
+ * user. `detail` tells two people of one name apart (`@login`).
+ */
+export type TrackerPerson = { id: string; name: string; detail?: string };
+
+/** The most people a list of a place answers: past it, a person is not offered. */
+export const MAX_PEOPLE = 1_000;
+
+/**
+ * The settings of the place of one creation, and how to say that the tracker refused one of them
+ * (FRU-745, FRU-747). A store reads them from its policy with `placeDefaultsOf`.
+ */
+export type PlaceDefaults = {
+  settings: PlaceSettings;
+  refused: (setting: PlaceSetting, cause: string) => Promise<void>;
+};
+
+/**
+ * The settings of the place `<team>[/<project>]` on the policy of a creation, or `undefined`: the
+ * place has none, and the issue is today's. A refusal that cannot be kept is said in the log, and
+ * costs the note nothing.
+ */
+export function placeDefaultsOf(
+  policy: {
+    places?: Readonly<Record<string, PlaceSettings>>;
+    settingRefused?: (place: string, setting: PlaceSetting, cause: string) => Promise<void>;
+  },
+  teamId: string | undefined,
+  projectId: string | undefined,
+): PlaceDefaults | undefined {
+  const key = placeKey(teamId, projectId);
+  const settings = key === undefined ? undefined : policy.places?.[key];
+  if (key === undefined || settings === undefined) return undefined;
+  const told = policy.settingRefused;
+
+  return {
+    settings,
+    refused: async (setting, cause) => {
+      await told?.(key, setting, cause).catch((failure: unknown) => {
+        console.error('[fruitback] the refusal of a setting was not kept', failure);
+      });
+    },
+  };
+}
+
+/**
+ * Creates an issue with the settings `asked`, in their order. When the tracker refuses the input
+ * (`isRefusal`), it creates it again without the last setting, then without the one before, and so
+ * on. The first creation that goes through blames the setting it left out last, with the words of the
+ * refusal before it: the note is never lost for a setting. When the creation with no setting is
+ * refused too, the place is refused: that error is thrown, and no setting is blamed.
+ *
+ * Two settings refused at once: the one left out first goes through unblamed, and is blamed at a
+ * later note, once the other is changed. A refusal costs one more call to the tracker, which creates
+ * nothing.
+ */
+export async function createWithSettings<T>(
+  asked: readonly PlaceSetting[],
+  create: (kept: readonly PlaceSetting[]) => Promise<T>,
+  isRefusal: (error: unknown) => boolean,
+  refused: PlaceDefaults['refused'] | undefined,
+  /** The words of a refusal the destination shows. Absent: the message of the error. */
+  causeOf: (error: unknown) => string = (error) => (error instanceof Error ? error.message : String(error)),
+): Promise<T> {
+  const kept = [...asked];
+  let before: unknown;
+  for (;;) {
+    try {
+      const created = await create(kept);
+      const left = asked[kept.length];
+      if (left !== undefined) await refused?.(left, causeOf(before));
+
+      return created;
+    } catch (error) {
+      if (!isRefusal(error) || kept.length === 0) throw error;
+      before = error;
+      kept.pop();
+    }
+  }
+}
+
 /** The places that one connector keeps settings for. A request cannot grow the column past it. */
 export const MAX_PLACES = 200;
 export const MAX_LABELS = 10;
 /** The cause of a refusal, as the tracker wrote it, cut to this length. */
 export const MAX_REFUSAL_CAUSE = 300;
+
+/**
+ * A label, a priority or a milestone of a place, as the tracker lists it (FRU-749). `id` is what the
+ * tracker takes: the id of a Linear label, the name of a GitHub, GitLab or Jira label or a ClickUp tag,
+ * the gid of an Asana tag, the number of a priority or of a GitHub milestone, the id of another one.
+ */
+export type TrackerOption = { id: string; name: string };
+
+/** What a place offers for its labels, its priority and its milestone: only what its kind takes. */
+export type PlaceOptions = { labels?: TrackerOption[]; priorities?: TrackerOption[]; milestones?: TrackerOption[] };
+
+/** The most options of one list that a place answers: past it, an option is not offered. */
+export const MAX_OPTIONS = 1_000;
+
+/**
+ * Whether a label is one of the read of Fruitback (`fruitback`, `fruitback:<client>`, and the label of
+ * a page of Jira or the tag of a page of ClickUp and Asana). Those are on every issue already, and a
+ * read finds the notes by them: they are never offered, nor kept as a setting.
+ */
+export function isReadLabel(name: string): boolean {
+  const lower = name.toLowerCase();
+
+  return (
+    lower === FRUITBACK_LABEL || lower.startsWith(`${FRUITBACK_LABEL}:`) || lower.startsWith(`${FRUITBACK_LABEL}-page-`)
+  );
+}
+
+/**
+ * The settings of `asked` that a place keeps, in the order a creation leaves them out: the last one
+ * first. `labels` is asked only when it holds a label.
+ */
+export function askedSettings(settings: PlaceSettings, order: readonly PlaceSetting[]): PlaceSetting[] {
+  return order.filter((setting) =>
+    setting === 'labels' ? (settings.labels?.length ?? 0) > 0 : settings[setting] !== undefined,
+  );
+}
 
 /** A string of 1 to `max` characters with no control character: an id of a team, a state, a person. */
 function printable(value: unknown, max: number): value is string {
