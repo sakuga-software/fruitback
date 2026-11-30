@@ -218,12 +218,6 @@ export function draftAfter(draft: Access, before: Site, site: Site): Access {
   return draft;
 }
 
-/**
- * What the console sends to `POST …/sites` for this access: what the table shows. Where only members
- * write, the table says « Never » for the rights of a visitor, and that is what is stored: a site
- * opened again later does not bring back rights nobody sees. The e-mail is sent where anybody writes
- * only, as FRU-604 did: the worker keeps it, and it does nothing elsewhere.
- */
 /** What `accessBody` sends to `POST …/sites`, typed so that the save check of the tab needs no cast. */
 export type AccessBody = {
   url: string;
@@ -240,6 +234,12 @@ export type AccessBody = {
   visitorIdentity?: Access['visitorIdentity'];
 };
 
+/**
+ * What the console sends to `POST …/sites` for this access: what the table shows. Where only members
+ * write, the table says « Never » for the rights of a visitor, and that is what is stored: a site
+ * opened again later does not bring back rights nobody sees. The e-mail is sent where anybody writes
+ * only, as FRU-604 did: the worker keeps it, and it does nothing elsewhere.
+ */
 export function accessBody(origin: string, access: Access): AccessBody {
   const writes = access.writers === 'anyone';
 
