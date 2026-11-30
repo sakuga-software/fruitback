@@ -18,9 +18,12 @@ import { join } from 'node:path';
  * for 4.9 min each in the model (run 40729487712). Write `durations.json` again from recent runs
  * when one part stays the longest over several runs.
  *
- * A new spec file is not in `durations.json`: it counts as the mean of the files that are. Every spec
- * file of the folder is in exactly one part, whatever the file holds. `pnpm e2e:durations` writes
- * the file again from the log of a run (`tools/ci/e2e-durations.ts`).
+ * A spec file that is not in `durations.json` counts as the mean of the files that are, but the
+ * suite refuses one (`unmeasured`): a pull request that adds a spec writes its seconds too, measured
+ * on CI or from a spec of the same kind. Seven specs came in without theirs, counted as 0 by the test
+ * of the balance, and the next new spec turned it red (FRU-743). Every spec file of the folder is in
+ * exactly one part, whatever the file holds. `pnpm e2e:durations` writes the file again from the log
+ * of a run (`tools/ci/e2e-durations.ts`).
  */
 
 export const SPEC = /\.spec\.ts$/;
@@ -42,6 +45,39 @@ export function partSeconds(files: readonly string[], seconds: (file: string) =>
   return Math.max(...busy);
 }
 
+/**
+ * The files of `files` that `durations` does not measure: no seconds, or seconds that are not a
+ * positive number. No run takes 0 s, so a 0 is a file counted as free, the miscount this guards
+ * against. The suite requires none (`ci-e2e-shards.test.ts`), so a new spec brings its seconds with it.
+ */
+export function unmeasured(files: readonly string[], durations: Readonly<Record<string, number>>): string[] {
+  return files.filter((file) => !measured(durations[file])).toSorted();
+}
+
+/** Seconds that a run measured: a finite number above 0. The guard and the model read them alike. */
+function measured(seconds: number | undefined): seconds is number {
+  return seconds !== undefined && Number.isFinite(seconds) && seconds > 0;
+}
+
+/**
+ * The seconds of a file in the model: its duration, or the mean of the files of `files` that have one.
+ * A file that no run measured still takes time on CI: counting it as 0 makes its part look short.
+ */
+export function modelSeconds(
+  files: readonly string[],
+  durations: Readonly<Record<string, number>>,
+): (file: string) => number {
+  const known = files.map((file) => durations[file]).filter(measured);
+  const mean = known.length === 0 ? 1 : known.reduce((sum, each) => sum + each, 0) / known.length;
+
+  // A 0, a negative or a NaN counts as the mean, as `unmeasured` names it: never as a free file.
+  return (file) => {
+    const seconds = durations[file];
+
+    return measured(seconds) ? seconds : mean;
+  };
+}
+
 /** `files` in `parts` parts, by their `durations` in seconds. The files of each part are sorted. */
 export function partsOf(
   files: readonly string[],
@@ -49,9 +85,7 @@ export function partsOf(
   parts: number,
   workers: number,
 ): string[][] {
-  const known = files.map((file) => durations[file]).filter((each): each is number => each !== undefined);
-  const mean = known.length === 0 ? 1 : known.reduce((sum, each) => sum + each, 0) / known.length;
-  const seconds = (file: string): number => durations[file] ?? mean;
+  const seconds = modelSeconds(files, durations);
   const total = (part: readonly string[]): number => part.reduce((sum, file) => sum + seconds(file), 0);
 
   const out: string[][] = Array.from({ length: parts }, () => []);
