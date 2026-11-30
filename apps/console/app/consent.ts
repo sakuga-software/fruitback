@@ -160,6 +160,25 @@ export function followConsent(
   save: (consent: Consent) => Promise<boolean>,
   answer: Answer | undefined = consentOfBrowser(),
 ): void {
+  // A click of this page that no account heard yet is newer than any answer the account holds (#8e26a4).
+  const click = unsaved;
+  unsaved = undefined;
+  if (click !== undefined) {
+    if (account.analyticsConsent !== click) void save(click);
+
+    return;
+  }
   if (answer === undefined || account.analyticsConsent !== undefined) return;
   void save(answer.consent);
+}
+
+/** A click on the banner given before this page knew who is signed in, or `undefined`. */
+let unsaved: Consent | undefined;
+
+/**
+ * A click on the banner that no account heard: the person is not signed in yet, or `/console/me` did not
+ * answer yet. The next `followConsent` writes it, even over an answer the account holds.
+ */
+export function keepUnsavedClick(consent: Consent): void {
+  unsaved = consent;
 }
