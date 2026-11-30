@@ -260,7 +260,9 @@ export function DestinationSettings({
               <strong className="block">
                 {t('{tool} refused {setting}', { tool, setting: t(REFUSED_SETTING[refusal.setting]) })}
               </strong>
-              {refusal.cause}{' '}
+              {refusal.cause}
+              {/* The words of the tracker end with no stop, as Linear writes them: the sentence after needs one. */}
+              {/[.!?…]$/.test(refusal.cause.trim()) ? ' ' : '. '}
               {refusal.count === 1
                 ? t('Since {when}, one issue arrived without it. Change it, then save.', {
                     when: moment(refusal.since),

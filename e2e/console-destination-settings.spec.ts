@@ -331,7 +331,11 @@ test('an owner chooses the status a note arrives in, and a status removed says Â
   const worker = await workerWith(
     page,
     {
-      ...REFUSED,
+      ...DEFAULTS,
+      // The words of Linear, with no stop at the end.
+      refused: {
+        t1: { setting: 'state', cause: 'Entity not found: WorkflowState', since: '2026-11-27T09:00:00.000Z', count: 3 },
+      },
       places: { t1: { state: 'st_removed' } },
     },
     { linear: ['replies', 'state', 'template', 'details'] },
@@ -341,6 +345,10 @@ test('an owner chooses the status a note arrives in, and a status removed says Â
   await row(page, 'Linear Â· Web').getByRole('button', { name: 'Settings of Linear Â· Web' }).click();
   await expect(drawer(page).locator('[data-setting-refused="state"]')).toContainText(
     'Linear refused the status of arrival',
+  );
+  // The panel puts a stop after the words of Linear, before its own sentence.
+  await expect(drawer(page).locator('[data-setting-refused="state"]')).toContainText(
+    'Entity not found: WorkflowState. Since',
   );
 
   // The states of the team of the place only, each with its stage; the one kept and removed is said.
