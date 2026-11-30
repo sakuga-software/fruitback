@@ -983,7 +983,10 @@ restyle, how a pin says how sure it is, and who carries the calls to the worker.
     `canAttach`, the `capture` of the place the composer opens on (the one remembered, or the first):
     `{ join: false }` takes none, `area: 'window'` takes the whole visible tab (`window.png`, framed on
     the element). `captureToJoin` of `destinations.ts` decides; a place that says nothing is the
-    element, as before, and a widget of before ignores the field. It shows as a thumbnail with the
+    element, as before, and a widget of before ignores the field. The place is the one the composer
+    opens on, by the same rule (`placeToOpenOn`). **A place chosen later in the open composer takes no
+    second capture**: a capture hides the widget for two frames, and the composer would blink under the
+    person who is writing. The capture taken stays, with its cross; the camera takes another. It shows as a thumbnail with the
     element framed (the frame is in fractions of the picture), a cross removes it, a click opens it
     whole, and Esc gives the focus back to the thumbnail. **It waits in the composer (`local`) and
     is sent only with the note**: a person who removes it, or who never sends, sent nothing. Nothing
