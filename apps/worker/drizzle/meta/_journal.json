@@ -449,6 +449,13 @@
       "when": 1795881230963,
       "tag": "0063_workspace_slugs",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1796035186903,
+      "tag": "0064_sites_visitor_identity",
+      "breakpoints": true
     }
   ]
 }

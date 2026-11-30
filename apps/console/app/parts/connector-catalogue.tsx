@@ -1,11 +1,13 @@
 import { type ReactNode, type Ref, useState } from 'react';
 import type { Connector } from '../api';
+import { isNewKind } from '../connector-news';
 import { msg, t } from '../i18n';
 import { Button, Field, Menu, ViewTab, folded } from '../ui';
 import { useLocale } from '../use-locale';
 import { ConnectorLogo } from '../connector-logos';
 import type { LogoKind } from '../connector-logo-kinds.ts';
 import { NoteIcon } from '../note-icons';
+import { RailIcon } from '../rail-icons';
 import { trackerOf } from '../trackers/index.ts';
 import { isPluginKind } from '../trackers/plugin.ts';
 import { KEY_PROBLEMS, KINDS } from './connector-parts';
@@ -14,14 +16,19 @@ import { Pill } from './connector-health';
 /**
  * The catalogue « Add a connector » (FRU-690): a search, the groups of the segment, and a tile for
  * each kind, with its logo, one line of what a note becomes there, and its state. What a tile offers
- * and what opens under it (a form, a refusal) come from the screen, which holds the forms.
+ * and what opens under it (a form, a refusal) come from the screen, which holds the forms. The new
+ * kinds are a group at the top, « New in Fruitback » (FRU-741).
  */
 
 /** A group of the catalogue: the segment above the tiles (FRU-690). */
 type Group = 'trackers' | 'agents' | 'developers';
 
-/** What a tile of the catalogue says before it is connected: what a note becomes there, in one line. */
-export type Entry = { kind: LogoKind; name: string; short: string; group: Group; fresh?: true };
+/**
+ * What a tile of the catalogue says before it is connected: what a note becomes there, in one line.
+ * `since`: the day of the release that brought the kind (`YYYY-MM-DD`), which makes it new for a time
+ * (`connector-news.ts`, FRU-741).
+ */
+export type Entry = { kind: LogoKind; name: string; short: string; group: Group; since?: string };
 
 /**
  * The catalogue, in the order of the mockup of FRU-690. `name` is the name of the kind where it can
@@ -45,7 +52,8 @@ const CATALOGUE: readonly Entry[] = [
     name: KINDS['claude-routine'].name,
     short: msg('A routine of your team starts'),
     group: 'agents',
-    fresh: true,
+    // v0.8.0.
+    since: '2026-11-26',
   },
 ];
 
@@ -89,6 +97,15 @@ const TOUCH =
 
 /** The id of the title « Add a connector », which « New connector » scrolls to. */
 export const ADD_TITLE = 'add-title';
+/** The id of the title of the group of the new kinds (FRU-741). */
+const NEWS_TITLE = 'news-title';
+
+/**
+ * FRU-690: tiles of 64 px, one at 390 px. FRU-727: no tile narrower than 260 px, so that its button
+ * never squeezes its words: four in a row at 1440 px, two at 834 px. A tile whose form is open, or
+ * that says why it did not connect, takes the whole row.
+ */
+const TILES = 'grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-[10px]';
 
 /** The long sentence of a kind: its own, or the one of its plugin (FRU-621). */
 function detailOf(kind: LogoKind): string {
@@ -144,6 +161,7 @@ export function Catalogue({
   const cannot = !manages || !available;
   // The tile whose form is open stays, whatever the search and the group: its form can hold the
   // secret of an address, shown once (raised in review).
+  const countOf = (kind: LogoKind) => connectedKinds.filter((each) => each === kind).length;
   const shownEntries = CATALOGUE.filter(
     (entry) =>
       entry.kind === adding ||
@@ -153,6 +171,28 @@ export function Catalogue({
             folded(words).includes(folded(typed.trim())),
           ))),
   );
+  // FRU-741: the new kinds go first, in a group of their own; the search and the segment apply to it.
+  const now = Date.now();
+  const news = shownEntries.filter((entry) => isNewKind(entry.since, countOf(entry.kind), now));
+  const others = shownEntries.filter((entry) => !news.includes(entry));
+  const tileOf = (entry: Entry) => {
+    // FRU-727: a workspace can connect a kind more than once (two workspaces of Linear, two
+    // addresses), and the tile counts them.
+    const count = countOf(entry.kind);
+
+    return (
+      <Tile
+        key={entry.kind}
+        entry={entry}
+        detail={detailOf(entry.kind)}
+        offer={offerOf(entry)}
+        connected={count}
+        cannot={cannot}
+        typing={adding === entry.kind}
+        under={underOf(entry.kind)}
+      />
+    );
+  };
 
   return (
     // FRU-727: the head and the tiles follow the width of the section, not the one of the window.
@@ -201,32 +241,49 @@ export function Catalogue({
           {t('No connector matches « {search} ».', { search: typed.trim() })}
         </p>
       ) : (
-        // FRU-690: tiles of 64 px, one at 390 px. FRU-727: no tile narrower than 260 px, so that its
-        // button never squeezes its words: four in a row at 1440 px, two at 834 px. A tile whose form
-        // is open, or that says why it did not connect, takes the whole row.
-        <ul className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-[10px]">
-          {shownEntries.map((entry) => {
-            const under = underOf(entry.kind);
-            // FRU-727: a workspace can connect a kind more than once (two workspaces of Linear,
-            // two addresses), and the tile counts them.
-            const count = connectedKinds.filter((kind) => kind === entry.kind).length;
-
-            return (
-              <Tile
-                key={entry.kind}
-                entry={entry}
-                detail={detailOf(entry.kind)}
-                offer={offerOf(entry)}
-                connected={count}
-                cannot={cannot}
-                typing={adding === entry.kind}
-                under={under}
-              />
-            );
-          })}
-        </ul>
+        <div className="flex flex-col gap-[16px]">
+          {/*
+           * FRU-741: the new kinds under their title, and nothing « new » in a tile: its name, its line
+           * and its button keep their room. The group goes when it is empty.
+           */}
+          {news.length === 0 ? null : (
+            <div className="flex flex-col gap-[8px]" data-news>
+              <h3
+                id={NEWS_TITLE}
+                className="flex items-center gap-[6px] text-hint leading-auto font-semibold text-fresh"
+              >
+                <RailIcon name="news" small />
+                {t('New in Fruitback')}
+              </h3>
+              <ul aria-labelledby={NEWS_TITLE} className={TILES}>
+                {news.map(tileOf)}
+              </ul>
+            </div>
+          )}
+          {others.length === 0 ? null : <ul className={TILES}>{others.map(tileOf)}</ul>}
+        </div>
       )}
     </section>
+  );
+}
+
+/**
+ * « Soon », for a kind that cannot be connected yet (FRU-741): a dashed button that does nothing, at
+ * the place and the height of « Connect ». A screen reader hears the source with it.
+ */
+function Soon({ name }: { name: string }) {
+  useLocale();
+
+  return (
+    <Button
+      tone="outline"
+      size="small"
+      disabled
+      className="border-dashed"
+      label={t('{source}: soon', { source: name })}
+    >
+      {t('Soon')}
+    </Button>
   );
 }
 
@@ -277,7 +334,8 @@ function Count({ count, said }: { count: number; said: boolean }) {
 
 /**
  * A tile of the catalogue (FRU-690): the logo in its box of 36 px, the name, one line of what a note
- * becomes there, cut at its end, and the state at the right: « Connect », « Soon », or « Not set up ».
+ * becomes there, cut at its end, and the state at the right: « Connect », « Soon » (a dashed button that
+ * does nothing, FRU-741), or « Not set up ».
  * A kind already connected (FRU-727) has its count on its logo, and « Add » to connect one more; a
  * person who cannot add one reads « Connected ». A tile that is open (its form, a refusal) takes the
  * whole row, and what opened is under its line.
@@ -327,9 +385,13 @@ function Tile({
           {connected > 0 ? <Count count={connected} said={adds && offer.busy === undefined} /> : null}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-[4px]" title={detail === '' ? undefined : detail}>
-          <span className="flex min-w-0 items-center gap-[6px]">
-            <span className="truncate text-body leading-auto font-semibold">{name}</span>
-            {entry.fresh === true && connected === 0 ? <Pill tone="alert">{t('New')}</Pill> : null}
+          {/*
+           * FRU-741: the name goes to a second line rather than being cut: a tile of 280 px keeps
+           * « Claude Code routine » whole beside « Connect », and « Routine Claude Code » beside
+           * « Connecter ». The tile keeps its 64 px: two lines and the line under them take 50 px.
+           */}
+          <span className="line-clamp-2 text-body leading-auto font-semibold" data-tile-name>
+            {name}
           </span>
           {/* One line, cut at its end; the whole sentence is the tooltip. */}
           <span className="truncate text-hint leading-auto text-muted" data-tile-line>
@@ -338,7 +400,7 @@ function Tile({
         </span>
         <span className={`flex flex-none items-center gap-[4px] ${TOUCH}`}>
           {connected > 0 && !adds ? <Pill tone="done">{t('Connected')}</Pill> : null}
-          {offer.state === 'soon' && connected === 0 ? <Pill tone="neutral">{t('Soon')}</Pill> : null}
+          {offer.state === 'soon' && connected === 0 ? <Soon name={name} /> : null}
           {offer.state === 'unset' && connected === 0 ? <Pill tone="neutral">{t('Not set up')}</Pill> : null}
           {/* A workspace can connect a second one: another workspace of Linear, another address. */}
           {adds ? (
