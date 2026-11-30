@@ -997,6 +997,35 @@ describe('a connection that step 3 of the setup starts becomes the destination o
     ]);
   });
 
+  it('writes the team for the connector of before when the setup finds it, and « Reconnect » writes none', async () => {
+    const env = await envWith();
+    const linear = fakeLinear();
+    const world = await acme(env);
+    const before = await connected(env, linear, world);
+    // The site of the case keeps its notes in Fruitback again: the place that `connected` wrote goes.
+    assert.ok(await world.accounts.setDestinations(world.workspace.id, world.site.id, []));
+    assert.deepEqual(await placesOf(world), []);
+
+    // « Reconnect Linear » names its connector: no site changes.
+    const again = await comeBack(
+      env,
+      linear,
+      await leave(env, world, world.owner.token, `/connectors/${before}/reconnect`),
+    );
+    assert.match(again.headers.get('Location') ?? '', /linear=reconnected/);
+    assert.deepEqual(await placesOf(world), []);
+
+    // Step 3 of the setup, for the same workspace of Linear: the connector of before, and its one team.
+    const back = await comeBack(
+      env,
+      linear,
+      await leave(env, world, world.owner.token, '/connectors/linear/oauth', { site: world.site.id }),
+    );
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?connected=linear&connector=${before}`);
+    assert.equal((await world.accounts.connectors(world.workspace.id)).length, 1);
+    assert.deepEqual(await placesOf(world), [{ connector: before, teamId: 'team_design', label: 'Linear · Design' }]);
+  });
+
   it('writes nothing when Linear answers several teams: the setup shows them in one list', async () => {
     const env = await envWith();
     const linear = fakeLinear();

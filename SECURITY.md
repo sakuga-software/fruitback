@@ -1762,7 +1762,7 @@ by consent at Linear, and no personal key is typed.
   one team, through the check of a place that the console uses (`placeOf`: a connector and a site
   of the workspace, a team the token reaches). With several teams it writes nothing, and the person
   chooses in the console with the usual route and its `manage-sites`. A connection of « Connectors »
-  names no site and changes none. A consent that connects a connector again changes no site either.
+  names no site and changes none. « Reconnect Linear », which names its connector, changes no site either. A consent from step 3 that finds the connector of the same workspace of Linear in this workspace makes that connector the destination of the site, as a new one would: the person chose « Send to Linear » for that site.
 - Disconnecting removes the connector whatever Linear answers, then revokes the pair at Linear when
   no connector of the instance still holds it. A pair kept before the worker knew its workspace of
   Linear was made for its connector alone, and is revoked.
