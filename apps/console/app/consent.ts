@@ -164,7 +164,13 @@ export function followConsent(
   const click = unsaved;
   unsaved = undefined;
   if (click !== undefined) {
-    if (account.analyticsConsent !== click) void save(click);
+    // A write that fails keeps the click for the next `/console/me`, unless a newer click came since
+    // (finding 4f6c4b of Kentō).
+    if (account.analyticsConsent !== click) {
+      void save(click).then((saved) => {
+        if (!saved && unsaved === undefined) unsaved = click;
+      });
+    }
 
     return;
   }

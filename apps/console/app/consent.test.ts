@@ -119,6 +119,24 @@ describe('the answer written on the account (FRU-758)', () => {
     assert.deepEqual(sent, ['granted']);
   });
 
+  it('keeps a click whose write failed for the next /console/me (#4f6c4b)', async () => {
+    const sent: string[] = [];
+    let up = false;
+    const save = async (consent: string) => {
+      sent.push(consent);
+
+      return up;
+    };
+    keepUnsavedClick('granted');
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'granted', day: '2026-11-30' });
+    await new Promise((resolve) => setImmediate(resolve));
+    up = true;
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'granted', day: '2026-11-30' });
+    await new Promise((resolve) => setImmediate(resolve));
+    followConsent({ analyticsConsent: 'granted' }, save, { consent: 'granted', day: '2026-11-30' });
+    assert.deepEqual(sent, ['granted', 'granted']);
+  });
+
   it('writes one answer at a time, in the order asked, so the newer one is kept (#b382b6)', async () => {
     const started: string[] = [];
     const done: string[] = [];
