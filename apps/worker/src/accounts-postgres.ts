@@ -107,14 +107,14 @@ import {
 import { OWN_SOURCE, type SiteStatus, isBuiltIn } from './site-statuses.ts';
 import { NO_PAGE, NO_SITE, identifierFor, isSameNote, keptRowOf, readJson, stageOf, widgetIdOf } from './note-rows.ts';
 import { excerptOf } from './notes-index.ts';
-import { repliesOf } from './notes-postgres.ts';
+import { repliesOf, resolveTaskDefaults } from './notes-postgres.ts';
 import { changedTaskFields, ownStatusName } from './note-events.ts';
 import { queueTaskEvents } from './note-events-postgres.ts';
 import { StoreError } from './store.ts';
 import { keptAppearanceOf } from './appearance.ts';
 import { readAnalyticsConsent } from './analytics.ts';
 import { applySettingsPatch, noteRefusal } from './destination-settings.ts';
-import { MAX_LABELS, type TaskChange, type TaskLabel } from './task-fields.ts';
+import { MAX_LABELS, type TaskChange, type TaskLabel, taskDefaultsColumn } from './task-fields.ts';
 
 /**
  * The accounts in PostgreSQL (FRU-141), the one place they live since FRU-150. The store on a file
@@ -2452,6 +2452,35 @@ export function createPostgresAccountStore(database: Database): AccountStore {
         await writeTaskFields(db, workspace, site, noteId, kept.id, change, Date.now());
 
         return { set: true as const, identifier: kept.identifier, page: kept.page };
+      });
+    },
+
+    async siteTaskDefaults(workspace, site) {
+      return transaction(async (db) => {
+        const resolved = await resolveTaskDefaults(db, site, workspace);
+
+        return resolved === undefined ? undefined : { defaults: resolved.saved, gone: resolved.gone };
+      });
+    },
+
+    async setSiteTaskDefaults(workspace, site, defaults) {
+      return transaction(async (db) => {
+        const refused = <R extends string>(reason: R) => ({ set: false as const, reason });
+        // The site, for update: the same lock as a status added, moved or removed (FRU-366), so the
+        // status checked below is still there when the row is written.
+        if (!(await siteHeld(db, workspace, site))) return refused('not-found');
+        if (defaults.status !== undefined) {
+          const chosen = await ownStatusOf(db, site, defaults.status);
+          if (typeof chosen === 'string') return refused(chosen);
+        }
+        const named = await namedOf(db, workspace, defaults.assignee, defaults.labels ?? []);
+        if (named !== undefined) return refused(named);
+        await db
+          .update(sites)
+          .set({ task_defaults: taskDefaultsColumn(defaults) })
+          .where(and(eq(sites.id, site), eq(sites.workspace_id, workspace)));
+
+        return { set: true as const };
       });
     },
 
