@@ -10,6 +10,7 @@
     "src/external-protocol.ts",
     "src/feedback-text.ts",
     "src/i18n-core.ts",
+    "src/issue-text.ts",
     "src/issue.ts",
     "src/markdown-description.ts",
     "src/note-tabs.ts",

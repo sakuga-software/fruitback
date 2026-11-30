@@ -1696,7 +1696,7 @@ shares them. `docs/decisions/worker.md`, « The settings of a destination », is
 - The settings, `refused` with them, are in the list of the connectors, which every person who sees
   the tracker reads (`see-tracker`). The cause is the words of the tracker about one setting of the
   workspace: no key, no note, no person.
-- The template of the title and of the description, and the boxes of the details (FRU-744), change
+- The template of the title and of the description, and the boxes of the details, change
   only the words above the block of the note. The block is written after them, whole, always: the
   anchor, the DOM path, the component, the viewport and the browser stay in it whatever a box hides,
   and a template cannot take them out. Hiding a detail is a choice of wording, not a protection: a
