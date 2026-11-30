@@ -11,6 +11,7 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
+import { MAX_PEOPLE, type TrackerPerson, createWithSettings, placeDefaultsOf } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import type { FilesAnswer } from '../store.ts';
 import { type NoteStore, StoreError, type TrackerState } from '../store.ts';
@@ -120,6 +121,34 @@ function sitesOf(extra: Readonly<Record<string, string>>): Site[] {
   }
 }
 
+/** Jira answered a status that is no refusal of the token or the place. `said`: the words of its answer. */
+export class JiraAnswered extends StoreError {
+  readonly status: number;
+  readonly said: string | undefined;
+
+  constructor(status: number, said: string | undefined) {
+    super(`Jira responded ${status}`);
+    this.status = status;
+    this.said = said;
+  }
+}
+
+/** The words of an error of Jira (`errorMessages`, then `errors` by field), or `undefined`. */
+async function wordsOf(response: Response): Promise<string | undefined> {
+  const read = z
+    .object({ errorMessages: z.array(z.string()).optional(), errors: z.record(z.string(), z.string()).optional() })
+    .safeParse(await response.json().catch(() => undefined));
+  if (!read.success) return undefined;
+  const words = [...(read.data.errorMessages ?? []), ...Object.values(read.data.errors ?? {})].join(' ').trim();
+
+  return words === '' ? undefined : words;
+}
+
+/** The cause of a refusal, as « Action required » shows it: the words of Jira when it gave some. */
+function causeOf(error: StoreError): string {
+  return error instanceof JiraAnswered && error.said !== undefined ? `${error.message}: ${error.said}` : error.message;
+}
+
 /**
  * A call to Jira with the token of the connector. A refusal is said as one, anything else is a Jira
  * that is down.
@@ -151,7 +180,7 @@ async function jira(
   if (response.status === 403 || (project && response.status === 404)) {
     throw new TrackerKeyForbidden(`Jira responded ${response.status} for this place`);
   }
-  if (!response.ok) throw new StoreError(`Jira responded ${response.status}`);
+  if (!response.ok) throw new JiraAnswered(response.status, await wordsOf(response));
   if (response.status === 204) return undefined;
 
   return response.json().catch(() => {
@@ -312,20 +341,33 @@ function createJiraStore(
         ...(note.client === undefined ? [] : [jiraLabel(clientLabelName(note.client.id))]),
         pageLabel(note.page.url),
       ];
+      // FRU-748: the assignee of the place, an `accountId`. A person Jira refuses (`400`, its words in
+      // `errors.assignee`) leaves the issue unassigned, and the destination says so.
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const assignee = place?.settings.assignee;
       const created = z.object({ id: z.string(), key: z.string() }).safeParse(
-        await jira(access, `/ex/jira/${site.id}/rest/api/3/issue`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fields: {
-              project: { id: project },
-              issuetype: { id: issueType },
-              summary: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
-              description: buildAdfDescription(note, policy.locale, policy.issueText),
-              labels,
-            },
-          }),
-        }),
+        await createWithSettings(
+          assignee === undefined ? [] : ['assignee'],
+          (kept) =>
+            jira(access, `/ex/jira/${site.id}/rest/api/3/issue`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                fields: {
+                  project: { id: project },
+                  issuetype: { id: issueType },
+                  summary: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
+                  description: buildAdfDescription(note, policy.locale, policy.issueText),
+                  labels,
+                  // « Create issue » of the REST API v3 names the person by `id`, the `accountId`.
+                  ...(kept.includes('assignee') ? { assignee: { id: assignee } } : {}),
+                },
+              }),
+            }),
+          (error) => error instanceof JiraAnswered && error.status === 400,
+          place?.refused,
+          (error) => (error instanceof StoreError ? causeOf(error) : String(error)),
+        ),
       );
       if (!created.success) throw new StoreError('Jira returned no issue');
       const issue = {
@@ -448,6 +490,43 @@ function cursorOf(after: string | undefined): { site: number; at: number } {
   return matched === null ? { site: 0, at: 0 } : { site: Number(matched[1]), at: Number(matched[2]) };
 }
 
+const assignableSchema = z.array(
+  z.object({
+    accountId: z.string().min(1),
+    displayName: z.string().optional(),
+    active: z.boolean().optional(),
+    accountType: z.string().optional(),
+  }),
+);
+
+/** The page of « Find users assignable to issues », its default. */
+const ASSIGNABLE_PAGE = 50;
+
+/**
+ * The people an issue of the project of `place` can be assigned to (FRU-748): « Find users assignable
+ * to issues » (`GET /user/assignable/search?project=`), active people of an Atlassian account (no app,
+ * no customer). Jira filters a window of its users, up to the thousandth: a short page is not the
+ * last one, an empty page is. `MAX_PEOPLE` at most.
+ */
+async function assignableOf(access: TrackerAccess, place: string): Promise<TrackerPerson[]> {
+  const { site, project } = await placeOf(access, place);
+  const people: TrackerPerson[] = [];
+  for (let at = 0; at < MAX_PEOPLE && people.length < MAX_PEOPLE; at += ASSIGNABLE_PAGE) {
+    const params = new URLSearchParams({ project, startAt: String(at), maxResults: String(ASSIGNABLE_PAGE) });
+    const read = assignableSchema.safeParse(
+      await jira(access, `/ex/jira/${site.id}/rest/api/3/user/assignable/search?${params}`),
+    );
+    if (!read.success) throw new StoreError('Jira returned no users');
+    if (read.data.length === 0) break;
+    for (const user of read.data) {
+      if (user.active === false || (user.accountType !== undefined && user.accountType !== 'atlassian')) continue;
+      people.push({ id: user.accountId, name: user.displayName ?? user.accountId });
+    }
+  }
+
+  return people.slice(0, MAX_PEOPLE);
+}
+
 export const plugin: TrackerPlugin = {
   kind: 'jira',
   name: 'Jira',
@@ -559,5 +638,7 @@ export const plugin: TrackerPlugin = {
 
     return read.success ? { name: `${read.data.name} (${read.data.key})` } : undefined;
   },
+  // FRU-748: the people Jira lets the issues of the project be assigned to.
+  people: assignableOf,
   store: (access, options) => createJiraStore(access, options),
 };
