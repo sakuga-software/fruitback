@@ -1,19 +1,11 @@
 import { type Dispatch, type SetStateAction, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { API, type Me, type Site, type Workspace, call, myInvitations, readSite, saveLanguage } from '../api';
+import { API, saveLanguage } from '../api';
 import { adoptLanguage, t } from '../i18n';
 import { adoptAppearance } from '../appearance';
 import { InstallOptions } from '../install-options';
-import {
-  type SetupCalls,
-  type Stage,
-  firstWorkspace,
-  leaveFor,
-  noted,
-  resolveStage,
-  siteNow,
-  siteStage,
-} from '../setup-stage';
+import { SETUP_CALLS } from '../setup-calls';
+import { type Stage, firstWorkspace, leaveFor, noted, resolveStage, siteNow, siteStage } from '../setup-stage';
 import { BrowserFrame, Button, EntryPage, Lead, Problem, Step, type StepState, Steps, Title } from '../ui';
 import { useLocale } from '../use-locale';
 import { Account, Ask, Sent, Unnamed } from '../parts/setup-account';
@@ -25,7 +17,6 @@ import { instanceOf } from '../instance';
 import { ReadProblem } from '../read-problem';
 import { forgetSetupAddress, setupAddress } from '../setup-address';
 import { siteLabel } from '../site-address';
-import { NEW_SITE } from '../setup-stage';
 
 /** Whether this console calls Fruitback Cloud: the build holds no flag, the host of the worker decides. */
 const CLOUD = instanceOf(API).cloud;
@@ -45,23 +36,7 @@ export { InstallOptions };
 
 const SITE = 'https://fruitback.com';
 
-/** What the setup asks of the worker, and the lock of the browser. Where it goes: `setup-stage.ts`. */
-const CALLS: SetupCalls = {
-  // Quiet: a person who is not signed in gets the first step, not the notice of a session that ended.
-  me: () => call<Me>('GET', '/console/me', undefined, { quiet: true }),
-  invitations: myInvitations,
-  sites: (workspace) => call<{ sites: Site[] }>('GET', `/console/workspaces/${workspace.id}/sites?limit=1`),
-  site: (workspace, site) => readSite(workspace.id, site),
-  createWorkspace: (name) => call<Workspace>('POST', '/console/workspaces', { name }),
-  // Said, not left to the worker: the sentence of step 2 names these two values (FRU-610).
-  addSite: (workspace, url) => call<Site>('POST', `/console/workspaces/${workspace.id}/sites`, { url, ...NEW_SITE }),
-  // No lock outside a secure context (`http` on a host other than localhost): two tabs can then each
-  // make one. docs/decisions/console.md says so.
-  alone: (task) =>
-    typeof navigator === 'undefined' || navigator.locks === undefined
-      ? task()
-      : navigator.locks.request('fruitback:first-workspace', task),
-};
+const CALLS = SETUP_CALLS;
 
 /** The state of a step whose step before is in `before`: the one to do now, or one to come. */
 function stepAfter(before: StepState): StepState {
