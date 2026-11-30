@@ -53,7 +53,21 @@ export type LinearFake = {
   received(): TrackerReceived;
 };
 
-export function createLinearFake(): LinearFake {
+/**
+ * `teams`: how many teams the fake has (FRU-753): `Bench`, then `Bench 2`… A connection that the
+ * setup starts writes the team only when there is one.
+ */
+export function createLinearFake(options: { teams?: number } = {}): LinearFake {
+  const teams = Array.from({ length: Math.max(1, options.teams ?? 1) }, (_, index) =>
+    index === 0
+      ? { id: LINEAR_FAKE_TEAM, name: 'Bench', key: 'BENCH', projects: { nodes: [] } }
+      : {
+          id: `${LINEAR_FAKE_TEAM}_${index + 1}`,
+          name: `Bench ${index + 1}`,
+          key: `BENCH${index + 1}`,
+          projects: { nodes: [] },
+        },
+  );
   const issues: FakeIssue[] = [];
   const uploads: FakeFile[] = [];
   const puts: FakePut[] = [];
@@ -155,11 +169,12 @@ export function createLinearFake(): LinearFake {
         const search = (variables.filter as { name?: { containsIgnoreCase?: string } } | undefined)?.name
           ?.containsIgnoreCase;
         const ids = variables.teams as string[] | undefined;
-        const team = { id: LINEAR_FAKE_TEAM, name: 'Bench', key: 'BENCH', projects: { nodes: [] } };
-        const kept =
-          (search === undefined || team.name.toLowerCase().includes(search.toLowerCase())) &&
-          (ids === undefined || ids.includes(team.id));
-        return { teams: { nodes: kept ? [team] : [], pageInfo: { hasNextPage: false, endCursor: null } } };
+        const kept = teams.filter(
+          (team) =>
+            (search === undefined || team.name.toLowerCase().includes(search.toLowerCase())) &&
+            (ids === undefined || ids.includes(team.id)),
+        );
+        return { teams: { nodes: kept, pageInfo: { hasNextPage: false, endCursor: null } } };
       }
       case 'FruitbackStates':
         return {

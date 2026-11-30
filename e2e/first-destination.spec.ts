@@ -31,18 +31,21 @@ const SITE_HOST = new URL(PLAYGROUND_ORIGIN).host;
 
 let worker: Worker | undefined;
 
-/** The list « The team side, measured » of `docs/decisions/onboarding.md`, in its order. */
-function measuredInThePage(): Action[] {
-  const page = fs.readFileSync('docs/decisions/onboarding.md', 'utf8');
-  const section = page.split('\n### ').find((part) => part.startsWith('The team side, measured\n'));
-  expect(section, 'the section « The team side, measured »').toBeDefined();
-  const items = (section ?? '').split('\n').filter((line) => /^\d+\. /.test(line));
+/**
+ * A list of « The team side, measured » in `docs/decisions/onboarding.md`, in its order: the items
+ * under the heading `heading`, to the next heading. `first` is its first item, read as a control.
+ */
+function measuredInThePage(heading: string, first: string): Action[] {
+  const lines = fs.readFileSync('docs/decisions/onboarding.md', 'utf8').split('\n');
+  const at = lines.findIndex((line) => /^#{3,4} /.test(line) && line.replace(/^#+ /, '') === heading);
+  expect(at, `the heading « ${heading} »`).toBeGreaterThan(-1);
+  const after = lines.slice(at + 1);
+  const end = after.findIndex((line) => line.startsWith('#'));
+  const items = (end === -1 ? after : after.slice(0, end)).filter((line) => /^\d+\. /.test(line));
   const rows = items.map((line) => /^\d+\. In `(console|linear|tab|site)`: (.+)$/.exec(line));
   for (const [index, row] of rows.entries()) expect(row, `an item of the list: ${items[index]}`).not.toBeNull();
   // A control: the reading found the list from its first item, so an equal list is a result.
-  expect(rows[0]?.[2], 'the first item read from the page').toBe(
-    '« Connect Linear or GitHub » at the end of the setup',
-  );
+  expect(rows[0]?.[2], 'the first item read from the page').toBe(first);
 
   return rows.map((row) => ({ place: row?.[1] as Place, what: row?.[2] ?? '' }));
 }
@@ -170,22 +173,17 @@ async function consentOfLinear(context: BrowserContext, worker: Worker): Promise
   );
 }
 
-test('an owner sends the notes of a site to Linear, from the end of the setup (FRU-752)', async ({ context }) => {
-  // In the test: a retry starts from an empty list.
-  const actions: Action[] = [];
-  const did = (place: Place, what: string): void => void actions.push({ place, what });
-  test.setTimeout(90_000);
-  worker = await cloudWorker({ index: true, linear: true });
-  await served(context, worker);
-  await consentOfLinear(context, worker);
-
-  // The first walk, not counted: the sign-in, the site, and its first note.
+/**
+ * The first walk, not counted: the sign-in, the site, and, with `firstNote`, its first note, which the
+ * end of the setup waits for. The setup is at its step 3, and the site is open in a tab of its own.
+ */
+async function firstWalk(context: BrowserContext, withFirstNote: boolean) {
   const setup = await context.newPage();
   await setup.goto(`${CONSOLE}/setup`);
   await setup.getByRole('textbox', { name: 'Work email' }).fill('ana@acme.dev');
   await setup.getByRole('button', { name: 'Email me a link' }).click();
   await expect.poll(async () => (await worker!.sent()).length).toBe(1);
-  await setup.goto(await linkIn(worker));
+  await setup.goto(await linkIn(worker!));
   await setup.getByRole('textbox', { name: 'Site address' }).fill(PLAYGROUND_ORIGIN);
   await setup.getByRole('button', { name: 'Add site' }).click();
   await expect(setup.getByRole('heading', { name: /Put it on the site/ })).toBeVisible();
@@ -198,13 +196,43 @@ test('an owner sends the notes of a site to Linear, from the end of the setup (F
   const siteId = sites.body.sites.find((each) => each.origin === PLAYGROUND_ORIGIN)?.id as string;
   expect(siteId).toMatch(/^site_/);
   const token = await sessionOf(setup, workspace);
-  await firstNote(siteId, token);
+  if (withFirstNote) await firstNote(siteId, token);
   const site = await context.newPage();
   await openSite(site, siteId, token);
-  expect(await worker.issues()).toEqual([]);
+  expect(await worker!.issues()).toEqual([]);
+  await setup.bringToFront();
+
+  return { setup, workspace, site };
+}
+
+/** The note on the site, in the tab of the site: it goes where the site sends its notes. */
+async function sendNote(site: Page, did: (place: Place, what: string) => void, note: string): Promise<void> {
+  await site.bringToFront();
+  did('tab', 'go back to the tab of the site');
+  await site.getByRole('button', { name: 'Leave a note' }).click();
+  did('site', 'click « Leave a note »');
+  await site.locator('[data-testid="card-espresso"] .add').click();
+  did('site', 'click the element of the page');
+  const composer = site.getByRole('dialog', { name: 'New note' });
+  await expect(composer).toBeVisible();
+  await site.getByPlaceholder('What should change?').fill(note);
+  did('site', 'type the note');
+  await site.getByRole('button', { name: 'Send', exact: true }).click();
+  did('site', 'click « Send »');
+  await expect(composer).toBeHidden({ timeout: 15_000 });
+}
+
+test('an owner sends the notes of a site to Linear, from the end of the setup (FRU-752)', async ({ context }) => {
+  // In the test: a retry starts from an empty list.
+  const actions: Action[] = [];
+  const did = (place: Place, what: string): void => void actions.push({ place, what });
+  test.setTimeout(90_000);
+  worker = await cloudWorker({ index: true, linear: true });
+  await served(context, worker);
+  await consentOfLinear(context, worker);
+  const { setup, workspace, site } = await firstWalk(context, true);
 
   // The setup ends at the first note, and offers the tracker.
-  await setup.bringToFront();
   await setup.reload();
   const toTracker = setup.getByRole('link', { name: 'Connect Linear or GitHub' });
   await expect(toTracker).toBeVisible({ timeout: 15_000 });
@@ -227,7 +255,7 @@ test('an owner sends the notes of a site to Linear, from the end of the setup (F
   await expect(connected.getByText('Connected to the workspace Bench')).toBeVisible({ timeout: 15_000 });
   await setup.screenshot({ path: test.info().outputPath('03-connected.png'), fullPage: true });
 
-  // The site, then its tab « Destinations ».
+  // The site, then its tab « Destinations ». A connection of « Connectors » changed no site (FRU-753).
   await connected.getByRole('link', { name: 'Open the sites' }).click();
   did('console', '« Open the sites » in the panel of Linear');
   await setup.screenshot({ path: test.info().outputPath('04-sites.png'), fullPage: true });
@@ -252,21 +280,8 @@ test('an owner sends the notes of a site to Linear, from the end of the setup (F
   await setup.screenshot({ path: test.info().outputPath('05-destination.png'), fullPage: true });
 
   // The next note on the site goes to Linear.
-  await site.bringToFront();
-  did('tab', 'go back to the tab of the site');
-  await site.getByRole('button', { name: 'Leave a note' }).click();
-  did('site', 'click « Leave a note »');
-  await site.locator('[data-testid="card-espresso"] .add').click();
-  did('site', 'click the element of the page');
-  const composer = site.getByRole('dialog', { name: 'New note' });
-  await expect(composer).toBeVisible();
   const note = 'The button is too small on a phone.';
-  await site.getByPlaceholder('What should change?').fill(note);
-  did('site', 'type the note');
-  await site.getByRole('button', { name: 'Send', exact: true }).click();
-  did('site', 'click « Send »');
-  await expect(composer).toBeHidden({ timeout: 15_000 });
-
+  await sendNote(site, did, note);
   const [issue, ...others] = await worker.issues();
   expect(others).toEqual([]);
   expect(issue?.teamId).toBe('team_bench');
@@ -274,6 +289,66 @@ test('an owner sends the notes of a site to Linear, from the end of the setup (F
 
   fs.writeFileSync(test.info().outputPath('actions.json'), JSON.stringify(actions, null, 2));
   // The list of the page is this list: a change to the path changes both in one pull request.
-  expect(actions).toEqual(measuredInThePage());
+  expect(actions).toEqual(
+    measuredInThePage('From the end of the setup', '« Connect Linear or GitHub » at the end of the setup'),
+  );
   console.log(actions.map((action, index) => `${index + 1}. [${action.place}] ${action.what}`).join('\n'));
 });
+
+for (const teams of [1, 2]) {
+  test(`an owner sends the notes of a site to Linear from step 3 of the setup, with ${teams} team${teams === 1 ? '' : 's'} (FRU-753)`, async ({
+    context,
+  }) => {
+    const actions: Action[] = [];
+    const did = (place: Place, what: string): void => void actions.push({ place, what });
+    test.setTimeout(90_000);
+    worker = await cloudWorker({ index: true, linear: true, linearTeams: teams });
+    await served(context, worker);
+    await consentOfLinear(context, worker);
+    // No first note: the destination is chosen at step 3, before it.
+    const { setup, site } = await firstWalk(context, false);
+
+    const where = setup.getByRole('radiogroup', { name: 'Where the notes go' });
+    await expect(where.getByRole('radio', { name: /^Keep them in Fruitback/ })).toBeChecked({ timeout: 15_000 });
+    await setup.screenshot({ path: test.info().outputPath('01-step-3.png'), fullPage: true });
+    // The person presses the card: its radio is drawn by the card, under its words.
+    await where.getByText('Send to Linear', { exact: true }).click();
+    did('console', '« Send to Linear » at step 3 of the setup');
+    const authorize = setup.getByRole('button', { name: 'Authorize' });
+    await expect(authorize).toBeVisible({ timeout: 15_000 });
+    await authorize.click();
+    did('linear', '« Authorize » in the consent of Linear');
+
+    // Back on the setup, not on « Connectors ».
+    await expect(setup).toHaveURL(new RegExp(`^${CONSOLE}/setup`), { timeout: 15_000 });
+    const team = teams === 1 ? 'Bench' : 'Bench 2';
+    if (teams > 1) {
+      const list = setup.getByRole('radiogroup', { name: 'Choose the team of Linear' });
+      await expect(list.getByRole('radio')).toHaveCount(teams, { timeout: 15_000 });
+      await setup.screenshot({ path: test.info().outputPath('02-teams.png'), fullPage: true });
+      await list.getByText(team, { exact: true }).click();
+      did('console', 'the team, in « Choose the team of Linear »');
+    }
+    await expect(where.getByRole('radio', { name: /^Send to Linear/ })).toBeChecked({ timeout: 15_000 });
+    await expect(where).toContainText(`Notes go to Linear · ${team}.`);
+    await expect(setup).toHaveURL(`${CONSOLE}/setup`);
+    await setup.screenshot({ path: test.info().outputPath('03-chosen.png'), fullPage: true });
+
+    // The first note of the site goes to Linear, in the team.
+    const note = 'The price is hard to read.';
+    await sendNote(site, did, note);
+    const [issue, ...others] = await worker.issues();
+    expect(others).toEqual([]);
+    expect(issue?.teamId).toBe(teams === 1 ? 'team_bench' : 'team_bench_2');
+    expect(issue?.description).toContain(note);
+
+    fs.writeFileSync(test.info().outputPath('actions.json'), JSON.stringify(actions, null, 2));
+    expect(actions).toEqual(
+      measuredInThePage(
+        teams === 1 ? 'From step 3 of the setup, one team' : 'From step 3 of the setup, two teams',
+        '« Send to Linear » at step 3 of the setup',
+      ),
+    );
+    console.log(actions.map((action, index) => `${index + 1}. [${action.place}] ${action.what}`).join('\n'));
+  });
+}

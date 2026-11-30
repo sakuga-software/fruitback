@@ -2272,6 +2272,31 @@ export const FRENCH: Readonly<Record<string, string>> = {
   '1 connected': '1 connecté',
   '{count} connected': '{count} connectés',
   'Other ways to connect {source}': 'Autres façons de connecter {source}',
+  // FRU-753: « Where the notes go », at step 3 of the setup.
+  'Keep them in Fruitback': 'Les garder dans Fruitback',
+  'They wait in this workspace. Send them to a tracker later, if you like.':
+    'Elles attendent dans cet espace. Envoyez-les vers un outil de suivi plus tard, si vous le souhaitez.',
+  'Send to Linear': 'Envoyer vers Linear',
+  'An issue in a team. Linear asks you to allow Fruitback.':
+    'Un ticket dans une équipe. Linear vous demande d’autoriser Fruitback.',
+  'Send to GitHub': 'Envoyer vers GitHub',
+  'An issue in a repository. GitHub asks you to install the App.':
+    'Un ticket dans un dépôt. GitHub vous demande d’installer l’App.',
+  'Notes go to {place}.': 'Les notes vont dans {place}.',
+  'Choose the place below.': 'Choisissez la destination ci-dessous.',
+  'This Fruitback keeps no notes itself: choose where they go before the first note.':
+    'Ce Fruitback ne garde aucune note lui-même : choisissez où elles vont avant la première note.',
+  'Choose the team of Linear': 'Choisissez l’équipe Linear',
+  'Choose the repository': 'Choisissez le dépôt',
+  'Team {key} of Linear': 'Équipe {key} de Linear',
+  'A private repository': 'Un dépôt privé',
+  'A public repository: its issues are public': 'Un dépôt public : ses tickets sont publics',
+  '{count} more are in the tab « Destinations » of the site.':
+    '{count} autres sont dans l’onglet « Destinations » du site.',
+  'Open it': 'L’ouvrir',
+  'The connection did not start. Try again.': 'La connexion n’a pas démarré. Réessayez.',
+  'Where the notes go was not saved. Try again.': 'Le choix de la destination n’a pas été enregistré. Réessayez.',
+  'It went to {place}.': 'Elle est partie vers {place}.',
   ...JIRA,
   ...GITLAB,
   ...SLACK,

@@ -18,6 +18,7 @@ import { BrowserFrame, Button, EntryPage, Lead, Problem, Step, type StepState, S
 import { useLocale } from '../use-locale';
 import { Account, Ask, Sent, Unnamed } from '../parts/setup-account';
 import { FirstNoteIn, PutDone, PutOnSite } from '../parts/setup-install';
+import { RETURN_KEYS, connectorReturnOf } from '../parts/setup-destination';
 import { SiteForm, SiteSummary } from '../parts/setup-site';
 import { SitePreview } from '../site-preview';
 import { instanceOf } from '../instance';
@@ -151,10 +152,18 @@ function useFirstNote(stage: Stage, setStage: Dispatch<SetStateAction<Stage>>): 
 export default function Setup() {
   useLocale();
   const navigate = useNavigate();
-  const [search] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
   // FRU-635: the address of the site that came with the visit, read once: `?site=`, or the one kept
   // in this tab before a sign-in with a provider.
   const [known] = useState(() => setupAddress(search));
+  // FRU-753: the way back of a connection that step 3 started, read once, then taken out of the address.
+  const [returned] = useState(() => connectorReturnOf(search));
+  useEffect(() => {
+    if (!RETURN_KEYS.some((key) => search.has(key))) return;
+    const kept = new URLSearchParams(search);
+    for (const key of RETURN_KEYS) kept.delete(key);
+    setSearch(kept, { replace: true });
+  }, [search, setSearch]);
   const [stage, setStage] = useState<Stage>({ kind: 'loading' });
   // Kept above the stages: « Use another address » gives the form back with the address in it.
   const [email, setEmail] = useState('');
@@ -330,7 +339,9 @@ export default function Setup() {
 
           <Step state={third} number={3} title={t('Put it on the site')} currentPrefix={prefix}>
             {stage.kind === 'install' && finished ? <PutDone site={stage.site} /> : null}
-            {stage.kind === 'install' && !finished ? <PutOnSite workspace={stage.workspace} site={stage.site} /> : null}
+            {stage.kind === 'install' && !finished ? (
+              <PutOnSite workspace={stage.workspace} site={stage.site} returned={returned} />
+            ) : null}
             {stage.kind === 'install' ? null : (
               <p className="mt-0.5 text-small text-muted">{t('The extension, or a script tag.')}</p>
             )}
