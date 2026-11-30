@@ -305,10 +305,12 @@ function createAsanaStore(
     async create(note: Note, client: ClientConfig | undefined, policy, files = []) {
       const project = await projectOf(access, client?.teamId);
       const tag = await tagOf(access, project.workspace.gid, pageTag(project.gid, note.page.url, note.client?.id));
+      // FRU-746: the section of arrival. A task that names a section joins the project through it.
       // FRU-748: the assignee of the place, the gid of an Asana user. A person Asana refuses (`400`,
       // « Not a user in Organization ») or leaves out leaves the task unassigned, and the destination
       // says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const section = place?.settings.state;
       const kept = place?.settings.assignee;
       const assignee = kept !== undefined && GID.test(kept) ? kept : undefined;
       if (kept !== undefined && assignee === undefined) {
@@ -317,9 +319,13 @@ function createAsanaStore(
       let sent = false;
       const created = createdTaskSchema.safeParse(
         await createWithSettings(
-          assignee === undefined ? [] : ['assignee'],
+          [
+            ...(section === undefined ? [] : (['state'] as const)),
+            ...(assignee === undefined ? [] : (['assignee'] as const)),
+          ],
           (asked) => {
             sent = asked.includes('assignee');
+            const into = asked.includes('state') ? section : undefined;
 
             return asana(
               access,
@@ -334,16 +340,21 @@ function createAsanaStore(
                       ...policy.issueText,
                       ...(policy.locale === undefined ? {} : { locale: policy.locale }),
                     }),
-                    projects: [project.gid],
+                    ...(into === undefined
+                      ? { projects: [project.gid] }
+                      : { memberships: [{ project: project.gid, section: into }] }),
                     tags: [tag],
                     ...(sent ? { assignee } : {}),
                   },
                 }),
               },
-              { project: true },
+              // With a section, a `404` may be the section's: the task without it tells them apart.
+              { project: into === undefined },
             );
           },
-          (error) => error instanceof AsanaAnswered && error.status === 400,
+          // Asana refused the task with a setting: the same task without the last one tells them apart.
+          // It is created: that setting was refused. It is refused with none: the project is.
+          (error) => error instanceof AsanaAnswered && (error.status === 400 || error.status === 404),
           place?.refused,
           (error) =>
             error instanceof AsanaAnswered && error.said !== undefined

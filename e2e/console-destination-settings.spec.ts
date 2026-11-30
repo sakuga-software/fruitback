@@ -49,18 +49,25 @@ type Worker = {
   peopleFailures: number;
   /** FRU-747: the places whose people the console asked for, by connector. */
   peopleAsked: string[];
+  /** FRU-746: the settings of the Asana, and the query of each read of its states. */
+  asana: Settings;
+  asanaReads: string[];
 };
 
 /**
  * What each kind lists in `capabilities`. FRU-744: the template and the details join Linear and Slack;
  * a Slack absent here is a worker of before FRU-743, which lists none.
  */
-type Takes = { linear: string[]; slack?: string[]; github?: string[] };
+type Takes = { linear: string[]; slack?: string[]; github?: string[]; asana?: string[] };
+
+/** FRU-746: the project of Asana a site sends to, when the worker has an Asana. */
+const ASANA_PROJECT = '1200000000000010';
 
 async function workerWith(
   page: Page,
   linear: Settings = DEFAULTS,
   takes: Takes = { linear: ['replies'] },
+  asana: Settings = DEFAULTS,
 ): Promise<Worker> {
   const worker: Worker = {
     linear,
@@ -69,6 +76,8 @@ async function workerWith(
     statesFailures: 0,
     peopleFailures: 0,
     peopleAsked: [],
+    asana,
+    asanaReads: [],
   };
   const connectors = () => [
     {
@@ -87,6 +96,19 @@ async function workerWith(
       settings: DEFAULTS,
       capabilities: takes.github ?? [],
     },
+    // FRU-746: an Asana, only for the specs that give it capabilities.
+    ...(takes.asana === undefined
+      ? []
+      : [
+          {
+            id: 'a1',
+            kind: 'asana',
+            label: 'Asana · Acme',
+            createdAt: '2026-10-22T10:00:00.000Z',
+            settings: worker.asana,
+            capabilities: takes.asana,
+          },
+        ]),
     // A worker of before FRU-743 lists no capabilities: its places have no panel.
     {
       id: 's2',
@@ -105,8 +127,24 @@ async function workerWith(
       { connector: 'c1', teamId: 't1', label: 'Linear · Web' },
       { connector: 'g1', teamId: 'acme/shop', label: 'GitHub · acme/shop', private: true },
       { connector: 's2', teamId: 'C1', label: 'Slack · #qa-shop' },
+      ...(takes.asana === undefined ? [] : [{ connector: 'a1', teamId: ASANA_PROJECT, label: 'Asana · Website' }]),
     ],
   });
+  /** FRU-746: a save of the Asana keeps its places and ends the refusal of the place, as the worker does. */
+  const saveAsana = (route: Route) => {
+    const body = route.request().postDataJSON() as { place?: string; places?: Record<string, { state?: string }> };
+    worker.saves.push(body);
+    const { refused, places, ...kept } = worker.asana;
+    const left = Object.fromEntries(Object.entries(refused ?? {}).filter(([key]) => key !== body.place));
+    worker.asana = {
+      ...kept,
+      places: { ...places, ...body.places },
+      ...(Object.keys(left).length === 0 ? {} : { refused: left }),
+    };
+
+    return route.fulfill({ json: { settings: worker.asana, capabilities: takes.asana } });
+  };
+
   const save = async (route: Route) => {
     worker.saves.push(route.request().postDataJSON());
     if (worker.failNext) {
@@ -148,6 +186,19 @@ async function workerWith(
     const json = (body: unknown) => route.fulfill({ json: body });
     if (!pathname.startsWith('/console/workspaces/w1/')) return undefined;
     if (pathname.endsWith('/connectors/c1/settings') && route.request().method() === 'POST') return save(route);
+    if (pathname.endsWith('/connectors/a1/settings') && route.request().method() === 'POST') return saveAsana(route);
+    // FRU-746: the sections of the project of the place, which the panel names with `?place=`.
+    if (pathname.endsWith('/connectors/a1/states')) {
+      worker.asanaReads.push(new URL(route.request().url()).search);
+
+      return json({
+        states: [
+          { id: '1300000000000001', name: 'To do', teamId: ASANA_PROJECT, stage: 'new' },
+          { id: '1300000000000002', name: 'Doing', teamId: ASANA_PROJECT, stage: 'progress' },
+        ],
+        settings: worker.asana,
+      });
+    }
     if (pathname.endsWith('/connectors')) {
       return json({ connectors: connectors(), available: true, linearOAuth: true, githubApp: true });
     }
@@ -490,6 +541,67 @@ test('an owner chooses who an issue is assigned to, and a person who left says �
   await github.getByRole('button', { name: /Assignee/ }).click();
   await expect(page.getByRole('option')).toHaveText(['Nobody', 'octo-ana']);
   expect(worker.peopleAsked.at(-1)).toBe('g1:acme/shop');
+});
+
+test('an owner chooses the section an Asana task arrives in, and a GitHub place says it has no status (FRU-746)', async ({
+  page,
+}) => {
+  const worker = await workerWith(
+    page,
+    DEFAULTS,
+    { linear: ['replies'], github: ['template', 'details'], asana: ['state', 'template', 'details'] },
+    {
+      ...DEFAULTS,
+      // A section chosen once, then removed from the project in Asana.
+      places: { [ASANA_PROJECT]: { state: '1300000000000099' } },
+      refused: {
+        [ASANA_PROJECT]: {
+          setting: 'state',
+          cause: 'Asana responded 400: memberships[0].section: Not a recognized ID: 1300000000000099',
+          since: '2026-11-30T09:00:00.000Z',
+          count: 2,
+        },
+      },
+    },
+  );
+  await openDestinations(page);
+
+  // Frame C: GitHub has no status of arrival, and its panel says so in one line, with no list.
+  await row(page, 'GitHub · acme/shop').getByRole('button', { name: 'Settings of GitHub · acme/shop' }).click();
+  const github = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('heading', { name: 'GitHub · acme/shop', exact: true }) });
+  await expect(github.locator('[data-settings-state] h3')).toHaveText('When an issue arrives');
+  await expect(github.locator('[data-settings-no-state]')).toHaveText(
+    'GitHub Issues has no status to arrive in: an issue opens. The stage follows its state.',
+  );
+  await expect(github.getByRole('button', { name: /Status of arrival/ })).toHaveCount(0);
+  await github.getByRole('button', { name: 'Cancel' }).click();
+
+  await expect(row(page, 'Asana · Website').locator('[data-place-refused]')).toHaveText('Action required');
+  await row(page, 'Asana · Website').getByRole('button', { name: 'Settings of Asana · Website' }).click();
+  const asana = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('heading', { name: 'Asana · Website', exact: true }) });
+  await expect(asana.locator('[data-setting-refused="state"]')).toContainText('Asana refused the section of arrival');
+  await expect(asana.locator('[data-settings-no-state]')).toHaveCount(0);
+  // The sections of the project of this place, read with its key.
+  const section = asana.getByRole('button', { name: /Section of arrival/ });
+  await expect(section).toContainText('A section removed from the project');
+  expect(worker.asanaReads).toEqual([`?place=${ASANA_PROJECT}`]);
+  await section.click();
+  await expect(page.getByRole('option')).toHaveText([
+    'The default of Asana',
+    'To do → New',
+    'Doing → In progress',
+    'A section removed from the project',
+  ]);
+  await page.getByRole('option', { name: 'Doing → In progress', exact: true }).click();
+
+  await asana.getByRole('button', { name: 'Save' }).click();
+  await expect(asana).toBeHidden();
+  expect(worker.saves).toEqual([{ place: ASANA_PROJECT, places: { [ASANA_PROJECT]: { state: '1300000000000002' } } }]);
+  await expect(row(page, 'Asana · Website').locator('[data-place-refused]')).toHaveCount(0);
 });
 
 test('an owner sets the capture joined by default, and GitHub, which takes no file, says so (FRU-750)', async ({

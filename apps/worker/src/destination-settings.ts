@@ -47,15 +47,17 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
  */
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
-  // FRU-745: the status of arrival of a Linear place. FRU-747: the assignee of Linear, GitHub and GitLab.
-  // FRU-750: the capture by default, for every tool that takes the files of a note: not GitHub.
+  // FRU-745: the status of arrival of a Linear place. FRU-746: of a Jira project (a transition after
+  // the create), a ClickUp list (a status) and an Asana project (a section). FRU-747: the assignee of
+  // Linear, GitHub and GitLab. FRU-750: the capture by default, for every tool that takes the files of
+  // a note: not GitHub.
   linear: ['replies', 'state', 'assignee', 'template', 'details', 'capture'],
   github: ['assignee', 'template', 'details'],
   gitlab: ['assignee', 'template', 'details', 'capture'],
   // FRU-748: the assignee of Jira, ClickUp and Asana.
-  jira: ['assignee', 'template', 'details', 'capture'],
-  clickup: ['assignee', 'template', 'details', 'capture'],
-  asana: ['assignee', 'template', 'details', 'capture'],
+  jira: ['state', 'assignee', 'template', 'details', 'capture'],
+  clickup: ['state', 'assignee', 'template', 'details', 'capture'],
+  asana: ['state', 'assignee', 'template', 'details', 'capture'],
   slack: ['template', 'details', 'capture'],
   rest: ['capture'],
   'claude-routine': [],

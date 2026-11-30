@@ -6001,6 +6001,39 @@ type PlaceSettings = {
 - **The stage of the note is whatever Linear says at the next read**: a note that arrives in « Todo »
   is « To do » at once, and leaves the new notes. The panel says so under the list.
 
+**What FRU-746 built:**
+
+- **`state` joins the lists of Jira, ClickUp and Asana.** The key of their place is the place itself
+  (`<cloud>/<project>` of Jira, the list of ClickUp, the project of Asana): a plugin has no project
+  beside it. `GET …/connectors/<id>/states?place=<key>` reads the states of that place with the
+  `trackerStates` of its store, the read of the statuses of a site: the statuses of a Jira project and
+  of a ClickUp list, the sections of an Asana project. « Completed » of Asana is no section, so it is
+  not offered, and refused on save. `?place=` is required for a plugin: the panel asks for its own
+  place, and one read of the tracker answers it. The key is resolved to its place by the destinations
+  of the sites of the workspace, so a key `<team>/<project>` reads its team. The save checks the state
+  against the place, read now (`400 unknown-state`), as for Linear; a key no site sends to has no
+  state to check, and is refused.
+- **Jira: a transition right after the create.** The issue opens in the first status of its workflow.
+  The store reads the issue with its transitions (`?fields=status&expand=transitions`), makes none when
+  the issue is there already, and else posts the transition that leads to the status. No transition
+  that leads there, a transition Jira refuses (a field its screen requires), or a Jira that does not
+  answer at that moment: the issue stays where it opened, it is returned with its files, and the place
+  says « Action required » with the words of Jira. The note is never written twice.
+- **ClickUp: `status` at the create.** The id kept is the name of the status in lower case, as the
+  statuses of a site key it; the store sends the name the list gives now. A status no longer in the
+  list is not sent: the task opens in the first status, and the place says so. A `400` of ClickUp with
+  the status: the same task without it tells the status from the list, as for Linear.
+- **Asana: `memberships` with the section.** A task that names a section joins its project through it.
+  A `400` or a `404` with the section: the same task with `projects` alone tells the section from the
+  project. Created, the section was refused; refused too, the project is, and the answer is the one
+  of before.
+- **The cause is the tracker's words** (`JiraAnswered`, `ClickupAnswered`, `AsanaAnswered` keep them),
+  so the panel says what to change. `placeDefaultsOf` (`destination-settings.ts`) gives a store the
+  settings of its place and a way to say a refusal that never rejects, and `createWithSettings` creates
+  again without the setting refused (the helpers of FRU-747, shared).
+- **GitHub and GitLab have no status of arrival.** Their panel says it in one line under « When an
+  issue arrives » (frame C). Slack draws nothing there.
+
 **What FRU-747 built:**
 
 - **`assignee` joins the list of Linear, GitHub and GitLab.** The panel of a place reads its people
