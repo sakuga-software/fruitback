@@ -2068,8 +2068,8 @@ the rules; `docs/privacy.md` says what is sent.
 
 - A self-hosted worker sends nothing, a key set or not. A step leaves only when
   `FRUITBACK_POSTHOG_KEY` is set and the host of `FRUITBACK_PUBLIC_URL` is the host of the Cloud
-  (`funnelOn`, as `pairsByCode` reads it): test:`sends nothing from a self-hosted worker with a key,
-  and the same steps on the Cloud send`. `GET /analytics` answers `404` there, so a self-hosted
+  (`funnelOn`, through `isCloudWorker` of `pair-page.ts`): test:`sends nothing and gives no target from a self-hosted worker with a key`, and its control
+  test:`gives the target and sends the steps from the worker of the Cloud with a key`. `GET /analytics` answers `404` there, so a self-hosted
   console loads nothing of PostHog. The boot says it in one line, and never writes the key.
 - No identifier leaves without the consent of the person. With no answer, or `denied`, a step
   carries a random id used once and `$process_person_profile: false`, and no id of an account or of

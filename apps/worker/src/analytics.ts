@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { PostHogSettings, WorkerConfig } from './env.ts';
 import { json } from './http.ts';
 import type { Channel } from './notes-index.ts';
-import { pairsByCode } from './pair-page.ts';
+import { isCloudWorker } from './pair-page.ts';
 
 /**
  * The funnel of Fruitback Cloud (FRU-755): the steps of the server, sent to PostHog.
@@ -11,7 +11,7 @@ import { pairsByCode } from './pair-page.ts';
  * Cloud only ». The rules, in short:
  *
  * - **On the Cloud only.** A step is sent when `FRUITBACK_POSTHOG_KEY` is set **and** the host of
- *   `FRUITBACK_PUBLIC_URL` is the host of the Cloud (`pairsByCode`). A self-hosted worker with a key
+ *   `FRUITBACK_PUBLIC_URL` is the host of the Cloud (`isCloudWorker`). A self-hosted worker with a key
  *   sends nothing, and the boot says so (`funnelNotice`).
  * - **The identity is the consent of the person.** With `granted` on the account, `distinct_id` is
  *   the account id and the workspace is a group. Otherwise a random id used once, and
@@ -69,9 +69,7 @@ export const FUNNEL_OFF: Funnel = {
 
 /** Where the funnel sends, or `undefined` when it is off: no key, or a worker that is not the Cloud. */
 export function funnelOn(config: Pick<WorkerConfig, 'posthog' | 'publicUrl'>): PostHogSettings | undefined {
-  if (config.posthog === undefined || config.publicUrl === undefined) return undefined;
-
-  return pairsByCode(config.publicUrl) ? undefined : config.posthog;
+  return isCloudWorker(config.publicUrl) ? config.posthog : undefined;
 }
 
 /** The line of the boot about the funnel, or `undefined` when no key is set. Never the key. */

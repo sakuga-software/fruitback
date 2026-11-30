@@ -4,6 +4,7 @@ import { type Note, canonicalizePageUrl } from '@fruitback/shared';
 import { noteFixture } from '@fruitback/shared/note.fixture';
 import { type ConsentReads, SEND_TIMEOUT_MS, apiHostOf, createFunnel, funnelNotice, funnelOn } from './analytics.ts';
 import { signUpProviderOf } from './auth.ts';
+import { isCloudWorker } from './pair-page.ts';
 import { type World, callOn, memberOf, signInTo, workspaceIn, worlds } from './console-world.fixture.ts';
 import { DEFAULT_POSTHOG_HOST, POSTHOG_HOST_REFUSED, POSTHOG_PERSONAL_KEY_REFUSED, readConfig } from './env.ts';
 import { envWith } from './auth-worker.fixture.ts';
@@ -19,7 +20,7 @@ import { rowsOf } from './postgres.fixture.ts';
  * No case calls a real PostHog, and no key here is a real one.
  */
 
-/** The host of the worker of the Cloud: `pairsByCode` reads it. */
+/** The host of the worker of the Cloud: `isCloudWorker` reads it. */
 const CLOUD = 'https://api.fruitback.com';
 /** A key of the shape of PostHog's, which no project has. */
 const KEY = 'phc_test_key_of_no_project';
@@ -136,6 +137,15 @@ describe('where the funnel sends, read from the environment (FRU-755)', () => {
       funnelNotice({ posthog, publicUrl: CLOUD }),
       `[fruitback] the funnel sends its steps to ${DEFAULT_POSTHOG_HOST}`,
     );
+  });
+
+  it('knows the worker of the Cloud by the host of its public address, and nothing else', () => {
+    assert.equal(isCloudWorker(CLOUD), true);
+    assert.equal(isCloudWorker(`${CLOUD}/`), true);
+    for (const other of ['https://feedback.acme.dev', 'https://api.fruitback.com.acme.dev', 'https://fruitback.com']) {
+      assert.equal(isCloudWorker(other), false, other);
+    }
+    assert.equal(isCloudWorker(undefined), false);
   });
 
   it('asks the API of PostHog on the host of its region, and a proxy as it is', () => {
@@ -268,28 +278,35 @@ describe('a step of the funnel, against a PostHog of this file (FRU-755)', () =>
 });
 
 describe('the funnel of a worker, through its routes (FRU-755)', () => {
-  it('sends nothing from a self-hosted worker with a key, and the same steps on the Cloud send', async () => {
-    const play = async (env: Record<string, string>) => {
-      const { world, sent } = await aWorld(env);
-      const alice = await signInTo(world, 'alice@acme.dev');
-      const workspace = await workspaceIn(world, alice.token);
-      await aSiteOf(world, alice.token, workspace);
-      const analytics = await callOn(world, 'GET', '/analytics', { origin: 'https://fruitback.com' });
-      await world.funnel.settled();
+  /** The steps of a new team on a worker of `env`, and what `GET /analytics` answers there. */
+  const play = async (env: Record<string, string>) => {
+    const { world, sent } = await aWorld(env);
+    const alice = await signInTo(world, 'alice@acme.dev');
+    const workspace = await workspaceIn(world, alice.token);
+    await aSiteOf(world, alice.token, workspace);
+    const analytics = await callOn(world, 'GET', '/analytics', { origin: 'https://fruitback.com' });
+    await world.funnel.settled();
 
-      return { sent, analytics };
-    };
+    return { sent, analytics };
+  };
 
-    const selfHosted = await play({ FRUITBACK_POSTHOG_KEY: KEY });
-    assert.deepEqual(selfHosted.sent, []);
+  it('sends nothing and gives no target from a self-hosted worker with a key', async () => {
+    const selfHosted = await play({ FRUITBACK_PUBLIC_URL: 'https://feedback.acme.dev', FRUITBACK_POSTHOG_KEY: KEY });
     assert.equal(selfHosted.analytics.status, 404);
+    assert.deepEqual(await selfHosted.analytics.json(), { error: 'not-found' });
+    assert.deepEqual(selfHosted.sent, [], 'a self-hosted worker sent a step');
+  });
 
-    // The control: the same steps, on the host of the Cloud.
+  it('gives the target and sends the steps from the worker of the Cloud with a key', async () => {
     const cloud = await play(CLOUD_ENV);
-    assert.deepEqual(events(cloud.sent), ['account_created', 'workspace_created', 'site_added']);
     assert.equal(cloud.analytics.status, 200);
     assert.deepEqual(await cloud.analytics.json(), { key: KEY, host: DEFAULT_POSTHOG_HOST });
     assert.equal(cloud.analytics.headers.get('Access-Control-Allow-Origin'), 'https://fruitback.com');
+    assert.deepEqual(events(cloud.sent), ['account_created', 'workspace_created', 'site_added']);
+    assert.deepEqual(
+      cloud.sent.map((each) => each.url),
+      Array(3).fill(`${DEFAULT_POSTHOG_HOST}/i/v0/e/`),
+    );
   });
 
   it('answers /analytics 404 on the Cloud with no key', async () => {
