@@ -5,7 +5,8 @@ import { msg, t } from '../i18n';
 import { siteName } from '../site-address';
 import { Button, Problem } from '../ui';
 import { useLocale } from '../use-locale';
-import { PageHead, useWorkspace } from './workspace';
+import { SCREEN_INSET, ScreenHead } from '../parts/screen-head';
+import { useWorkspace } from './workspace';
 
 /** One note of a visitor that waits for a member, as `GET …/held` answers it (FRU-704). */
 export type HeldNote = {
@@ -104,11 +105,10 @@ export default function Approve() {
 
   return (
     <>
-      <PageHead
-        title={t('To approve')}
-        lead={t('Notes from visitors on the sites that hold them. Approve one to send it on, or reject it.')}
-      />
-      <div className="mt-[16px] flex flex-col gap-[12px]">
+      {/* FRU-759: the head of 48 px of Sites, Members and Connectors, with no sentence under the title. */}
+      <ScreenHead title={t('To approve')} />
+      {/* FRU-759: 24 px under the head, 20 px from the edges as its title. */}
+      <div className={`${SCREEN_INSET} mt-[24px] flex min-w-0 flex-col gap-[12px]`}>
         {said?.ok === true ? (
           <p role="status" className="text-small text-muted">
             {said.text}
