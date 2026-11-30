@@ -13,7 +13,7 @@ export type Received = { method: string; path: string; authorization: boolean; c
 /** An issue that the fake Linear of a worker with `linear` received (FRU-752). */
 export type TrackerIssue = { id: string; identifier: string; title: string; description: string; teamId: string };
 /** What a worker of the Cloud starts with: see `cloud-worker.fixture.ts`. */
-export type WorkerOptions = { mail?: boolean; index?: boolean; linear?: boolean };
+export type WorkerOptions = { mail?: boolean; index?: boolean; linear?: boolean; linearTeams?: number };
 export type Worker = {
   /** Where the process of the worker listens. The console asks `WORKER_ORIGIN`: see `served`. */
   origin: string;

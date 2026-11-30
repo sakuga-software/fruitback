@@ -2,6 +2,7 @@ import { handleHeld } from './console-held.ts';
 import type { HeldNote, HeldNotes } from './held-notes.ts';
 import type { NoteVersions } from './note-versions.ts';
 import type { DeletedNotes } from './deleted-notes.ts';
+import type { PlaceSite } from './oauth-flow.ts';
 import type { HeldSent } from './feedback-routes.ts';
 import type { NoteIssue } from '@fruitback/shared';
 import type { DoneNoticeSeams } from './done-notices.ts';
@@ -425,6 +426,20 @@ export async function placeOf(
   if (kept === undefined) throw new UnknownPlace();
 
   return kept;
+}
+
+/**
+ * How a connection that step 3 of the setup started becomes the destination of its site (FRU-753):
+ * the place is checked as `placeOf` checks one from the popup, then written as the one destination of
+ * the site, which must be of the workspace. Given to the callbacks of Linear and of the GitHub App.
+ */
+export function placeSiteFor(context: TrackerContext): PlaceSite {
+  return async (workspace, site, connector, teamId) => {
+    const place = await placeOf(context, workspace, { connector, teamId }).catch(() => undefined);
+    if (place === undefined) return false;
+
+    return context.accounts.setDestinations(workspace, site, [place]);
+  };
 }
 
 /**

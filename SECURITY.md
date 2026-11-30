@@ -1755,6 +1755,14 @@ by consent at Linear, and no personal key is typed.
   console or in the popup. The
   connector keeps its id, its sites and its settings. A consent for another workspace of Linear than
   the one of the connector changes nothing on that connector.
+- A connection that step 3 of the setup starts names a site in its ticket. The start route
+  takes only a site of the workspace of the ticket (`404 site-not-found` otherwise), and the site
+  goes with the `state`, which the browser never sees. At the way back, after the role is asked
+  again, the worker writes the team as the one destination of that site only when Linear answers
+  one team, through the check of a place that the console uses (`placeOf`: a connector and a site
+  of the workspace, a team the token reaches). With several teams it writes nothing, and the person
+  chooses in the console with the usual route and its `manage-sites`. A connection of « Connectors »
+  names no site and changes none. « Reconnect Linear », which names its connector, changes no site either. A consent from step 3 that finds the connector of the same workspace of Linear in this workspace makes that connector the destination of the site, as a new one would: the person chose « Send to Linear » for that site.
 - Disconnecting removes the connector whatever Linear answers, then revokes the pair at Linear when
   no connector of the instance still holds it. A pair kept before the worker knew its workspace of
   Linear was made for its connector alone, and is revoked.
@@ -1872,6 +1880,12 @@ of a workspace installs it on GitHub, and GitHub sends the person back to
   does not revoke the token: that call sends the token and the secret to another route. Keep
   « Expire user authorization tokens » on in the settings of the App, so the token ends in eight
   hours. With that setting off, the token stays valid until the person revokes the App.
+- An installation that step 3 of the setup starts names a site, as for Linear: a site of
+  the workspace of the ticket, carried by the `state`. Once the installation is attached, the worker
+  writes its repository as the one destination of that site only when the installation covers one
+  repository, through `placeOf`. A public repository is written all the same, as a person who chose
+  it in the console can: the setup says « An issue in a repository », and the tab « Destinations »
+  warns about a public one. An installation of « Connectors » changes no site.
 - No code, no connector. GitHub sends the `code` only when « Request user authorization (OAuth)
   during installation » is on in the settings of the App. Without a `code`, the worker cannot check who
   reaches the installation: it attaches nothing, answers `unauthorized-app`, and says the setting in

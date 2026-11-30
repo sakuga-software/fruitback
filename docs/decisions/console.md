@@ -235,7 +235,17 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
   workspace, no site, a site. So a visit goes on anywhere, and the address has no `?step=`. **The
   front door sends a workspace with no site back to the setup**, for who adds a site (an owner, an
   admin); a list of sites that could not be read is not an empty list, there as everywhere. The step
-  « Source » is gone: a tracker is chosen in Connectors, after.
+  « Source » is gone: a tracker is chosen in Connectors, after. **Step 3 offers « Where the notes go »**
+  (FRU-753, `setup-destination.tsx`): « Keep them in Fruitback », chosen by default, « Send to Linear »
+  and « Send to GitHub », for the trackers that connect in one move (Linear with OAuth, the GitHub App).
+  A press on a tracker starts its connection with the site in its ticket; the worker sends the person
+  back to `/setup?connected=<kind>&connector=<id>`, and writes the one team or repository as the
+  destination of the site. With several, step 3 shows them in one list (`Pick`), and the choice writes
+  it. A word of failure comes back as `?linear=<word>` or `?github=<word>`, with the sentences of
+  « Connectors » (`connector-returns.ts`); the setup takes those keys out of its address once read.
+  With `FRUITBACK_TASKS=off` (`tasks: false` of `/console/me`), « Keep them in Fruitback » is not
+  drawn, and the step says that a destination is needed. A read of the connectors that fails draws no
+  block, and the setup goes on as before.
 - **Nobody names a workspace** (FRU-239). The first one of a person takes its name from their
   address (`workspace-name.ts`: the label of the domain that names its owner, or what is before the
   `@` for a public mailbox), and « Rename » changes it in place (`POST /console/workspaces/<id>`,

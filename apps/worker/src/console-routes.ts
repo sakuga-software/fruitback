@@ -13,7 +13,7 @@ import {
 } from './auth-organization.ts';
 import { AuthUnavailable, handleAuthRoutes, isAuthRoute, sessionOfCookie } from './auth-routes.ts';
 import { handleEmailRoutes, isEmailRoute } from './account-emails.ts';
-import { handleConsoleApi } from './console-api.ts';
+import { handleConsoleApi, placeSiteFor } from './console-api.ts';
 import type { ReplyToNote } from './console-replies.ts';
 import { SIGN_IN_PROVIDERS } from './console-cors.ts';
 import { handleConsoleConnect } from './connect-routes.ts';
@@ -156,6 +156,8 @@ export async function handleConsole(request: Request, pathname: string, seams: C
         accounts,
         kv,
         secretsKey: served.secretsKey,
+        // FRU-753: a connection that the setup started becomes the destination of its site.
+        placeSite: placeSiteFor({ accounts, secretsKey: served.secretsKey, linearOAuth: served.linearOAuth }),
       });
       if (viaLinear !== undefined) return viaLinear;
     }
@@ -193,6 +195,8 @@ export async function handleConsole(request: Request, pathname: string, seams: C
         accounts,
         kv,
         secretsKey: served.secretsKey,
+        // FRU-753: an installation that the setup started becomes the destination of its site.
+        placeSite: placeSiteFor({ accounts, secretsKey: served.secretsKey, githubApp }),
       });
       if (viaGithub !== undefined) return viaGithub;
     }
