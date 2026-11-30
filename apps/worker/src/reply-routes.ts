@@ -12,11 +12,14 @@ import {
   targetsOf,
 } from './note-helpers.ts';
 import type { NoteIndex } from './notes-index.ts';
+import { actsOn, withVersion } from './edit-routes.ts';
+import type { NewNoteVersion, NoteVersions } from './note-versions.ts';
 import { checkReplyLimit } from './rate-limit.ts';
 import { sendDoneNotices } from './done-notices.ts';
 import { checkedOf } from './reply-text.ts';
 import type { CallerChecks, RequestContext, Served } from './request-context.ts';
 import {
+  EDITABLE_STAGES,
   type CheckVerdict,
   type NewReply,
   type NoteLookup,
@@ -28,6 +31,7 @@ import {
   takesStatuses,
 } from './store.ts';
 import { OWN_SOURCE, isBuiltIn, readSiteStatus } from './site-statuses.ts';
+import { visitorAuthor } from './visitor-key.ts';
 import { DEFAULT_NOTE_STAGE, type NoteComment, type NoteStage } from '@fruitback/shared';
 import type { ClientConfig, ClientPolicy } from './clients.ts';
 
@@ -368,6 +372,9 @@ export const STATUS_PATH = /^\/feedback\/([A-Za-z0-9_-]{1,100})\/status$/;
  *   `own:<key>` for a status the team added to this site. A hidden one is not offered, and refused
  *   (`409 status-hidden`). A status of a tracker changes in the tracker (`400 not-own`), and so does
  *   a note of a tracker (`403 statuses-not-taken`).
+ * - **A visitor** (FRU-707): with no session, a visitor known by their browser, on the open note of
+ *   **another visitor**, where « On notes of others » of the site lets them change a status:
+ *   `postVisitorStatus`.
  */
 export async function postStatus(
   request: Request,
@@ -379,6 +386,8 @@ export async function postStatus(
   context: {
     accounts: AccountStore | undefined;
     noteIndex: NoteIndex | undefined;
+    /** FRU-707: where the status of before is kept, when a visitor changes the status of another's note. */
+    versions?: NoteVersions | undefined;
     context: RequestContext;
   },
   checks: CallerChecks,
@@ -414,8 +423,19 @@ export async function postStatus(
     const workspace = route.client?.workspace;
     const { accounts } = context;
     const session = await sessionWrites(request, config, context.context);
-    if (workspace === undefined || clientId === undefined || accounts === undefined || session === undefined) {
+    if (workspace === undefined || clientId === undefined || accounts === undefined) {
       return json(401, { error: 'identity-required' }, corsHeaders);
+    }
+    // FRU-707: no session, a visitor, on the note of another visitor.
+    if (session === undefined) {
+      return await postVisitorStatus(request, { issue, url, asked, key }, config, store, kv, corsHeaders, {
+        ...context,
+        accounts,
+        route,
+        workspace,
+        site: clientId,
+        checks,
+      });
     }
     const account = await writerIn(request, config, context.context, workspace, clientId);
     const reach = await accounts.reach(workspace, session.subject);
@@ -427,15 +447,8 @@ export async function postStatus(
         : json(403, { error: 'not-allowed' }, corsHeaders);
     }
 
-    // The status, among those of this site: a built-in one, or one the team added. Read now, in the store.
-    const rows = (await accounts.siteStatuses(workspace, clientId)) ?? [];
-    const row = rows.find((one) => one.source === OWN_SOURCE && one.key === key);
-    if (row?.hidden === true) return json(409, { error: 'status-hidden' }, corsHeaders);
-    // A built-in status writes no key: a note with none is in the built-in status of its stage.
-    let chosen: { key: string | null; stage: NoteStage };
-    if (isBuiltIn(OWN_SOURCE, key)) chosen = { key: null, stage: key as NoteStage };
-    else if (row !== undefined) chosen = { key, stage: row.stage };
-    else return json(400, { error: 'unknown-status' }, corsHeaders);
+    const chosen = await chosenStatus(accounts, workspace, clientId, key);
+    if (!chosen.ok) return json(chosen.status, { error: chosen.error }, corsHeaders);
 
     const hidden = await hidesTracker(request, config, route.policy);
     const targets = targetsOf(route.client);
@@ -454,7 +467,7 @@ export async function postStatus(
       if (author !== account && !manages) return json(403, { error: 'not-allowed' }, corsHeaders);
       if (!(await takesStatuses(store, target))) return json(403, { error: 'statuses-not-taken' }, corsHeaders);
 
-      const answer = await store.setStatus?.({ issue: found.id, clientId }, chosen, target);
+      const answer = await store.setStatus?.({ issue: found.id, clientId }, chosen.status, target);
       if (answer === undefined) break;
       // Removed, hidden or moved by the console between the read above and the write (heavy review of #492).
       if (answer === 'status-changed') return json(409, { error: 'status-changed' }, corsHeaders);
@@ -494,4 +507,129 @@ export async function postStatus(
     if (error instanceof KvError) return json(503, { error: 'limiter-unavailable' }, corsHeaders);
     throw error;
   }
+}
+
+/**
+ * The status `key` names among those of the site, read now in the store (FRU-367): a built-in one, or
+ * one the team added. A built-in status writes no key: a note with none is in the built-in status of its
+ * stage. A hidden one is `409 status-hidden`, and one the site does not have `400 unknown-status`.
+ */
+async function chosenStatus(
+  accounts: AccountStore,
+  workspace: string,
+  site: string,
+  key: string,
+): Promise<
+  | { ok: true; status: { key: string | null; stage: NoteStage } }
+  | { ok: false; status: 400 | 409; error: 'status-hidden' | 'unknown-status' }
+> {
+  const rows = (await accounts.siteStatuses(workspace, site)) ?? [];
+  const row = rows.find((one) => one.source === OWN_SOURCE && one.key === key);
+  if (row?.hidden === true) return { ok: false, status: 409, error: 'status-hidden' };
+  if (isBuiltIn(OWN_SOURCE, key)) return { ok: true, status: { key: null, stage: key as NoteStage } };
+  if (row !== undefined) return { ok: true, status: { key, stage: row.stage } };
+
+  return { ok: false, status: 400, error: 'unknown-status' };
+}
+
+/**
+ * `POST /feedback/<id>/status` for a visitor (FRU-707): the status of an open note of **another
+ * visitor**, on a site whose « On notes of others » lets a visitor change it (`visitorMay`, which also
+ * needs « Hold new visitor notes »: a member approved each note before it showed).
+ *
+ * - **Who.** A visitor known by their browser (or signed by the site, or by a confirmed address), with
+ *   no session, on a site that lets a visitor do it; on any other site the route names nobody, `401`,
+ *   as before FRU-707. A visitor never changes the status of a note of their own, nor of a note of a
+ *   member, nor of a note whose author the index does not know: `403 not-allowed`.
+ * - **Until when.** While the note is open (`new`, `todo`, `progress`), read in the store, and again
+ *   under the lock of the write (`whileOpen`): `409 not-open`, or `409 status-changed` when a member
+ *   closed it in between. Then it is the team's.
+ * - **Where.** A note the worker keeps, on a site with one place: `403 statuses-not-taken` elsewhere.
+ * - **What it keeps.** The status of before, in the versions of the note, by « a visitor » and nothing
+ *   more, on every site: a member reads it in the history and puts it back. The change counts with the
+ *   replies of the minute of the visitor (`checkReplyLimit`).
+ * - **What it does not do.** No e-mail of a note done, no call of the trigger of the site: a visitor
+ *   does not speak for the team. The address of the note is told, as for any status (FRU-660).
+ */
+async function postVisitorStatus(
+  request: Request,
+  asked: { issue: string; url: string; asked: string; key: string },
+  config: Served,
+  store: NoteStore,
+  kv: Kv,
+  corsHeaders: Record<string, string>,
+  context: {
+    accounts: AccountStore;
+    noteIndex: NoteIndex | undefined;
+    versions?: NoteVersions | undefined;
+    context: RequestContext;
+    route: Extract<Awaited<ReturnType<CallerChecks['routeFor']>>, { ok: true }>;
+    workspace: string;
+    site: string;
+    checks: CallerChecks;
+  },
+): Promise<Response> {
+  const { route, workspace, site, checks } = context;
+  // A site that lets no visitor change a status names nobody here, as before FRU-707: `401`.
+  if (!checks.visitorMay(route.client, 'status', 'others')) {
+    return json(401, { error: 'identity-required' }, corsHeaders);
+  }
+  const visitor = await checks.visitorOf(request, route.policy, site);
+  if (visitor === undefined) return json(401, { error: 'identity-required' }, corsHeaders);
+  // FRU-705: on a site that asks for a confirmed address, a browser that confirmed none has no right.
+  if (visitor.unconfirmed === true) return json(403, { error: 'email-required' }, corsHeaders);
+
+  const chosen = await chosenStatus(context.accounts, workspace, site, asked.key);
+  if (!chosen.ok) return json(chosen.status, { error: chosen.error }, corsHeaders);
+  // One place only, as `statusSetterOf` offers it: a site that sends to several keeps no status.
+  const target = route.client;
+  if ((target?.destinations?.length ?? 0) > 1) return json(403, { error: 'statuses-not-taken' }, corsHeaders);
+  const hidden = await checks.hidesTracker(request, config, route.policy);
+  // Read now in the store, never in the cache: the stage that decides is the store's.
+  const found = await findNote(
+    store,
+    { url: asked.url, clientId: site, id: asked.issue, by: hidden ? 'note' : 'issue' },
+    target,
+    route.policy,
+  );
+  if (found === undefined) return json(404, { error: 'not-found' }, corsHeaders);
+  const author = await indexedAuthorOf(context.noteIndex, workspace, site, found.note.id);
+  const caller = { kind: 'visitor' as const, author: visitorAuthor(visitor.digest) };
+  if (actsOn(caller, author, target, 'status', checks.visitorMay) !== 'others') {
+    return json(403, { error: 'not-allowed' }, corsHeaders);
+  }
+  if (!(await takesStatuses(store, target))) return json(403, { error: 'statuses-not-taken' }, corsHeaders);
+  if (!EDITABLE_STAGES.has(found.stage)) return json(409, { error: 'not-open', stage: found.stage }, corsHeaders);
+  if (!(await checkReplyLimit(kv, context.context.clientIp))) return json(429, { error: 'rate-limited' }, corsHeaders);
+
+  // The status of before, as a read names it, kept for a member. The same status again keeps nothing.
+  const before = found.status ?? `${OWN_SOURCE}:${found.stage}`;
+  const version: NewNoteVersion | undefined =
+    before === asked.asked
+      ? undefined
+      : {
+          workspace,
+          site,
+          note: found.note.id,
+          kind: 'status',
+          text: found.note.text,
+          status: before,
+          author: { kind: 'visitor' },
+          at: Date.now(),
+        };
+  const answer = await withVersion(
+    context.versions,
+    version,
+    async () => store.setStatus?.({ issue: found.id, clientId: site }, chosen.status, target, true),
+    (set) => set !== undefined && set !== 'status-changed',
+  );
+  if (answer === undefined) return json(404, { error: 'not-found' }, corsHeaders);
+  if (answer === 'status-changed') return json(409, { error: 'status-changed' }, corsHeaders);
+  await invalidatePages(kv, [asked.url]);
+  const verdicts = route.policy.showComments && (await takesChecks(store, target));
+  await indexed(context.noteIndex, (index) =>
+    index.refresh(workspace, site, placeOf(target), [{ ...found, stage: answer.stage }], Date.now(), { verdicts }),
+  );
+
+  return json(200, { status: asked.asked, stage: answer.stage }, corsHeaders);
 }

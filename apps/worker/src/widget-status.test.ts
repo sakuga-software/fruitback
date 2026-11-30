@@ -175,8 +175,8 @@ describe('the guards of the status from the thread, each planted out (FRU-718)',
       guard: 'a visitor with no session moves nothing',
       file: 'reply-routes.ts',
       after: STATUS,
-      from: 'session === undefined) {\n      return json(401',
-      to: 'false) {\n      return json(401',
+      from: 'session === undefined) {\n      return await postVisitorStatus(',
+      to: 'false) {\n      return await postVisitorStatus(',
       // Taken out, the route reads the session it does not have, and throws: no `401` either.
       holds: async ({ visitors, setStage, stages }) =>
         (await setStage(visitors, 'done', { key: KEY_A }).catch(() => ({ status: 0 }))).status === 401 &&

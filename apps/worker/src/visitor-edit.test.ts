@@ -136,8 +136,8 @@ describe('the guards of the edit of a visitor, each planted out (FRU-701)', () =
       guard: 'another browser does not edit the note',
       file: 'edit-routes.ts',
       after: EDIT,
-      from: 'if (author === undefined || author !== caller.author) return json(403',
-      to: 'if (author === undefined) return json(403',
+      from: 'if (whose === undefined) return json(403',
+      to: 'if (false) return json(403',
       holds: async ({ edit, issue }) => (await edit(issue, 'Not theirs', { key: KEY_B })).status === 403,
     },
     {
@@ -168,8 +168,8 @@ describe('the guards of the edit of a visitor, each planted out (FRU-701)', () =
     {
       guard: 'a site whose visitors may not edit lets no visitor edit (FRU-703)',
       file: 'visitor-key.ts',
-      from: "=== 'while-open';",
-      to: '!== undefined;',
+      from: "client?.visitorDelete) === 'while-open';",
+      to: 'client?.visitorDelete) !== undefined;',
       holds: async ({ world, site, edit, issue }) => {
         await rowsOf(world.database, `UPDATE sites SET visitor_edit = 'never' WHERE id = '${site}'`);
 

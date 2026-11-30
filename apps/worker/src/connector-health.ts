@@ -111,9 +111,9 @@ export function watchedStore(
     ...(store.setStatus === undefined
       ? {}
       : {
-          setStatus: (target, status, client) =>
+          setStatus: (target, status, client, whileOpen) =>
             watched(client?.connector, () =>
-              (store.setStatus as NonNullable<NoteStore['setStatus']>)(target, status, client),
+              (store.setStatus as NonNullable<NoteStore['setStatus']>)(target, status, client, whileOpen),
             ),
         }),
     // FRU-605: an edit, a move and a withdrawal call the tracker too, and say as much of its key.

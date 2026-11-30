@@ -8,20 +8,23 @@ import { note_index, note_versions } from './postgres-schema.ts';
 
 type Row = typeof note_versions.$inferSelect;
 
-const KINDS: readonly NoteVersionKind[] = ['edit', 'delete'];
+const KINDS: readonly NoteVersionKind[] = ['edit', 'delete', 'status'];
 
 /** A row as a version, or `undefined` for a kind this worker does not know: it is not shown. */
 function versionOf(row: Row, name: string | null, role: string | null): NoteVersion | undefined {
   const kind = KINDS.find((each) => each === row.kind);
   if (kind === undefined) return undefined;
+  // FRU-707: the status of before, for a version of a status only.
+  const status = kind === 'status' && row.status !== null ? { status: row.status } : {};
   if (row.author_kind === 'visitor')
-    return { id: row.id, kind, text: row.text, author: { kind: 'visitor' }, at: Number(row.at) };
+    return { id: row.id, kind, text: row.text, ...status, author: { kind: 'visitor' }, at: Number(row.at) };
   const account = row.author_account_id ?? undefined;
 
   return {
     id: row.id,
     kind,
     text: row.text,
+    ...status,
     author: {
       kind: 'member',
       ...(account === undefined ? {} : { account }),
@@ -63,6 +66,7 @@ export function createPostgresNoteVersions(database: Database): NoteVersions {
           workspace_id: version.workspace,
           kind: version.kind,
           text: version.text,
+          status: version.kind === 'status' ? (version.status ?? null) : null,
           author_kind: version.author.kind,
           author_account_id: version.author.kind === 'member' ? version.author.account : null,
           at: version.at,

@@ -53,22 +53,50 @@ export function visitorAuthor(digest: string): string {
   return `${VISITOR_AUTHOR_PREFIX}${digest}`;
 }
 
-/** What a visitor known by their browser does on a note of theirs (FRU-701, FRU-702). */
-export type VisitorAction = 'edit' | 'withdraw';
+/**
+ * What a visitor known by their browser does on a note (FRU-701, FRU-702): change its text, take it
+ * back, or (FRU-707, on the note of another visitor only) put it in another status.
+ */
+export type VisitorAction = 'edit' | 'withdraw' | 'status';
+
+/** Whose note a visitor acts on (FRU-707): their own, or the note of another visitor. */
+export type VisitorNoteOwner = 'own' | 'others';
 
 /**
- * Whether a visitor known by their browser may `action` a note of theirs on this site (FRU-701,
- * FRU-702): the setting of the site in the tab « Access » of the console (FRU-703), `visitorEdit`
- * for an edit and `visitorDelete` for a withdrawal. `while-open` lets them, while the note is open
- * (the routes read the stage, `EDITABLE_STAGES`); `never`, or nothing, does not. `clientOf` gives the
- * two only to a site that takes the notes of anybody, so a site of members, a client of
- * `FRUITBACK_CLIENTS` and a site that closed its notes let no visitor do anything.
+ * Whether a visitor known by their browser may `action` a note on this site (FRU-701, FRU-702): the
+ * setting of the site in the tab « Access » of the console (FRU-703), `visitorEdit` for an edit and
+ * `visitorDelete` for a withdrawal. `while-open` lets them, while the note is open (the routes read the
+ * stage, `EDITABLE_STAGES`); `never`, or nothing, does not. `clientOf` gives the two only to a site that
+ * takes the notes of anybody, so a site of members, a client of `FRUITBACK_CLIENTS` and a site that
+ * closed its notes let no visitor do anything. No visitor changes the status of a note of their own.
+ *
+ * FRU-707: `others` reads « On notes of others », `visitorOthers` of the client, which `clientOf` gives
+ * only to a site that holds the notes of its visitors. The route checks too that the note is of another
+ * **visitor** (`visitor:` in the index), never of a member.
  *
  * Only `app.ts` imports it, as `visitorDigestOf`: the routes call it as `visitorMay` of `CallerChecks`.
  */
 export function visitorMay(
-  client: Pick<ClientConfig, 'visitorEdit' | 'visitorDelete'> | undefined,
+  client: Pick<ClientConfig, 'visitorEdit' | 'visitorDelete' | 'visitorOthers' | 'holdVisitorNotes'> | undefined,
   action: VisitorAction,
+  whose: VisitorNoteOwner = 'own',
 ): boolean {
+  if (whose === 'others') {
+    // Checked again here, beside `clientOf`: a note of another visitor is open only to a site that holds them.
+    if (client?.holdVisitorNotes !== true) return false;
+    const rights = client.visitorOthers;
+    if (action === 'edit') return rights?.edit === 'while-open';
+
+    return (action === 'withdraw' ? rights?.delete : rights?.status) === 'while-open';
+  }
+  if (action === 'status') return false;
+
   return (action === 'edit' ? client?.visitorEdit : client?.visitorDelete) === 'while-open';
+}
+
+/** Whether `author`, as `NoteIndex.authors` names it, is a visitor (FRU-707): never a member, never nobody. */
+export function isVisitorAuthor(author: string | undefined): author is string {
+  return (
+    author !== undefined && author.startsWith(VISITOR_AUTHOR_PREFIX) && author.length > VISITOR_AUTHOR_PREFIX.length
+  );
 }

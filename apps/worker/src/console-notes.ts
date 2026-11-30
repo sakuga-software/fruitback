@@ -9,6 +9,7 @@ import { isDay, isPriority } from './task-fields.ts';
 import { NOTE_STAGES, type NoteStage, type NoteStatus } from '@fruitback/shared';
 import type { Action, AccountStore, Reach } from './accounts.ts';
 import type { Kv } from './kv.ts';
+import type { TextPutBack } from './edit-routes.ts';
 import type { NoteVersions } from './note-versions.ts';
 import type { DeletedNotes } from './deleted-notes.ts';
 import { invalidatePages } from './note-helpers.ts';
@@ -58,6 +59,14 @@ import {
  * workspace only. A name a visitor typed is not in the index (FRU-237), so it is nowhere here.
  */
 
+/** FRU-707: puts a text back on a note of a page, in the name of a person of the console (`putTextBack`). */
+export type PutTextBack = (
+  workspace: string,
+  site: string,
+  note: string,
+  edit: { text: string; account: string; author: Replier },
+) => Promise<TextPutBack>;
+
 export type NotesContext = {
   workspace: string;
   account: string;
@@ -75,6 +84,8 @@ export type NotesContext = {
   deleted?: DeletedNotes;
   /** FRU-712: writes a reply under a note of a page. Absent: `POST …/notes/<note>/replies` answers 404. */
   replyToNote?: ReplyToNote;
+  /** FRU-707: puts a text back on a note of a page (`putTextBack`). Absent: « Put this text back » answers 404. */
+  putTextBack?: PutTextBack;
   /** FRU-712: the caller as a reply names them, read at the call; `undefined` once they left the workspace. */
   replier?: () => Promise<Replier | undefined>;
   /** Who to tell when a note is done (FRU-604). */
@@ -526,8 +537,22 @@ async function setStatus(id: string, request: Request, context: NotesContext): P
   const asked = (await readJsonObject(request))?.status;
   const own = ownKeyOf(asked);
   if ('error' in own) return json(400, { error: own.error }, headers);
-  const { key } = own;
 
+  return writeNoteStatus(context, note, own.key, asked);
+}
+
+/**
+ * Puts a note in a status of its site, with the rights of the caller (the author of the note, or a
+ * role that manages the sites), and answers as `POST …/notes/<note>/status` does. FRU-707: « Put this
+ * status back » of the history of a note writes the same way.
+ */
+export async function writeNoteStatus(
+  context: NotesContext,
+  note: { site: string; note: string },
+  key: string,
+  asked: unknown,
+): Promise<Response> {
+  const { headers } = context;
   const answer = await context.accounts.setNoteStatus(context.workspace, note.site, note.note, key, {
     account: context.account,
     manages: context.allowed('manage-sites'),

@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { isOneOf } from './one-of.ts';
 import { seal } from './secrets.ts';
 import { json } from './http.ts';
-import { handleNotes } from './console-notes.ts';
+import { type PutTextBack, handleNotes } from './console-notes.ts';
 import type { ReplyToNote } from './console-replies.ts';
 import { handleRail } from './console-rail.ts';
 import { handleSavedViews } from './console-saved-views.ts';
@@ -46,6 +46,9 @@ import {
   WRITERS,
   VISITOR_IDENTITIES,
   VISITOR_RIGHTS,
+  NO_RIGHTS_ON_OTHERS,
+  type VisitorOthersRights,
+  opensOthers,
   type VisitorIdentity,
   type VisitorRight,
   VISITOR_NOTE_LIMITS,
@@ -122,6 +125,8 @@ export type ConsoleApiContext = {
   readNote?: (workspace: string, site: string, note: string) => Promise<NoteIssue | undefined>;
   /** FRU-712: writes a reply under a note of a page. Absent: the console writes no reply. */
   replyToNote?: ReplyToNote;
+  /** FRU-707: puts a text back on a note of a page. Absent: « Put this text back » answers 404. */
+  putTextBack?: PutTextBack;
   /** Who to tell when a note is done (FRU-604). */
   done?: DoneNoticeSeams;
   /** FRU-704: the notes of visitors that wait for a member. Absent: the queue is empty. */
@@ -243,6 +248,22 @@ function visitorRightOf(value: unknown): VisitorRight | undefined {
   return isOneOf(value, VISITOR_RIGHTS) ? value : undefined;
 }
 
+/**
+ * FRU-707: the rights of « On notes of others » a request asks for: an object with `edit`, `delete`
+ * and `status`, each `never` or `while-open`, each optional. Anything else, or another key, is
+ * `undefined`: refused, never read as « nothing asked ».
+ */
+function visitorOthersOf(value: unknown): Partial<VisitorOthersRights> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const asked: Partial<VisitorOthersRights> = {};
+  for (const [key, right] of Object.entries(value)) {
+    if ((key !== 'edit' && key !== 'delete' && key !== 'status') || !isOneOf(right, VISITOR_RIGHTS)) return undefined;
+    asked[key] = right;
+  }
+
+  return asked;
+}
+
 function visitorNoteLimitOf(value: unknown): VisitorNoteLimit | undefined {
   return isOneOf(value, VISITOR_NOTE_LIMITS) ? value : undefined;
 }
@@ -291,6 +312,8 @@ type SiteView = {
   /** FRU-703: what a visitor may do to a note of their own, as it is stored. */
   visitorEdit: VisitorRight;
   visitorDelete: VisitorRight;
+  /** FRU-707: what a visitor may do to a note of another visitor, as it is stored. */
+  visitorOthers: VisitorOthersRights;
   /** FRU-704: the notes a visitor leaves in an hour, `0` for no limit, as it is stored. */
   visitorNotesPerHour: VisitorNoteLimit;
   /** FRU-704: « Hold new visitor notes », as it is stored. */
@@ -326,6 +349,7 @@ function siteView(site: Site, seesTracker: boolean, keeps: boolean, mails = fals
     notifyDone: site.notifyDone,
     visitorEdit: site.visitorEdit,
     visitorDelete: site.visitorDelete,
+    visitorOthers: site.visitorOthers,
     visitorNotesPerHour: site.visitorNotesPerHour,
     holdVisitorNotes: site.holdVisitorNotes,
     keepNoteVersions: site.keepNoteVersions,
@@ -956,6 +980,7 @@ export async function handleConsoleApi(
     ...(context.noteVersions === undefined ? {} : { versions: context.noteVersions }),
     ...(context.deletedNotes === undefined ? {} : { deleted: context.deletedNotes }),
     ...(context.replyToNote === undefined ? {} : { replyToNote: context.replyToNote }),
+    ...(context.putTextBack === undefined ? {} : { putTextBack: context.putTextBack }),
     // FRU-712: who writes a reply from the console, as the widget names a session of the workspace.
     replier: async () => {
       const membership = (await context.accounts.memberships(account.id)).find(
@@ -1086,6 +1111,12 @@ export async function handleConsoleApi(
     if (body?.visitorDelete !== undefined && visitorDelete === undefined) {
       return json(400, { error: 'invalid-visitor-delete' }, headers);
     }
+    // FRU-707: absent, a new site opens nothing on the notes of others and a site that exists keeps what it
+    // had. Each right on its own: a right not named keeps its value.
+    const visitorOthers = body?.visitorOthers === undefined ? undefined : visitorOthersOf(body.visitorOthers);
+    if (body?.visitorOthers !== undefined && visitorOthers === undefined) {
+      return json(400, { error: 'invalid-visitor-others' }, headers);
+    }
     // FRU-704: the same, with the default of the mockup for a new site.
     const visitorNotesPerHour =
       body?.visitorNotesPerHour === undefined ? undefined : visitorNoteLimitOf(body.visitorNotesPerHour);
@@ -1124,6 +1155,15 @@ export async function handleConsoleApi(
     if (visitorIdentity === 'email' && context.confirmsEmail !== true) {
       return json(400, { error: 'identity-email-unavailable' }, headers);
     }
+    // FRU-707: a visitor acts on the notes of others only on a site that holds the notes of its visitors:
+    // a member approved each one before it showed. Read on the site as it will be after this request.
+    if (visitorOthers !== undefined || holdVisitorNotes === false) {
+      const known = (await context.accounts.sites(workspaceId as string)).find((each) => each.origin === origin);
+      const rights = { ...(known?.visitorOthers ?? NO_RIGHTS_ON_OTHERS), ...visitorOthers };
+      if (opensOthers(rights) && (holdVisitorNotes ?? known?.holdVisitorNotes) !== true) {
+        return json(400, { error: 'collaborate-needs-hold' }, headers);
+      }
+    }
 
     const site = await context.accounts.addSite(workspaceId as string, {
       origin,
@@ -1132,6 +1172,7 @@ export async function handleConsoleApi(
       ...(notifyDone === undefined ? {} : { notifyDone }),
       ...(visitorEdit === undefined ? {} : { visitorEdit }),
       ...(visitorDelete === undefined ? {} : { visitorDelete }),
+      ...(visitorOthers === undefined ? {} : { visitorOthers }),
       ...(visitorNotesPerHour === undefined ? {} : { visitorNotesPerHour }),
       ...(holdVisitorNotes === undefined ? {} : { holdVisitorNotes }),
       ...(keepNoteVersions === undefined ? {} : { keepNoteVersions }),

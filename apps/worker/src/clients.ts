@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isExtensionOrigin } from './cors.ts';
-import type { VisitorRight } from './accounts.ts';
+import type { VisitorOthersRights, VisitorRight } from './accounts.ts';
 import type { IssueText } from '@fruitback/shared';
 import type { PlaceSetting, PlaceSettings } from './destination-settings.ts';
 import { CLIENT_MAP_EMPTY, CLIENT_MAP_NOT_JSON, READ_CHOSEN_IN_CONSOLE_NOTICE, publicReadNotice } from './messages.ts';
@@ -149,6 +149,12 @@ export type ClientConfig = z.infer<typeof clientSchema> & {
   visitorEdit?: VisitorRight;
   /** FRU-703: whether a visitor takes back a note of their own. Absent: `never`. */
   visitorDelete?: VisitorRight;
+  /**
+   * FRU-707: what a visitor does to an open note of another visitor (`VisitorOthersRights` of the
+   * accounts). Only a site of a workspace where anybody writes, that holds the notes of its visitors and
+   * opens one right at least, says it. Absent: nothing, on every note of another.
+   */
+  visitorOthers?: VisitorOthersRights;
   /**
    * FRU-704: the notes a visitor with no account leaves on this site in an hour, more than `0`. Only a
    * site of a workspace where anybody writes says it. Absent: no limit of the hour.

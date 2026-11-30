@@ -188,8 +188,8 @@ describe('the guards of the deletion of a visitor, each planted out (FRU-702)', 
       guard: 'another browser does not delete the note',
       file: 'edit-routes.ts',
       after: WITHDRAW,
-      from: 'if (author === undefined || author !== caller.author) return json(403',
-      to: 'if (author === undefined) return json(403',
+      from: 'if (whose === undefined) return json(403',
+      to: 'if (false) return json(403',
       holds: async ({ withdraw, issue }) => (await withdraw(issue, { key: KEY_B })).status === 403,
     },
     {
@@ -209,8 +209,8 @@ describe('the guards of the deletion of a visitor, each planted out (FRU-702)', 
     {
       guard: 'a site whose visitors may not delete lets no visitor delete (FRU-703)',
       file: 'visitor-key.ts',
-      from: "=== 'while-open';",
-      to: '!== undefined;',
+      from: "client?.visitorDelete) === 'while-open';",
+      to: 'client?.visitorDelete) !== undefined;',
       holds: async ({ world, site, withdraw, issue }) => {
         await rowsOf(world.database, `UPDATE sites SET visitor_delete = 'never' WHERE id = '${site}'`);
 
