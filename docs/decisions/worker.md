@@ -5946,7 +5946,9 @@ type PlaceSettings = {
   `FOR UPDATE`, merges the patch (`applySettingsPatch`), and writes the result. A field the patch does
   not name stays, also a field that only a later worker knows: a worker of after does not lose its
   settings to a save of this one. `null` takes a field away, or a place. The places stay under
-  `MAX_PLACES` (200) after the merge, or the save is refused.
+  `MAX_PLACES` (200) after the merge, or the save is refused. `stages` is replaced whole, as since FRU-102: the
+  exceptions of a Linear are one value, and the console no longer sends them since FRU-368 (the
+  stages are set per site). `account-conformance.fixture.ts` holds it.
 - **`refused` belongs to the worker.** `noteSettingRefused` keeps, by place, the setting the tracker
   refused, its cause (300 characters at most), the first moment and the count of issues. A request
   that names `refused` is refused whole (`400 invalid-settings`), and `destination-settings.test.ts`
@@ -5983,6 +5985,21 @@ type PlaceSettings = {
   template, every box and every language of `TEAM_WORDS`.
 - **A batch of notes** (one issue for several notes, FRU-124) keeps the words of today: a template is
   the words of one note.
+
+**What FRU-745 built:**
+
+- **`state` joins the list of a Linear.** The panel of a Linear place reads the states of its team
+  from `GET …/connectors/<id>/states` when it opens, each with the stage it maps to, and « The default
+  of Linear ». It keeps the id under `places["<team>[/<project>]"].state`.
+- **The worker checks the state on save**, against the states Linear lists for the team of the place
+  now (`400 unknown-state`): the list the console offers is the list the worker accepts.
+- **`issueCreate` takes `stateId`.** `withSettings` gives the store the places of its connector and a
+  way to say a refusal. When Linear refuses the input with the state, the same issue is created
+  without it: it arrives in the default state of the team, `noteSettingRefused` keeps the cause, and
+  the place says « Action required » until its panel saves. When that second issue is refused too,
+  the place itself is refused, and the answer is the `502` of before (FRU-640).
+- **The stage of the note is whatever Linear says at the next read**: a note that arrives in « Todo »
+  is « To do » at once, and leaves the new notes. The panel says so under the list.
 
 ### The decisions
 

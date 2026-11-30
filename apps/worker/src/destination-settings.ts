@@ -47,7 +47,8 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
  */
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
-  linear: ['replies', 'template', 'details'],
+  // FRU-745: the status of arrival of a Linear place.
+  linear: ['replies', 'state', 'template', 'details'],
   github: ['template', 'details'],
   gitlab: ['template', 'details'],
   jira: ['template', 'details'],

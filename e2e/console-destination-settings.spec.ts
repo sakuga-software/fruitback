@@ -18,6 +18,7 @@ type Settings = {
   showComments: boolean;
   template?: { title?: string; description?: string };
   details?: Record<string, boolean>;
+  places?: Record<string, { state?: string }>;
   stages: Record<string, string>;
   refused?: Record<string, { setting: string; cause: string; since: string; count: number }>;
 };
@@ -41,6 +42,8 @@ type Worker = {
   saves: unknown[];
   /** The next save fails, as a worker that did not answer. */
   failNext: boolean;
+  /** FRU-745: how many reads of the states of Linear fail before one answers. */
+  statesFailures: number;
 };
 
 /**
@@ -54,7 +57,7 @@ async function workerWith(
   linear: Settings = DEFAULTS,
   takes: Takes = { linear: ['replies'] },
 ): Promise<Worker> {
-  const worker: Worker = { linear, saves: [], failNext: false };
+  const worker: Worker = { linear, saves: [], failNext: false, statesFailures: 0 };
   const connectors = () => [
     {
       id: 'c1',
@@ -103,8 +106,14 @@ async function workerWith(
       place?: string;
       template?: Settings['template'] | null;
       details?: Settings['details'] | null;
+      places?: Record<string, { state?: string } | null>;
     };
-    const { refused, template, details, ...kept } = worker.linear;
+    const { refused, template, details, places, ...kept } = worker.linear;
+    const nextPlaces = Object.fromEntries(
+      Object.entries({ ...places, ...body.places }).filter(
+        (entry): entry is [string, { state?: string }] => entry[1] !== null,
+      ),
+    );
     const left = Object.fromEntries(Object.entries(refused ?? {}).filter(([key]) => key !== body.place));
     const nextTemplate = body.template === undefined ? template : (body.template ?? undefined);
     const nextDetails = body.details === undefined ? details : (body.details ?? undefined);
@@ -113,6 +122,7 @@ async function workerWith(
       ...(body.showComments === undefined ? {} : { showComments: body.showComments }),
       ...(nextTemplate === undefined ? {} : { template: nextTemplate }),
       ...(nextDetails === undefined ? {} : { details: nextDetails }),
+      ...(Object.keys(nextPlaces).length === 0 ? {} : { places: nextPlaces }),
       ...(Object.keys(left).length === 0 ? {} : { refused: left }),
     };
 
@@ -129,6 +139,23 @@ async function workerWith(
     const read = fulfillSites(route, [site()]);
     if (read !== false) return read;
     if (pathname.endsWith('/c1/teams')) return json({ teams: [] });
+    // FRU-745: the states of the teams the sites send to, the team of the place and another one.
+    if (pathname.endsWith('/connectors/c1/states')) {
+      if (worker.statesFailures > 0) {
+        worker.statesFailures -= 1;
+
+        return route.fulfill({ status: 502, json: { error: 'connector-failed' } });
+      }
+
+      return json({
+        states: [
+          { id: 'st_triage', name: 'Triage', type: 'triage', teamId: 't1', team: 'Web', stage: 'new' },
+          { id: 'st_todo', name: 'Todo', type: 'unstarted', teamId: 't1', team: 'Web', stage: 'todo' },
+          { id: 'st_other', name: 'Backlog', type: 'backlog', teamId: 't9', team: 'Other', stage: 'new' },
+        ],
+        settings: worker.linear,
+      });
+    }
     if (pathname.endsWith('/g1/repositories')) return json({ repositories: [] });
     if (pathname.endsWith('/s2/places')) return json({ places: [] });
 
@@ -310,4 +337,57 @@ test('an owner writes the template of the title and the description, sees the pr
     },
   ]);
   await expect(row(page, 'Linear · Web')).toContainText('2 settings');
+});
+
+test('an owner chooses the status a note arrives in, and a status removed says « Action required » until then (FRU-745)', async ({
+  page,
+}) => {
+  const worker = await workerWith(
+    page,
+    {
+      ...DEFAULTS,
+      // The words of Linear, with no stop at the end.
+      refused: {
+        t1: { setting: 'state', cause: 'Entity not found: WorkflowState', since: '2026-11-27T09:00:00.000Z', count: 3 },
+      },
+      places: { t1: { state: 'st_removed' } },
+    },
+    { linear: ['replies', 'state', 'template', 'details'] },
+  );
+  // The first read of the states fails: the panel says so, and « Try again » reads them again.
+  worker.statesFailures = 1;
+  await openDestinations(page);
+  await expect(row(page, 'Linear · Web').locator('[data-place-refused]')).toHaveText('Action required');
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await expect(drawer(page).locator('[data-states-failed]')).toContainText('The statuses of Linear did not load.');
+  await drawer(page).locator('[data-states-failed]').getByRole('button', { name: 'Try again' }).click();
+  await expect(drawer(page).locator('[data-states-failed]')).toHaveCount(0);
+  await expect(drawer(page).locator('[data-setting-refused="state"]')).toContainText(
+    'Linear refused the status of arrival',
+  );
+  // The panel puts a stop after the words of Linear, before its own sentence.
+  await expect(drawer(page).locator('[data-setting-refused="state"]')).toContainText(
+    'Entity not found: WorkflowState. Since',
+  );
+
+  // The states of the team of the place only, each with its stage; the one kept and removed is said.
+  const status = drawer(page).getByRole('button', { name: /Status of arrival/ });
+  await expect(status).toContainText('A status removed from the team');
+  await expect(drawer(page).locator('[data-settings-state]')).toContainText(
+    'A status of another stage moves the note at once: a note that arrives in « Todo » is « To do », and leaves the new notes.',
+  );
+  await status.click();
+  await expect(page.getByRole('option')).toHaveText([
+    'The default of Linear',
+    'Triage → New',
+    'Todo → To do',
+    'A status removed from the team',
+  ]);
+  await page.getByRole('option', { name: 'Triage → New', exact: true }).click();
+
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves).toEqual([{ place: 't1', places: { t1: { state: 'st_triage' } } }]);
+  await expect(row(page, 'Linear · Web').locator('[data-place-refused]')).toHaveCount(0);
+  await expect(row(page, 'Linear · Web')).toContainText('1 setting');
 });

@@ -15,6 +15,7 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig, ClientPolicy } from './clients.ts';
+import { placeKey } from './destination-settings.ts';
 import {
   type BatchAnswer,
   type BatchMemory,
@@ -91,6 +92,19 @@ export class LinearInputRefused extends StoreError {}
  * still exists. A place that does not exist is `PlaceUnavailable`. `INPUT_ERROR` alone does not say
  * which input Linear refused.
  */
+/** The state a note arrives in at this place (FRU-745), and how to say Linear refused it. */
+function arrivalOf(
+  routing: LinearRouting,
+  policy: Pick<ClientPolicy, 'places' | 'settingRefused'>,
+): { state?: string; refused?: (cause: string) => Promise<void> } {
+  const key = placeKey(routing.teamId, routing.projectId);
+  const state = key === undefined ? undefined : policy.places?.[key]?.state;
+  if (key === undefined || state === undefined) return {};
+  const told = policy.settingRefused;
+
+  return { state, ...(told === undefined ? {} : { refused: (cause) => told(key, 'state', cause) }) };
+}
+
 async function writtenToPlace<T>(config: LinearConfig, routing: LinearRouting, write: () => Promise<T>): Promise<T> {
   try {
     return await write();
@@ -680,20 +694,42 @@ export async function createNoteIssue(
   files: readonly OutgoingFile[] = [],
   /** FRU-744: the template and the boxes of the destination. Absent: today's issue. */
   issueText: IssueText = {},
+  /**
+   * FRU-745: the state the issue arrives in, and what to call when Linear refuses it. The issue is
+   * then created again in the default state of the team: the note is never lost for a setting.
+   */
+  arrival: { state?: string; refused?: (cause: string) => Promise<void> } = {},
 ): Promise<CreatedWithFiles> {
   const uploaded = await uploadFiles(config, files);
   const labelIds = await resolveLabelIds(config, routing, buildIssueLabels(note));
+  const input = {
+    teamId: routing.teamId,
+    projectId: routing.projectId,
+    title: buildIssueTitle(note, issueText),
+    description: buildIssueDescription(note, { ...issueText, ...(locale === undefined ? {} : { locale }) }),
+    labelIds,
+    ...(parentId === undefined ? {} : { parentId }),
+  };
 
-  const created = await graphql<CreateIssueResult>(config, CREATE_ISSUE_MUTATION, {
-    input: {
-      teamId: routing.teamId,
-      projectId: routing.projectId,
-      title: buildIssueTitle(note, issueText),
-      description: buildIssueDescription(note, { ...issueText, ...(locale === undefined ? {} : { locale }) }),
-      labelIds,
-      ...(parentId === undefined ? {} : { parentId }),
-    },
-  });
+  let created: CreateIssueResult;
+  if (arrival.state === undefined) {
+    created = await graphql<CreateIssueResult>(config, CREATE_ISSUE_MUTATION, { input });
+  } else {
+    try {
+      created = await graphql<CreateIssueResult>(config, CREATE_ISSUE_MUTATION, {
+        input: { ...input, stateId: arrival.state },
+      });
+    } catch (error) {
+      if (!(error instanceof LinearInputRefused)) throw error;
+      // Linear refused the input: the state, or the place. The same issue without the state tells them
+      // apart. It is created: the state was refused, and the destination says so. It is refused too:
+      // the place is, and `writtenToPlace` reads that error as it always did.
+      created = await graphql<CreateIssueResult>(config, CREATE_ISSUE_MUTATION, { input });
+      await arrival.refused?.(error.message).catch((failure: unknown) => {
+        console.error('[fruitback] the refusal of a setting was not kept', failure);
+      });
+    }
+  }
 
   if (!created.issueCreate.success || created.issueCreate.issue === null) {
     throw new StoreError('Linear refused to create the issue');
@@ -1505,7 +1541,16 @@ export function createLinearStore(
     create: (note, client, policy, files) => {
       const routing = linearRoutingFor(config, client);
       return writtenToPlace(config, routing, () =>
-        createNoteIssue(config, routing, note, policy.locale, undefined, files, policy.issueText),
+        createNoteIssue(
+          config,
+          routing,
+          note,
+          policy.locale,
+          undefined,
+          files,
+          policy.issueText,
+          arrivalOf(routing, policy),
+        ),
       );
     },
     createBatch: (notes, client, policy, memory) => {
