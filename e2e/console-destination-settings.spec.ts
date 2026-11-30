@@ -18,7 +18,7 @@ type Settings = {
   showComments: boolean;
   template?: { title?: string; description?: string };
   details?: Record<string, boolean>;
-  places?: Record<string, { state?: string }>;
+  places?: Record<string, { state?: string; assignee?: string }>;
   stages: Record<string, string>;
   refused?: Record<string, { setting: string; cause: string; since: string; count: number }>;
 };
@@ -44,20 +44,31 @@ type Worker = {
   failNext: boolean;
   /** FRU-745: how many reads of the states of Linear fail before one answers. */
   statesFailures: number;
+  /** FRU-747: how many reads of the people of a place fail before one answers. */
+  peopleFailures: number;
+  /** FRU-747: the places whose people the console asked for, by connector. */
+  peopleAsked: string[];
 };
 
 /**
  * What each kind lists in `capabilities`. FRU-744: the template and the details join Linear and Slack;
  * a Slack absent here is a worker of before FRU-743, which lists none.
  */
-type Takes = { linear: string[]; slack?: string[] };
+type Takes = { linear: string[]; slack?: string[]; github?: string[] };
 
 async function workerWith(
   page: Page,
   linear: Settings = DEFAULTS,
   takes: Takes = { linear: ['replies'] },
 ): Promise<Worker> {
-  const worker: Worker = { linear, saves: [], failNext: false, statesFailures: 0 };
+  const worker: Worker = {
+    linear,
+    saves: [],
+    failNext: false,
+    statesFailures: 0,
+    peopleFailures: 0,
+    peopleAsked: [],
+  };
   const connectors = () => [
     {
       id: 'c1',
@@ -73,7 +84,7 @@ async function workerWith(
       label: 'GitHub App · acme',
       createdAt: '2026-10-20T10:00:00.000Z',
       settings: DEFAULTS,
-      capabilities: [],
+      capabilities: takes.github ?? [],
     },
     // A worker of before FRU-743 lists no capabilities: its places have no panel.
     {
@@ -106,12 +117,12 @@ async function workerWith(
       place?: string;
       template?: Settings['template'] | null;
       details?: Settings['details'] | null;
-      places?: Record<string, { state?: string } | null>;
+      places?: Record<string, { state?: string; assignee?: string } | null>;
     };
     const { refused, template, details, places, ...kept } = worker.linear;
     const nextPlaces = Object.fromEntries(
       Object.entries({ ...places, ...body.places }).filter(
-        (entry): entry is [string, { state?: string }] => entry[1] !== null,
+        (entry): entry is [string, { state?: string; assignee?: string }] => entry[1] !== null,
       ),
     );
     const left = Object.fromEntries(Object.entries(refused ?? {}).filter(([key]) => key !== body.place));
@@ -154,6 +165,25 @@ async function workerWith(
           { id: 'st_other', name: 'Backlog', type: 'backlog', teamId: 't9', team: 'Other', stage: 'new' },
         ],
         settings: worker.linear,
+      });
+    }
+    // FRU-747: the people of one place, a Linear team or a GitHub repository.
+    const people = /\/connectors\/(c1|g1)\/people$/.exec(pathname);
+    if (people !== null) {
+      const place = new URL(route.request().url()).searchParams.get('place') ?? '';
+      worker.peopleAsked.push(`${people[1]}:${place}`);
+      if (worker.peopleFailures > 0) {
+        worker.peopleFailures -= 1;
+
+        return route.fulfill({ status: 502, json: { error: 'connector-failed' } });
+      }
+      if (people[1] === 'g1') return json({ people: [{ id: 'octo-ana', name: 'octo-ana' }] });
+
+      return json({
+        people: [
+          { id: 'u_ana', name: 'Ana Lopez', detail: '@ana' },
+          { id: 'u_bo', name: 'Bo' },
+        ],
       });
     }
     if (pathname.endsWith('/g1/repositories')) return json({ repositories: [] });
@@ -390,4 +420,70 @@ test('an owner chooses the status a note arrives in, and a status removed says �
   expect(worker.saves).toEqual([{ place: 't1', places: { t1: { state: 'st_triage' } } }]);
   await expect(row(page, 'Linear · Web').locator('[data-place-refused]')).toHaveCount(0);
   await expect(row(page, 'Linear · Web')).toContainText('1 setting');
+});
+
+test('an owner chooses who an issue is assigned to, and a person who left says « Action required » until then (FRU-747)', async ({
+  page,
+}) => {
+  const worker = await workerWith(
+    page,
+    {
+      ...DEFAULTS,
+      refused: {
+        t1: { setting: 'assignee', cause: 'Entity not found: User', since: '2026-11-27T09:00:00.000Z', count: 2 },
+      },
+      places: { t1: { state: 'st_triage', assignee: 'u_left' } },
+    },
+    { linear: ['replies', 'state', 'assignee', 'template', 'details'], github: ['assignee', 'template', 'details'] },
+  );
+  // The first read of the people fails: the panel says so, and « Try again » reads them again.
+  worker.peopleFailures = 1;
+  await openDestinations(page);
+  await expect(row(page, 'Linear · Web').locator('[data-place-refused]')).toHaveText('Action required');
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await expect(drawer(page).locator('[data-people-failed]')).toContainText('The people of Linear did not load.');
+  await drawer(page).locator('[data-people-failed]').getByRole('button', { name: 'Try again' }).click();
+  await expect(drawer(page).locator('[data-people-failed]')).toHaveCount(0);
+  expect(worker.peopleAsked).toEqual(['c1:t1', 'c1:t1']);
+  await expect(drawer(page).locator('[data-setting-refused="assignee"]')).toContainText('Linear refused the assignee');
+
+  // The people of the place, « Nobody » first; the one kept who left the team is said.
+  const assignee = drawer(page).getByRole('button', { name: /Assignee/ });
+  await expect(assignee).toContainText('A person no longer in Linear');
+  await assignee.click();
+  await expect(page.getByRole('option')).toHaveText([
+    'Nobody',
+    'Ana Lopez · @ana',
+    'Bo',
+    'A person no longer in Linear',
+  ]);
+  await page.getByRole('option', { name: 'Ana Lopez · @ana', exact: true }).click();
+
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  // The place goes whole: the status of arrival the panel did not change goes back as it is.
+  expect(worker.saves).toEqual([{ place: 't1', places: { t1: { state: 'st_triage', assignee: 'u_ana' } } }]);
+  await expect(row(page, 'Linear · Web').locator('[data-place-refused]')).toHaveCount(0);
+
+  // « Nobody » takes the assignee away, and keeps the status.
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await expect(drawer(page).getByRole('button', { name: /Assignee/ })).toContainText('Ana Lopez · @ana');
+  await drawer(page)
+    .getByRole('button', { name: /Assignee/ })
+    .click();
+  await page.getByRole('option', { name: 'Nobody', exact: true }).click();
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves.at(-1)).toEqual({ place: 't1', places: { t1: { state: 'st_triage' } } });
+
+  // A GitHub place has an assignee and no status of arrival: GitHub has none.
+  await row(page, 'GitHub · acme/shop').getByRole('button', { name: 'Settings of GitHub · acme/shop' }).click();
+  const github = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('heading', { name: 'GitHub · acme/shop', exact: true }) });
+  await expect(github.getByRole('button', { name: /Assignee/ })).toContainText('Nobody');
+  await expect(github.getByRole('button', { name: /Status of arrival/ })).toHaveCount(0);
+  await github.getByRole('button', { name: /Assignee/ }).click();
+  await expect(page.getByRole('option')).toHaveText(['Nobody', 'octo-ana']);
+  expect(worker.peopleAsked.at(-1)).toBe('g1:acme/shop');
 });

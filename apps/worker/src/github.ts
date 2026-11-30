@@ -34,6 +34,7 @@ import {
   type TrackerState,
 } from './store.ts';
 import { type StoreSpec, defineStore } from './store-config.ts';
+import { createWithSettings, placeDefaultsOf } from './destination-settings.ts';
 
 /**
  * GitHub Issues, as a `NoteStore` (FRU-32).
@@ -408,7 +409,31 @@ export async function mapInBatches<T, R>(items: T[], size: number, map: (item: T
   return results;
 }
 
-const createdIssueSchema = z.object({ id: z.number(), number: z.number(), html_url: z.string().min(1) });
+const createdIssueSchema = z.object({
+  id: z.number(),
+  number: z.number(),
+  html_url: z.string().min(1),
+  // FRU-747: who GitHub assigned. It drops an assignee it does not take, with no error.
+  assignees: z
+    .array(z.object({ login: z.string() }))
+    .nullable()
+    .optional(),
+});
+
+/** A `422` of GitHub, as its `errors` say it: « Validation Failed: assignees invalid ». */
+function validationCause(error: unknown): string {
+  if (!(error instanceof GithubResponseError)) return error instanceof Error ? error.message : String(error);
+  const payload = z
+    .object({
+      message: z.string().optional(),
+      errors: z.array(z.object({ field: z.string().optional(), code: z.string().optional() })).optional(),
+    })
+    .safeParse(error.payload);
+  if (!payload.success) return error.message;
+  const fields = (payload.data.errors ?? []).map((each) => [each.field, each.code].filter(Boolean).join(' '));
+
+  return [payload.data.message ?? error.message, ...fields.filter((each) => each !== '')].join(': ');
+}
 
 const commentRowSchema = z.object({
   id: z.number(),
@@ -804,16 +829,38 @@ export function createIssueStore({
 
       for (const name of labels) await ensureLabel(repository, name);
 
+      // FRU-747: the assignee of the place, a login. GitHub refuses one it does not know with `422`:
+      // the issue is created again without it, and the destination says so.
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const assignee = place?.settings.assignee;
+      let sent = false;
       const created = createdIssueSchema.safeParse(
-        await call(repository, `/repos/${repository}/issues`, {
-          method: 'POST',
-          body: {
-            title: buildIssueTitle(note, policy.issueText),
-            body: buildIssueDescription(note, { ...policy.issueText, locale: policy.locale }),
-            labels,
+        await createWithSettings(
+          assignee === undefined ? [] : ['assignee'],
+          (kept) => {
+            sent = kept.includes('assignee');
+
+            return call(repository, `/repos/${repository}/issues`, {
+              method: 'POST',
+              body: {
+                title: buildIssueTitle(note, policy.issueText),
+                body: buildIssueDescription(note, { ...policy.issueText, locale: policy.locale }),
+                labels,
+                ...(sent ? { assignees: [assignee] } : {}),
+              },
+            });
           },
-        }),
+          (error) => error instanceof GithubResponseError && error.status === 422 && !error.rateLimited,
+          place?.refused,
+          validationCause,
+        ),
       );
+      // GitHub drops an assignee the App may not set, and answers `201` (« Create an issue »): the issue
+      // is unassigned, which the destination says as a refusal.
+      const assigned = created.success ? created.data.assignees : undefined;
+      if (sent && assigned != null && !assigned.some((each) => each.login.toLowerCase() === assignee?.toLowerCase())) {
+        await place?.refused('assignee', `GitHub did not assign ${assignee}`);
+      }
       if (!created.success) throw new StoreError('GitHub returned no issue');
       if (privacy !== undefined) await notePrivacy(repository, privacy);
 

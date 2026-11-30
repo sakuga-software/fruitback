@@ -15,7 +15,14 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig, ClientPolicy } from './clients.ts';
-import { placeKey } from './destination-settings.ts';
+import {
+  type PlaceDefaults,
+  type PlaceSetting,
+  type TrackerPerson,
+  MAX_PEOPLE,
+  createWithSettings,
+  placeDefaultsOf,
+} from './destination-settings.ts';
 import {
   type BatchAnswer,
   type BatchMemory,
@@ -92,19 +99,6 @@ export class LinearInputRefused extends StoreError {}
  * still exists. A place that does not exist is `PlaceUnavailable`. `INPUT_ERROR` alone does not say
  * which input Linear refused.
  */
-/** The state a note arrives in at this place (FRU-745), and how to say Linear refused it. */
-function arrivalOf(
-  routing: LinearRouting,
-  policy: Pick<ClientPolicy, 'places' | 'settingRefused'>,
-): { state?: string; refused?: (cause: string) => Promise<void> } {
-  const key = placeKey(routing.teamId, routing.projectId);
-  const state = key === undefined ? undefined : policy.places?.[key]?.state;
-  if (key === undefined || state === undefined) return {};
-  const told = policy.settingRefused;
-
-  return { state, ...(told === undefined ? {} : { refused: (cause) => told(key, 'state', cause) }) };
-}
-
 async function writtenToPlace<T>(config: LinearConfig, routing: LinearRouting, write: () => Promise<T>): Promise<T> {
   try {
     return await write();
@@ -695,10 +689,10 @@ export async function createNoteIssue(
   /** FRU-744: the template and the boxes of the destination. Absent: today's issue. */
   issueText: IssueText = {},
   /**
-   * FRU-745: the state the issue arrives in, and what to call when Linear refuses it. The issue is
-   * then created again in the default state of the team: the note is never lost for a setting.
+   * FRU-745, FRU-747: the settings of the place (the state, the assignee), and what to call when Linear
+   * refuses one. The issue is then created again without it: the note is never lost for a setting.
    */
-  arrival: { state?: string; refused?: (cause: string) => Promise<void> } = {},
+  place?: PlaceDefaults,
 ): Promise<CreatedWithFiles> {
   const uploaded = await uploadFiles(config, files);
   const labelIds = await resolveLabelIds(config, routing, buildIssueLabels(note));
@@ -710,26 +704,31 @@ export async function createNoteIssue(
     labelIds,
     ...(parentId === undefined ? {} : { parentId }),
   };
+  const settings = place?.settings ?? {};
+  // Each setting of the place, as a field of `IssueCreateInput`. The last one is left out first.
+  const fields: [PlaceSetting, string, string | undefined][] = [
+    ['state', 'stateId', settings.state],
+    ['assignee', 'assigneeId', settings.assignee],
+  ];
+  const asked = fields.flatMap(([setting, , value]) => (value === undefined ? [] : [setting]));
 
-  let created: CreateIssueResult;
-  if (arrival.state === undefined) {
-    created = await graphql<CreateIssueResult>(config, CREATE_ISSUE_MUTATION, { input });
-  } else {
-    try {
-      created = await graphql<CreateIssueResult>(config, CREATE_ISSUE_MUTATION, {
-        input: { ...input, stateId: arrival.state },
-      });
-    } catch (error) {
-      if (!(error instanceof LinearInputRefused)) throw error;
-      // Linear refused the input: the state, or the place. The same issue without the state tells them
-      // apart. It is created: the state was refused, and the destination says so. It is refused too:
-      // the place is, and `writtenToPlace` reads that error as it always did.
-      created = await graphql<CreateIssueResult>(config, CREATE_ISSUE_MUTATION, { input });
-      await arrival.refused?.(error.message).catch((failure: unknown) => {
-        console.error('[fruitback] the refusal of a setting was not kept', failure);
-      });
-    }
-  }
+  // Linear refused the input: a setting, or the place. The same issue without the setting tells them
+  // apart. It is created: the setting was refused, and the destination says so. It is refused with
+  // no setting too: the place is, and `writtenToPlace` reads that error as it always did.
+  const created = await createWithSettings(
+    asked,
+    (kept) =>
+      graphql<CreateIssueResult>(config, CREATE_ISSUE_MUTATION, {
+        input: {
+          ...input,
+          ...Object.fromEntries(
+            fields.flatMap(([setting, field, value]) => (kept.includes(setting) ? [[field, value]] : [])),
+          ),
+        },
+      }),
+    (error) => error instanceof LinearInputRefused,
+    place?.refused,
+  );
 
   if (!created.issueCreate.success || created.issueCreate.issue === null) {
     throw new StoreError('Linear refused to create the issue');
@@ -1518,6 +1517,46 @@ export async function listLinearStates(apiKey: string, teamIds: readonly string[
     .map(({ position: _position, ...state }) => state);
 }
 
+const MEMBERS_QUERY = `
+  query FruitbackMembers($team: String!, $after: String) {
+    team(id: $team) {
+      members(first: 250, after: $after) {
+        nodes { id name displayName active }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+`;
+
+/**
+ * The people an issue of `teamId` can be assigned to (FRU-747): the active members of the team, every
+ * page, `MAX_PEOPLE` at most, in Linear's order. `detail` is the display name, when it differs from
+ * the name. Throws a `StoreError` for a key Linear refuses, and `LinearInputRefused` for a team it
+ * does not find.
+ */
+export async function listLinearMembers(apiKey: string, teamId: string): Promise<TrackerPerson[]> {
+  type MemberNode = { id?: unknown; name?: unknown; displayName?: unknown; active?: unknown };
+  const people: TrackerPerson[] = [];
+  let after: string | undefined;
+  for (let page = 0; page < MAX_PAGES && people.length < MAX_PEOPLE; page += 1) {
+    const data = await graphql<{ team?: { members?: { nodes?: MemberNode[]; pageInfo?: PageInfo } } }>(
+      { apiKey, teamId },
+      MEMBERS_QUERY,
+      { team: teamId, ...(after === undefined ? {} : { after }) },
+      READ_TIMEOUT_MS,
+    );
+    for (const { id, name, displayName, active } of data.team?.members?.nodes ?? []) {
+      if (typeof id !== 'string' || typeof name !== 'string' || active === false) continue;
+      const detail = typeof displayName === 'string' && displayName !== name ? { detail: `@${displayName}` } : {};
+      people.push({ id, name, ...detail });
+    }
+    after = nextOf(data.team?.members?.pageInfo);
+    if (after === undefined) break;
+  }
+
+  return people.slice(0, MAX_PEOPLE);
+}
+
 /**
  * Linear, as a `NoteStore` (FRU-29).
  *
@@ -1549,7 +1588,7 @@ export function createLinearStore(
           undefined,
           files,
           policy.issueText,
-          arrivalOf(routing, policy),
+          placeDefaultsOf(policy, routing.teamId, routing.projectId),
         ),
       );
     },

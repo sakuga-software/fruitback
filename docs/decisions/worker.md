@@ -6001,6 +6001,61 @@ type PlaceSettings = {
 - **The stage of the note is whatever Linear says at the next read**: a note that arrives in « Todo »
   is « To do » at once, and leaves the new notes. The panel says so under the list.
 
+**What FRU-747 built:**
+
+- **`assignee` joins the list of Linear, GitHub and GitLab.** The panel of a place reads its people
+  from `GET …/connectors/<id>/people?place=<key>` when it opens, and offers them after « Nobody »: the
+  active members of a Linear team, the assignable people of a GitHub repository (`GET
+  /repos/{owner}/{repo}/assignees`, with the token a note of that repository uses), and the active
+  members of a GitLab project with the ones of its groups (`GET /projects/:id/members/all`). The id
+  kept is what the tracker takes to assign: the id of a Linear user, a GitHub login, a GitLab number.
+- **The route answers a place a site of the workspace sends to, and no other** (`404`): a workspace
+  cannot read the people of a team or a repository it does not send to. The save checks the assignee
+  against the same list (`400 unknown-assignee`).
+- **A plugin lists people with `people(access, place)`** (`TrackerPlugin`), and its store reads
+  `places[…].assignee` from the policy. GitLab has it; Jira, ClickUp and Asana follow (FRU-748).
+- **One way to drop a refused setting, for every tracker** (`createWithSettings`,
+  `destination-settings.ts`). The issue is created with every setting of the place; when the tracker
+  refuses the input, again without the last one, then the one before. The first creation that goes
+  through blames the setting it left out last. A creation with no setting that is refused too is a
+  refusal of the place, the `502` of before. With a state and an assignee both refused, the state is
+  blamed first, and the assignee at a later note, once the state is changed.
+- **A person the tracker leaves out with no error is a refusal too.** GitHub drops an assignee the
+  App may not set (« Create an issue »), and GitLab can leave out a user who is not a member; both
+  answer `201`. The answer of the creation is read, and an assignee missing from it makes the place
+  « Action required », with no second creation. A login GitHub does not know is a `422`, and Linear
+  refuses a user it does not find with `INPUT_ERROR`. Read in the documentation of each tool, not
+  measured on a real one: the tests use the fakes of the repository.
+- **A batch of notes** (FRU-124) keeps the issues of today: no state and no assignee, as since
+  FRU-745.
+
+**What FRU-748 built:**
+
+- **`assignee` joins the list of Jira, ClickUp and Asana**, through `people(access, place)` of each
+  plugin and `places[…].assignee` of the policy, as GitLab in FRU-747. The route, the check on save
+  and the panel are the ones of FRU-747.
+- **Jira**: the people are « Find users assignable to issues » (`GET /user/assignable/search?project=`),
+  active, of an Atlassian account (no app, no customer). Jira filters a window of its users up to the
+  thousandth, so a short page is not the last one: the read stops at an empty page. The issue takes
+  `fields.assignee: { id: <accountId> }`, as the example of « Create issue » writes it. A `400` drops
+  it, and the cause is the words of Jira (`errors.assignee`).
+- **ClickUp**: the people are the members of the Workspace that holds the list (« Get Teams »), as the
+  documentation of « Create Task » says to find the ids of `assignees`. « Get List Members » gives only
+  the people with an explicit access to the list. A member who cannot reach the list is refused
+  (`400`) or left out of the answer, and both make the place « Action required ».
+- **Asana**: the people are the users who are members of the project, « Get memberships »
+  (`GET /memberships?parent=`, every page; « Get memberships from a project » is deprecated). A team
+  member is left out. The task takes `assignee`, its answer is asked with `opt_fields=assignee`, and a
+  `400` (« Not a user in Organization ») or an answer with no such assignee makes the place « Action
+  required ».
+- **A kept value that the tool cannot read is not sent**: a ClickUp id that is no number, an Asana
+  gid that is no gid. The task is created unassigned, and the place says so.
+- **The classes of an answer of the tool** (`JiraAnswered`, `ClickupAnswered` with `said`,
+  `AsanaAnswered`) are the ones of FRU-746, written the same way, so that the two changes meet.
+- Read in the documentation of each tool on 2026-11-30, not measured on a real one: the tests use the
+  fakes of the repository. To measure on a real tool: that Jira answers `assignable/search` with
+  `project` alone, and the words and status of a refused assignee in ClickUp.
+
 **What FRU-751 built** (decision 4, a setting of the site):
 
 - **One column, `sites.task_defaults`**, text with JSON in it, as `connectors.settings` (`0067`): the
