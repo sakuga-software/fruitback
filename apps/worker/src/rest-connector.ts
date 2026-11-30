@@ -10,6 +10,20 @@ import {
   routineHeaders,
   sessionUrlOf,
 } from './claude-routine.ts';
+import {
+  AGENT_ANSWER_MAX_BYTES,
+  CURSOR_AGENTS_URL,
+  RUN_KEY_MS,
+  agentBody,
+  agentIdOf,
+  agentPageOf,
+  agentUrlOf,
+  cursorHeaders,
+  newRunKey,
+  openCursor,
+} from './cursor-agent.ts';
+import { resolveRunKey } from './agent-keys.ts';
+import { digest } from './session.ts';
 import { open, seal } from './secrets.ts';
 import { type AttachmentStore, SIGNED_URL_MS, legacyFileOf, signedAttachmentPath } from './attachments.ts';
 import { pluginOf } from './trackers/index.ts';
@@ -357,6 +371,138 @@ export async function deliverDue({
     return false;
   };
 
+  /**
+   * One call of a Cursor Cloud Agent (FRU-596): a key for this run, kept as its digest, then
+   * `POST /v1/agents` with identifiers only, the repository, and `/mcp` with that key. The page of the
+   * agent it answers is kept as the session of a routine is. `true` when the agent started.
+   *
+   * WARNING: the key of the run is in the body of the request, and nowhere else: not in the queue, not
+   * in an error kept on the delivery, not in the log. Only its digest is written.
+   */
+  const attemptCursor = async (delivery: DueDelivery, sealed: string, workspace: string): Promise<boolean> => {
+    const target = openCursor(sealed, secretsKey);
+    const call = routineCallOf(delivery.body);
+    const mcp = publicUrl === undefined ? undefined : `${publicUrl.replace(/\/+$/, '')}/mcp`;
+    const agentId = agentIdOf(delivery.connectorId, delivery.id);
+    let status: number | undefined;
+    let error: string | undefined;
+    let answer: string | undefined;
+    let runKeyId: string | undefined;
+    // A body that names no note, or a worker that no agent can reach, is final: each attempt would fail.
+    let final = false;
+    if (target === undefined) {
+      error = 'The API key of this Cursor connector could not be opened';
+    } else if (call === undefined) {
+      error = 'This call names no note';
+      final = true;
+    } else if (mcp === undefined) {
+      error = 'This worker has no public address (FRUITBACK_PUBLIC_URL): an agent could not reach /mcp';
+      final = true;
+    } else {
+      const runKey = newRunKey();
+      const id = `run_${randomBytes(16).toString('base64url')}`;
+      const kept = await accounts
+        .createRunKey({
+          id,
+          keyHash: await digest(runKey),
+          workspaceId: workspace,
+          connectorId: delivery.connectorId,
+          site: call.site,
+          notes: call.notes.map((note) => note.id),
+          reply: target.reply,
+          createdBy: target.account,
+          createdAt: now(),
+          expiresAt: now() + RUN_KEY_MS,
+        })
+        .then(
+          () => true,
+          () => {
+            // Never the error of the database: it may quote what it was asked to write.
+            console.error('[fruitback] the key of a Cursor run was not kept', delivery.id);
+
+            return false;
+          },
+        );
+      if (!kept) {
+        error = 'The key of this run could not be kept';
+      } else if ((await resolveRunKey(accounts, runKey, now())) === undefined) {
+        // The key would open nothing: its member left the workspace, or no longer reads the site.
+        await accounts.dropRunKey(id).catch(() => false);
+        error = 'The person who connected Cursor no longer reads this site: connect Cursor again';
+        final = true;
+      } else {
+        runKeyId = id;
+        try {
+          ({ status, answer } = await send(
+            CURSOR_AGENTS_URL,
+            cursorHeaders(target.apiKey),
+            agentBody(call, target, { mcp, runKey, agentId }),
+            { answerUpTo: AGENT_ANSWER_MAX_BYTES },
+          ));
+        } catch (thrown) {
+          error = thrown instanceof Error ? thrown.message.slice(0, 200) : 'The request did not finish';
+        }
+      }
+    }
+
+    // 409: an attempt before this one started the agent of this `agentId`, and its answer was lost. The
+    // run holds the key of that attempt: the key of this one opened nothing, and goes.
+    const conflict = status === 409;
+    if (status !== undefined && ((status >= 200 && status < 300) || conflict)) {
+      if (conflict && runKeyId !== undefined) await accounts.dropRunKey(runKeyId).catch(() => false);
+      const url = conflict ? agentPageOf(agentId) : agentUrlOf(answer);
+      // WARNING: the agent started. As for a routine, a page that cannot be kept is said in the log
+      // only: a throw would leave the delivery due, and the next pass would call again.
+      if (url !== undefined && call !== undefined) {
+        await accounts
+          .keepAgentSession(delivery.connectorId, {
+            id: delivery.id,
+            site: call.site,
+            identifiers: call.notes.map((note) => note.identifier),
+            url,
+            at: now(),
+          })
+          .catch(() => {
+            console.error('[fruitback] the page of a Cursor agent that started was not kept', delivery.id);
+          });
+      } else {
+        console.warn('[fruitback] a Cursor agent started with no address of its page in the answer', delivery.id);
+      }
+      await noteRoutine(delivery.connectorId, undefined);
+      await accounts.settleDelivery(delivery.id, { delivered: true, at: now() });
+
+      return true;
+    }
+
+    // A refusal of Cursor (4xx) started no run: its key goes now. 401 and 403 will be refused at each
+    // attempt left, and 400 sends the same body each time: the call is given up. 429 and 5xx are tried
+    // again, and keep the key until its end: a 503 may have started the run (the documentation says so).
+    if (runKeyId !== undefined && status !== undefined && status >= 400 && status < 500) {
+      await accounts.dropRunKey(runKeyId).catch(() => false);
+    }
+    const refused = status === 401 || status === 403 || status === 400;
+    if (status === 401) {
+      error = 'Cursor refused its API key: make a new one and connect Cursor again';
+      await noteRoutine(delivery.connectorId, 'key-refused');
+    } else if (status === 403) {
+      error = 'The API key of Cursor may not start this agent: its plan, its scope or the repository';
+      await noteRoutine(delivery.connectorId, 'key-lacks-access');
+    } else if (status === 400) {
+      error = 'Cursor refused the request: check the repository and its branch';
+    }
+    const wait = refused || final ? undefined : RETRY_AFTER_SECONDS[delivery.attempts];
+    await accounts.settleDelivery(delivery.id, {
+      delivered: false,
+      attempts: delivery.attempts,
+      at: now(),
+      ...(status === undefined ? {} : { status }),
+      ...(error === undefined ? {} : { error }),
+      ...(wait === undefined ? {} : { nextAt: now() + wait * 1_000 }),
+    });
+
+    return false;
+  };
+
   /** What `/fire` said of the token, on the connector (FRU-102). It never rejects. */
   const noteRoutine = async (
     connector: string,
@@ -448,6 +594,7 @@ export async function deliverDue({
   const attempt = async (delivery: DueDelivery): Promise<boolean> => {
     const kept = await accounts.sealedKey(delivery.connectorId);
     if (kept?.kind === 'claude-routine') return attemptRoutine(delivery, kept.sealed);
+    if (kept?.kind === 'cursor-agent') return attemptCursor(delivery, kept.sealed, kept.workspaceId);
     const plugin = kept !== undefined && isPluginKind(kept.kind) ? pluginOf(kept.kind) : undefined;
     if (kept !== undefined && plugin?.receiver !== undefined) {
       // FRU-744: the message follows the template and the boxes the connector keeps at this attempt.
@@ -529,6 +676,10 @@ export async function deliverDue({
   await accounts.dropAbandonedDeliveries(now() - ABANDONED_KEPT_DAYS * 24 * 60 * 60 * 1_000);
   // FRU-594: the sessions of the routines, shown 30 days on the panel of their connector.
   await accounts.dropAgentSessions(now() - AGENT_SESSION_KEPT_DAYS * 24 * 60 * 60 * 1_000);
+  // FRU-596: the keys of the runs of Cursor whose hour ended. A key past its end opens nothing already.
+  await accounts.dropRunKeys(now()).catch(() => {
+    console.error('[fruitback] the keys of the Cursor runs that ended were not dropped');
+  });
   // The files whose transit ended, whatever store they wait for (FRU-331). A sweep that fails is
   // tried again at the next pass: a file past its end already reads as absent.
   await attachments?.sweep(now()).catch((error: unknown) => {

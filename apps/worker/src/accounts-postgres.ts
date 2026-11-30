@@ -72,6 +72,7 @@ import {
   agent_key_sites,
   agent_keys,
   agent_writes,
+  agent_run_keys,
   agent_sessions,
   connectors,
   deliveries,
@@ -3538,6 +3539,82 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       given(before, 'dropAgentSessions: before');
       const dropped = await run((db) =>
         db.delete(agent_sessions).where(lt(agent_sessions.started_at, before)).returning({ id: agent_sessions.id }),
+      );
+
+      return dropped.length;
+    },
+
+    async createRunKey(key) {
+      given(key.createdAt, 'createRunKey: createdAt');
+      given(key.expiresAt, 'createRunKey: expiresAt');
+      await run((db) =>
+        db.insert(agent_run_keys).values({
+          id: key.id,
+          key_hash: key.keyHash,
+          workspace_id: key.workspaceId,
+          connector_id: key.connectorId,
+          site_id: key.site,
+          notes: JSON.stringify(key.notes),
+          can_reply: key.reply,
+          created_by: key.createdBy,
+          created_at: key.createdAt,
+          expires_at: key.expiresAt,
+        }),
+      );
+    },
+
+    async runKeyOf(keyHash) {
+      // As `keyAndReach`: the key and its member in one statement, and a key with no member is no key.
+      const rows = await run((db) =>
+        db
+          .select({ key: agent_run_keys, role: member.role, shared: site_shares.site_id })
+          .from(agent_run_keys)
+          .innerJoin(
+            member,
+            and(eq(member.organizationId, agent_run_keys.workspace_id), eq(member.userId, agent_run_keys.created_by)),
+          )
+          .innerJoin(user, eq(user.id, member.userId))
+          .leftJoin(
+            site_shares,
+            and(eq(site_shares.workspace_id, member.organizationId), eq(site_shares.account_id, member.userId)),
+          )
+          .where(and(eq(agent_run_keys.key_hash, keyHash), NOT_SUSPENDED)),
+      );
+      const first = rows[0];
+      const role = roleOf(first?.role);
+      if (first === undefined || role === undefined) return undefined;
+      const notes = readJson(first.key.notes);
+      if (!Array.isArray(notes) || !notes.every((note) => typeof note === 'string')) return undefined;
+      const shared = rows.flatMap((row) => (row.shared === null ? [] : [row.shared]));
+
+      return {
+        key: {
+          id: first.key.id,
+          workspaceId: first.key.workspace_id,
+          connectorId: first.key.connector_id,
+          site: first.key.site_id,
+          notes: notes as string[],
+          reply: first.key.can_reply,
+          createdBy: first.key.created_by,
+          createdAt: first.key.created_at,
+          expiresAt: first.key.expires_at,
+        },
+        reach: role === 'guest' ? { role, sites: shared } : { role, sites: 'every' },
+      };
+    },
+
+    async dropRunKey(id) {
+      const dropped = await run((db) =>
+        db.delete(agent_run_keys).where(eq(agent_run_keys.id, id)).returning({ id: agent_run_keys.id }),
+      );
+
+      return dropped.length > 0;
+    },
+
+    async dropRunKeys(before) {
+      given(before, 'dropRunKeys: before');
+      const dropped = await run((db) =>
+        db.delete(agent_run_keys).where(lt(agent_run_keys.expires_at, before)).returning({ id: agent_run_keys.id }),
       );
 
       return dropped.length;

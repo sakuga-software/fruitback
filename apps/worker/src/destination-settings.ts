@@ -58,6 +58,7 @@ export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSe
   slack: ['template', 'details'],
   rest: [],
   'claude-routine': [],
+  'cursor-agent': [],
 };
 
 export { DETAIL_LINES, type DetailLine, MAX_TEMPLATE_DESCRIPTION, MAX_TEMPLATE_TITLE };

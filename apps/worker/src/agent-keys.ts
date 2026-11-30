@@ -8,6 +8,7 @@ import {
   readsSite,
   workspaceName,
 } from './accounts.ts';
+import { RUN_KEY_NAME, RUN_KEY_SHAPE } from './cursor-agent.ts';
 import { digest } from './session.ts';
 
 /**
@@ -63,6 +64,11 @@ export type AgentGrant = {
   write: boolean;
   /** On a site that everyone reads, only the notes of a known person. */
   verifiedOnly: boolean;
+  /**
+   * FRU-596: the key of one run of a Cursor agent reads these notes only, by the id `get_note` takes,
+   * and no other tool than `get_note` and `reply_to_note`. Absent: a key of the console, or of OAuth.
+   */
+  notes?: readonly string[];
 };
 
 /**
@@ -80,6 +86,40 @@ export async function resolveAgentKey(
   if (found === undefined || found.key.expiresAt <= now) return undefined;
 
   return grantOf(found.key, found.reach);
+}
+
+/**
+ * The grant of the key of one run of a Cursor agent (FRU-596), or `undefined`, with the same answer for
+ * each refusal: no key of that shape or that digest, a key past its end, a member who is gone or no
+ * longer reads its site. It reads the notes of its call only, on its site. It replies when its connector
+ * says so and its member may manage the sites, as a key `write`; it sets no status and writes no task.
+ *
+ * `verifiedOnly` is off: the key names its notes, and the trigger of the site chose them (a note of a
+ * known person, or one a person of the team moved to To do), so the guard of a key has nothing left to
+ * keep out.
+ */
+export async function resolveRunKey(
+  accounts: Pick<AccountStore, 'runKeyOf'>,
+  presented: string,
+  now: number,
+): Promise<AgentGrant | undefined> {
+  if (!RUN_KEY_SHAPE.test(presented)) return undefined;
+  const found = await accounts.runKeyOf(await digest(presented));
+  if (found === undefined || found.key.expiresAt <= now) return undefined;
+  const { key, reach } = found;
+  if (!can(reach.role, 'read-feedback') || !readsSite(reach, key.site) || key.notes.length === 0) return undefined;
+
+  return {
+    key: key.id,
+    name: RUN_KEY_NAME,
+    workspace: key.workspaceId,
+    account: key.createdBy,
+    role: reach.role,
+    sites: [key.site],
+    write: key.reply && can(reach.role, 'manage-sites'),
+    verifiedOnly: false,
+    notes: key.notes,
+  };
 }
 
 export function grantOf(key: AgentKey, reach: Reach): AgentGrant | undefined {

@@ -82,7 +82,7 @@ async function pluginStore(
 }
 
 const TRACKERS: Record<
-  Exclude<ConnectorKind, 'rest' | 'claude-routine' | PluginKind>,
+  Exclude<ConnectorKind, 'rest' | 'claude-routine' | 'cursor-agent' | PluginKind>,
   (kept: Kept, access: TrackerAccess) => Promise<NoteStore>
 > = {
   async linear({ connector, workspace, sealed, settings }, { accounts, secretsKey, oauth, now }) {
@@ -462,6 +462,8 @@ export function createConnectorStores(
     // FRU-594: a routine is what a trigger calls, never where a note goes. The console offers it as
     // no destination, and a row that names it anyway keeps no note.
     if (kept.kind === 'claude-routine') throw new StoreError('A Claude Code routine is not a place for notes');
+    // FRU-596: nor is a Cursor agent.
+    if (kept.kind === 'cursor-agent') throw new StoreError('A Cursor agent is not a place for notes');
 
     const held = { connector, workspace, sealed: kept.sealed, settings: kept.settings };
     const reach = { accounts, secretsKey, now, oauth, githubApp, trackerApps, trackerHttp };

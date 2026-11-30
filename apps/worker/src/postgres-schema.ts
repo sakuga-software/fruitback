@@ -267,6 +267,57 @@ export const agent_sessions = pgTable(
 );
 
 /**
+ * The key of one run of a Cursor Cloud Agent (FRU-596, `cursor-agent.ts`): the worker makes it at the
+ * call, sends it once in `mcpServers`, and keeps only its SHA-256 digest. It reads the notes of that
+ * call only (`notes`, a JSON array of the ids `get_note` takes), on one site, for one hour at most.
+ * `can_reply`: the connector lets the run reply in the thread. `created_by` is the member who connected
+ * Cursor: the key never does more than that member, read again at each request. A connector, a site,
+ * a workspace or a member that goes takes its keys.
+ */
+export const agent_run_keys = pgTable(
+  'agent_run_keys',
+  {
+    id: text('id').notNull(),
+    key_hash: text('key_hash').notNull(),
+    workspace_id: text('workspace_id').notNull(),
+    connector_id: text('connector_id').notNull(),
+    site_id: text('site_id').notNull(),
+    notes: text('notes').notNull(),
+    can_reply: boolean('can_reply').notNull(),
+    created_by: text('created_by').notNull(),
+    created_at: instant('created_at').notNull(),
+    expires_at: instant('expires_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'agent_run_keys_pkey', columns: [table.id] }),
+    unique('agent_run_keys_key_hash_key').on(table.key_hash),
+    foreignKey({
+      name: 'agent_run_keys_workspace_id_fkey',
+      columns: [table.workspace_id],
+      foreignColumns: [organization.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'agent_run_keys_connector_id_fkey',
+      columns: [table.connector_id],
+      foreignColumns: [connectors.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'agent_run_keys_site_id_fkey',
+      columns: [table.site_id],
+      foreignColumns: [sites.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'agent_run_keys_created_by_fkey',
+      columns: [table.created_by],
+      foreignColumns: [user.id],
+    }).onDelete('cascade'),
+    index('agent_run_keys_by_connector').on(table.connector_id),
+    index('agent_run_keys_by_site').on(table.site_id),
+    index('agent_run_keys_by_end').on(table.expires_at),
+  ],
+);
+
+/**
  * The domains a workspace says it owns, and what the DNS said of each (FRU-103): `domain-proof.ts`.
  * `verified_at` NULL: never proven. `lost_at` is the first answer of the DNS without the record.
  * `previews_site_id` names the one site whose previews the domain covers.

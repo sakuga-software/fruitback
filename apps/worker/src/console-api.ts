@@ -57,6 +57,7 @@ import {
   type Writers,
   can,
   destinationId,
+  isAgentPlatform,
   siteOrigin,
   readLocaleTag,
   readPersonName,
@@ -357,6 +358,7 @@ const KIND_NAMES: Record<Exclude<ConnectorKind, PluginKind>, string> = {
   rest: 'REST API',
   github: 'GitHub',
   'claude-routine': 'Claude Code routine',
+  'cursor-agent': 'Cursor agent',
 };
 
 /** The name of a kind in a label: its own, or the one its plugin gives (FRU-621). */
@@ -393,8 +395,8 @@ export async function offerOf(
   connector: string,
 ): Promise<SourceOffer | undefined> {
   const kept = await context.accounts.sealedKey(connector);
-  // FRU-594: a routine is no place of a note, and offers nothing to choose.
-  if (kept === undefined || kept.workspaceId !== workspace || kept.kind === 'claude-routine') return undefined;
+  // FRU-594, FRU-596: a routine or a Cursor agent is no place of a note, and offers nothing to choose.
+  if (kept === undefined || kept.workspaceId !== workspace || isAgentPlatform(kept.kind)) return undefined;
   // FRU-621: the popup of the extension chooses no place of a plugin yet; the Sites screen does.
   if (isPluginKind(kept.kind)) return undefined;
   if (kept.kind === 'rest') return { kind: 'rest' };
@@ -599,8 +601,8 @@ const ID = /^[A-Za-z0-9_-]{1,80}$/;
 function destinationOf(body: Record<string, unknown> | undefined, kind: ConnectorKind): Destination | undefined {
   const { connector, teamId, projectId } = body ?? {};
   if (typeof connector !== 'string' || !ID.test(connector)) return undefined;
-  // FRU-594: a routine is what a trigger calls, never where a note goes.
-  if (kind === 'claude-routine') return undefined;
+  // FRU-594, FRU-596: a routine or a Cursor agent is what a trigger calls, never where a note goes.
+  if (isAgentPlatform(kind)) return undefined;
   // FRU-621: the place of a plugin is its `teamId`, as the plugin reads it. No project.
   if (isPluginKind(kind)) {
     const place = pluginOf(kind)?.readPlace(teamId);
