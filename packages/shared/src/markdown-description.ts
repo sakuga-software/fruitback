@@ -276,12 +276,23 @@ export function buildIssueDescription(note: Note, options: DescriptionOptions = 
  * destination in their place (FRU-744, decision 3). Jira writes the same sections in ADF.
  */
 export function issueProse(note: Note, options: DescriptionOptions = {}): string[] {
-  const template = options.template?.description;
-  if (template !== undefined && template.trim() !== '') {
-    return [renderTemplate(template, templateValues(note, options))];
-  }
+  const templated = templatedDescription(note, options);
+  if (templated !== undefined) return [templated];
 
   return [note.text.trim(), buildIssueMetadata(note, options).join('\n')];
+}
+
+/**
+ * The description a template of the destination writes, or `undefined`: no template, or one that
+ * comes out empty. An empty one is today's words, as an empty title is today's title: a note never
+ * arrives with no text because its variables were empty.
+ */
+export function templatedDescription(note: Note, options: DescriptionOptions = {}): string | undefined {
+  const template = options.template?.description;
+  if (template === undefined || template.trim() === '') return undefined;
+  const rendered = renderTemplate(template, templateValues(note, options));
+
+  return rendered === '' ? undefined : rendered;
 }
 
 /**

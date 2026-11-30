@@ -5906,6 +5906,8 @@ type PlaceSettings = {
   creation; the queue of a receiver reads them from the connector at each attempt.
 - **A box absent is today's line**: every line, and no line « Browser », which no description had
   before. The box « Browser » writes a line only when the site sent `env`.
+- **A template that comes out empty is today's words**, as an empty title is today's title
+  (`templatedDescription`): a note never arrives with no text because its variables were empty.
 - **A template is refused on save** when it names a variable the list does not have (`400
   unknown-variable`, with the field and the name), and when a line opens a fenced block: that fence
   would pair with the fence of the block of the note.
