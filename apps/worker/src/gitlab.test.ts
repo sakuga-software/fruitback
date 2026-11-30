@@ -855,6 +855,26 @@ describe('the labels and the milestone of a GitLab project (FRU-749)', async () 
     assert.deepEqual(refused, []);
   });
 
+  it('reads a milestone in the answer as set, whatever its id, and a milestone of null as dropped (review of #1034)', async () => {
+    const answered = (milestone: unknown): typeof http =>
+      (async (input: Parameters<typeof http>[0], init?: Parameters<typeof http>[1]) => {
+        const response = await http(input, init);
+        if (init?.method !== 'POST' || !String(input).endsWith('/projects/42/issues')) return response;
+        const body = (await response.json()) as Record<string, unknown>;
+
+        return Response.json({ ...body, milestone }, { status: response.status });
+      }) as typeof http;
+    for (const [milestone, refusals] of [
+      [{ id: 901, iid: 1, title: 'v1' }, []],
+      [null, [{ place: '42', setting: 'milestone', cause: 'GitLab did not set the milestone 7' }]],
+    ] as const) {
+      const { policy, refused } = policyWith({ milestone: '7' });
+      const told = createGitlabStore({ http: answered(milestone), target: async () => target, statusSource: 'con_gl' });
+      await told.create(note, client('42'), policy);
+      assert.deepEqual(refused, refusals);
+    }
+  });
+
   it('creates the issue again without a milestone GitLab does not find, and says so', async () => {
     gitlab.calls.length = 0;
     const { policy, refused } = policyWith({ labels: ['bug'], milestone: '8' });

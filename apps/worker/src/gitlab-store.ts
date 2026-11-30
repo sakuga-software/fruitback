@@ -295,11 +295,11 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
         ),
       );
       if (!created.success) throw new StoreError('GitLab returned no issue');
-      // GitLab leaves out a milestone of another project, and a label a Guest sets: the place says it.
-      if (kept.includes('milestone') && created.data.milestone !== undefined) {
-        if (created.data.milestone?.id !== Number(settings.milestone)) {
-          await place?.refused('milestone', `GitLab did not set the milestone ${settings.milestone}`);
-        }
+      // GitLab leaves out a milestone it does not take, and a label a Guest sets: the place says it. A
+      // milestone in the answer is set, whatever id it carries (a group milestone): only `null` is a drop
+      // (review of #1034, #ea83f4).
+      if (kept.includes('milestone') && created.data.milestone === null) {
+        await place?.refused('milestone', `GitLab did not set the milestone ${settings.milestone}`);
       }
       const set = (created.data.labels ?? []).map((name) => name.toLowerCase());
       const dropped = kept.includes('labels') ? own.filter((name) => !set.includes(name.toLowerCase())) : [];
