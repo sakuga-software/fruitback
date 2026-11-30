@@ -74,8 +74,11 @@ test('at 834 px the table drops « Used by », keeps « Retry » in its frame, a
   expect(Math.abs(centre(await box(groups)) - centre(await box(title)))).toBeLessThan(4);
   expect((await box(search(page))).width).toBeLessThanOrEqual(220);
 
-  // Two tiles in a row, none narrower than 260 px, all of the same height.
-  const [first, second, third] = await Promise.all([0, 1, 2].map(async (index) => box(tiles(page).nth(index))));
+  // Two tiles in a row, none narrower than 260 px, all of the same height. The first three under the
+  // group of the new kinds (FRU-741), which can hold a tile alone.
+  const [first, second, third] = await Promise.all(
+    ['Linear', 'Jira', 'GitHub Issues'].map(async (name) => box(tile(page, name))),
+  );
   expect(second!.y).toBe(first!.y);
   expect(third!.y).toBeGreaterThan(first!.y);
   for (const each of await tiles(page).all()) {

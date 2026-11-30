@@ -122,7 +122,7 @@ export function SettingsNav({ workspace }: { workspace: string }) {
                       to={`/w/${workspace}/${page.path}`}
                       viewTransition
                       {...(current ? { 'aria-current': 'page' as const } : {})}
-                      className={`flex h-control-md min-w-0 flex-1 items-center gap-[8px] rounded-control px-[8px] text-small leading-none whitespace-nowrap no-underline ${
+                      className={`flex h-control-md min-w-0 flex-1 items-center gap-[8px] rounded-control px-[8px] text-small leading-auto whitespace-nowrap no-underline ${
                         current
                           ? 'bg-selected font-semibold text-ink'
                           : 'font-medium text-ink-soft [&:hover]:bg-hover [&:hover]:text-ink'

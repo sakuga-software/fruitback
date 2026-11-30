@@ -4,6 +4,8 @@ import { type ConnectRequest, type Me, answerConnect, call, connectRequest, sign
 import { keepConnect } from '../connect-return';
 import { locale, msg, t } from '../i18n';
 import { SERVER_CAUSE, UNREACHABLE_CAUSE, failureOf, retryable } from '../problems';
+import { SETUP_CALLS } from '../setup-calls';
+import { connectWorkspace } from '../setup-stage';
 import {
   AnotherAddress,
   EmailForm,
@@ -26,6 +28,9 @@ import { useLocale } from '../use-locale';
  * another word, or none. A sign-in on this page (a link, a provider) leads back to the question, and
  * never to the answer. The word, the browser and the workspaces come from the worker, never from
  * the address of the page.
+ *
+ * An account with no workspace gets its first one at « Connect », before the answer, as the setup
+ * makes it (FRU-754): the popup then adds a site to it, and the person never sees the setup.
  */
 type Stage =
   | { kind: 'loading' }
@@ -223,17 +228,32 @@ function Ask({ request, asked, onAnswered, onRead, onSignedOut }: AskProps) {
   useLocale();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
+  // FRU-754: the workspace that a press made, kept when its answer failed: the list says it, and the
+  // next press names it (Kentō, findings 6e58fc and 00087b).
+  const [made, setMade] = useState<NonNullable<ConnectRequest['workspaces']>>();
+  const held = made ?? asked.workspaces ?? [];
   const browser = short(asked.browser);
-  const names = (asked.workspaces ?? []).map((each) => each.name);
+  const names = held.map((each) => each.name);
 
   async function answer(approve: boolean) {
     // One answer at a time: a second press while the first is on its way sends nothing.
     if (busy) return;
     setBusy(true);
     setProblem(undefined);
+    // FRU-754: the first workspace, before the answer. A workspace that could not be made connects
+    // nothing: the person reads why, and presses again.
+    const first = approve && held.length === 0 ? await connectWorkspace(SETUP_CALLS, asked.account) : undefined;
+    if (first?.problem !== undefined) {
+      setBusy(false);
+      setProblem(first.problem);
+
+      return;
+    }
+    const workspaces = first?.workspace === undefined ? held : [first.workspace];
+    if (first?.workspace !== undefined) setMade(workspaces);
     const answered = await answerConnect(request, asked, approve);
     setBusy(false);
-    if (answered.ok) return onAnswered(stageOf({ ...asked, ...answered.data }));
+    if (answered.ok) return onAnswered(stageOf({ ...asked, ...answered.data, workspaces }));
     // Answered in another tab or by the clock, another account signed in since the page read it, or a
     // word the worker does not take: the page reads what the request is now, for this session.
     if ([404, 409, 410, 422].includes(answered.status)) return onRead();

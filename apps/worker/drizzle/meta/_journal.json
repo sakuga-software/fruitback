@@ -453,8 +453,22 @@
     {
       "idx": 64,
       "version": "7",
-      "when": 1796035192877,
-      "tag": "0064_funnel_consent",
+      "when": 1796035186903,
+      "tag": "0064_sites_visitor_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1796035370516,
+      "tag": "0065_visitor_addresses",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796058036091,
+      "tag": "0066_funnel_consent",
       "breakpoints": true
     }
   ]

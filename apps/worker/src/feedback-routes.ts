@@ -149,11 +149,13 @@ export async function getFeedback(
     // place whose store takes an edit. The route decides again; this only says where to offer it.
     // FRU-701: a visitor known by their browser too, where the site lets its visitors edit.
     const byAccount = own.size > 0 && reader.by === 'account';
-    const mayEdit = byAccount || (own.size > 0 && checks.visitorMay(route.client, 'edit'));
+    // FRU-705: a browser that confirmed no address, on a site that asks for one, may do nothing yet.
+    const visitorActs = own.size > 0 && reader.unconfirmed !== true;
+    const mayEdit = byAccount || (visitorActs && checks.visitorMay(route.client, 'edit'));
     const editsHere = mayEdit && places.length < 2 && (await takesEdits(store, route.client, route.policy));
     // FRU-605: and withdraw it, where the store takes a withdrawal. The route decides again. FRU-702: a
     // visitor known by their browser too, where the site lets its visitors delete.
-    const mayWithdraw = byAccount || (own.size > 0 && checks.visitorMay(route.client, 'withdraw'));
+    const mayWithdraw = byAccount || (visitorActs && checks.visitorMay(route.client, 'withdraw'));
     const withdrawalsHere = mayWithdraw && places.length < 2 && (await takesWithdrawals(store, route.client));
     // FRU-718: and change the status of a note from its thread, with the rights of the route of a status.
     const setsStatus = await statusSetterOf(request, config, store, route.client, clientId, checks);
@@ -250,6 +252,9 @@ export async function getFeedback(
         ...offered,
         // Asked at each request like the places, and absent for a reader the worker cannot name.
         ...((await signsNotes(request, route.policy)) ? { identified: true } : {}),
+        // FRU-706: a visitor the site signed, whose notes are theirs on every device. The widget shows
+        // them as it shows a visitor known by their browser. Absent for anybody else.
+        ...(await visitorWord(request, route.policy, clientId, checks)),
         // FRU-257: whether this reader may write a reply here. A reader of a site that not everybody
         // reads is one the worker let in above. Never in the cached answer: it is the reader's.
         ...(route.policy.showComments && (await takesReplies(store, route.client)) ? { canReply: true } : {}),
@@ -272,6 +277,28 @@ export async function getFeedback(
     }
     throw error;
   }
+}
+
+/**
+ * What the read says of a visitor known another way than by their browser (FRU-706, FRU-705), for the
+ * widget: `visitor: 'signed'`, a person the site signed; `visitor: 'email'`, a browser that confirmed an
+ * address; `confirm: 'email'`, a browser that must confirm one before an edit or a deletion. Nothing
+ * for anybody else.
+ */
+async function visitorWord(
+  request: Request,
+  policy: ClientPolicy,
+  site: string | undefined,
+  checks: CallerChecks,
+): Promise<{ visitor?: 'signed' | 'email'; confirm?: 'email' }> {
+  if (policy.visitorIdentity !== 'signed' && policy.visitorIdentity !== 'email') return {};
+  const visitor = await checks.visitorOf(request, policy, site);
+  if (visitor?.unconfirmed === true) return { confirm: 'email' };
+  if (visitor?.by === 'signed' || visitor?.by === 'email') return { visitor: visitor.by };
+  // No key yet, on a site that asks for an address: the widget asks before the first edit or deletion.
+  return visitor === undefined && policy.visitorIdentity === 'email' && checks.asksEmail === true
+    ? { confirm: 'email' }
+    : {};
 }
 
 /**
@@ -547,7 +574,7 @@ export async function postFeedback(
   if (target === null) return json(403, { error: 'destination-not-allowed' }, corsHeaders);
   // FRU-704: counted once the note is one the worker would take, before anything is written.
   const limited = identity.visitor
-    ? await visitorLimit(request, kv, clientIp, route.client, clientId, checks, 1, corsHeaders)
+    ? await visitorLimit(request, kv, clientIp, route, clientId, checks, 1, corsHeaders)
     : undefined;
   if (limited !== undefined) return limited;
   // FRU-704: « Hold new visitor notes ». The note of a visitor waits for a member, and goes nowhere yet.
@@ -557,7 +584,7 @@ export async function postFeedback(
     return heldAnswer(
       config,
       context,
-      checks.visitorOf(request, clientId),
+      (await checks.visitorOf(request, route.policy, clientId))?.digest,
       route.client,
       clientId,
       [attributed],
@@ -599,8 +626,9 @@ export async function postFeedback(
     let notify: { token: string } | undefined;
     const workspace = route.client?.workspace;
     if (workspace !== undefined && clientId !== undefined) {
-      // FRU-700: the digest of the key of this browser, so that it knows this note as its own.
-      const visitor = checks.visitorOf(request, clientId);
+      // FRU-700: the digest of the key of this browser, so that it knows this note as its own. FRU-706:
+      // or of the person the site signed, so that every device of theirs knows it.
+      const visitor = (await checks.visitorOf(request, route.policy, clientId))?.digest;
       const entry = noteEntry(workspace, clientId, attributed, identity.channel, target, issue, visitor);
       await indexed(noteIndex, (index) => index.record([entry], Date.now()));
       // FRU-604: only on a site that offers it (Mathieu, 2026-11-06), for a visitor and a member alike.
@@ -666,15 +694,16 @@ async function visitorLimit(
   request: Request,
   kv: Kv,
   clientIp: string,
-  client: ClientConfig | undefined,
+  route: Extract<ClientResolution, { ok: true }>,
   clientId: string | undefined,
   checks: CallerChecks,
   amount: number,
   corsHeaders: Record<string, string>,
 ): Promise<Response | undefined> {
-  const perHour = client?.visitorNotesPerHour;
+  const perHour = route.client?.visitorNotesPerHour;
   if (perHour === undefined || clientId === undefined) return undefined;
-  const visitor = checks.visitorOf(request, clientId);
+  // FRU-706: a visitor the site signed is counted by their digest, on every device.
+  const visitor = (await checks.visitorOf(request, route.policy, clientId))?.digest;
   try {
     if (await checkVisitorNotes(kv, { site: clientId, visitor, clientIp, perHour, amount })) return undefined;
   } catch (error) {
@@ -847,7 +876,7 @@ async function postBatch(
   // (reviews of #984). Refused, the holds are given back at once.
   const limited =
     visitor && fresh.length > 0
-      ? await visitorLimit(request, kv, clientIp, route.client, clientId, checks, fresh.length, corsHeaders)
+      ? await visitorLimit(request, kv, clientIp, route, clientId, checks, fresh.length, corsHeaders)
       : undefined;
   if (limited !== undefined) {
     await Promise.all(fresh.map((note) => release(kv, clientId, note.id)));
@@ -860,7 +889,7 @@ async function postBatch(
     const answer = await heldAnswer(
       config,
       context,
-      checks.visitorOf(request, clientId),
+      (await checks.visitorOf(request, route.policy, clientId))?.digest,
       route.client,
       clientId,
       fresh,
@@ -925,7 +954,7 @@ async function postBatch(
   const workspace = route.client?.workspace;
   if (workspace !== undefined && clientId !== undefined) {
     // FRU-700: one browser for the whole batch, as one identity.
-    const visitor = checks.visitorOf(request, clientId);
+    const visitor = (await checks.visitorOf(request, route.policy, clientId))?.digest;
     const entries = attributed.flatMap((note, index) => {
       const result = results[index];
       const issue = result !== undefined && 'issue' in result ? result.issue : undefined;

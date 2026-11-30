@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { type Page, expect, test } from '@playwright/test';
 import { WORKER_ORIGIN } from './pin.ts';
 import { box, painted, rgb, styles } from './console-workspace.ts';
 import {
@@ -27,13 +27,22 @@ import {
  * values are those of the mockup of FRU-690, on the tokens of the console. The worker is answered by
  * stubs.
  */
+/** A day the routine is new: it came with v0.8.0, on 26 November 2026 (FRU-741). */
+const ROUTINE_NEW = new Date('2026-12-01T10:00:00Z');
+/** The tiles in the order of the screen on that day: the routine first, in the group of the new kinds. */
+const NEW_FIRST = [
+  ...CATALOGUE.filter(([, kind]) => kind === 'claude-routine'),
+  ...CATALOGUE.filter(([, kind]) => kind !== 'claude-routine'),
+];
+
 test('the catalogue: a tile for each tracker, its logo, one line, and its state', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.setFixedTime(ROUTINE_NEW);
   const worker = await workerWith(page);
   worker.connectors = [ADDRESS];
   await open(page);
   await expect(tiles(page)).toHaveCount(12);
-  for (const [index, [name, kind]] of CATALOGUE.entries()) {
+  for (const [index, [name, kind]] of NEW_FIRST.entries()) {
     const each = tiles(page).nth(index);
     await expect(each, name).toHaveAttribute('data-source', name);
     await expect(each.locator(`img[data-logo="${kind}"]`), kind).toHaveAttribute('src', `/logos/${kind}.svg`);
@@ -54,10 +63,11 @@ test('the catalogue: a tile for each tracker, its logo, one line, and its state'
   const frame = first.locator('img').locator('..');
   expect.soft(await styles(frame, ['width', 'height'])).toEqual({ width: '36px', height: '36px' });
   expect.soft(await styles(first.locator('img'), ['width', 'height'])).toEqual({ width: '20px', height: '20px' });
-  const boxes = await Promise.all([0, 1, 2, 3, 4].map(async (index) => box(tiles(page).nth(index))));
+  // The first five tiles under the group of the new kinds (FRU-741).
+  const boxes = await Promise.all(CATALOGUE.slice(0, 5).map(async ([name]) => box(tile(page, name))));
   for (const index of [1, 2, 3]) expect(boxes[index]!.y, `tile ${index + 1}`).toBe(boxes[0]!.y);
   expect(boxes[4]!.y).toBeGreaterThan(boxes[0]!.y);
-  expect.soft(await styles(catalogue(page).getByRole('list'), ['row-gap', 'column-gap'])).toEqual({
+  expect.soft(await styles(first.locator('..'), ['row-gap', 'column-gap'])).toEqual({
     'row-gap': '10px',
     'column-gap': '10px',
   });
@@ -74,7 +84,7 @@ test('the catalogue: a tile for each tracker, its logo, one line, and its state'
   await expect(line.locator('..')).toHaveAttribute('title', 'Tells Slack or any address when a note arrives.');
   expect.soft(await painted(line, 'color')).toEqual(rgb(MUTED));
 
-  // The states: « Add » with a count (FRU-727), « Connect », « Soon », and the « New » of the routine.
+  // The states: « Add » with a count (FRU-727), « Connect », and « Soon », a button that does nothing (FRU-741).
   await expect(tile(page, 'REST API')).toHaveAttribute('data-state', 'connected');
   await expect(tile(page, 'REST API').locator('[data-pill]')).toHaveCount(0);
   await expect(tile(page, 'REST API').locator('[data-count]')).toHaveText('1');
@@ -83,8 +93,11 @@ test('the catalogue: a tile for each tracker, its logo, one line, and its state'
   );
   for (const name of ['Jira', 'GitLab', 'Asana', 'ClickUp', 'Trello', 'Notion', 'Slack', 'Webhook']) {
     // No plugin of this kind on this worker: nothing here connects.
-    await expect(tile(page, name).locator('[data-pill]'), name).toHaveText('Soon');
-    await expect(tile(page, name).getByRole('button'), name).toHaveCount(0);
+    const soon = tile(page, name).getByRole('button', { name: `${name}: soon`, exact: true });
+    await expect(soon, name).toHaveText('Soon');
+    await expect(soon, name).toBeDisabled();
+    await expect(tile(page, name).getByRole('button'), name).toHaveCount(1);
+    await expect(tile(page, name).locator('[data-pill]'), name).toHaveCount(0);
   }
   const connect = tile(page, 'GitHub Issues').getByRole('button', { name: 'Connect GitHub Issues', exact: true });
   // The worker of these stubs has no GitHub App: the tile says so, and connects nothing.
@@ -93,7 +106,8 @@ test('the catalogue: a tile for each tracker, its logo, one line, and its state'
   await expect(tile(page, 'GitHub Issues').locator('[data-tile-line]')).toHaveText(
     'The operator of this Fruitback has not set up the GitHub App.',
   );
-  await expect(tile(page, 'Claude Code routine').locator('[data-pill]')).toHaveText('New');
+  // FRU-741: nothing « new » in the tile of the routine; its group says it.
+  await expect(tile(page, 'Claude Code routine').locator('[data-pill]')).toHaveCount(0);
   const routine = tile(page, 'Claude Code routine').getByRole('button', { name: 'Connect Claude Code routine' });
   expect.soft(await styles(routine, ['height', 'font-size'])).toEqual({ height: '24px', 'font-size': '12px' });
 
@@ -108,6 +122,159 @@ test('the catalogue: a tile for each tracker, its logo, one line, and its state'
   await expect(tile(page, 'Linear').getByLabel('Linear API key')).toHaveCount(0);
   await expectNoViolation(page, 'the catalogue');
 });
+
+/** The group of the new kinds, at the top of the catalogue (FRU-741). */
+const news = (page: Page) => catalogue(page).getByRole('list', { name: 'New in Fruitback' });
+const newsTitle = (page: Page) => catalogue(page).getByRole('heading', { level: 3, name: 'New in Fruitback' });
+const names = (page: Page) => tiles(page).evaluateAll((items) => items.map((item) => item.getAttribute('data-source')));
+/** A Claude Code routine of the workspace, for a kind it has connected. */
+const ROUTINE = {
+  id: 'c3',
+  kind: 'claude-routine',
+  label: 'Claude Code routine · trig_01ABCDEFGHJKLMNOPQRSTUVW',
+  createdAt: '2026-11-27T10:00:00.000Z',
+};
+
+/**
+ * FRU-741: a kind that is new is first in the catalogue, in a group under « New in Fruitback », and
+ * its tile says nothing of it: the badge « New » took the place of « Connect ». The group follows the
+ * search and the segment, and goes when it is empty. A kind leaves it 60 days after its release, or
+ * once the workspace has connected one. The rule is `connector-news.ts`; the clock of the page is set.
+ */
+test('the new kinds are a group at the top of the catalogue, under « New in Fruitback » (FRU-741)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.setFixedTime(ROUTINE_NEW);
+  const worker = await workerWith(page);
+  await open(page);
+
+  // The title: the sparkle of « What's new » and the words, in the dark orange of the mockup.
+  await expect(newsTitle(page)).toBeVisible();
+  await expect(newsTitle(page).locator('svg[data-rail-icon="news"]')).toHaveCount(1);
+  expect.soft(await painted(newsTitle(page), 'color')).toEqual(rgb('#9a3412'));
+  expect.soft(await styles(newsTitle(page), ['font-size', 'font-weight'])).toEqual({
+    'font-size': '12px',
+    'font-weight': '600',
+  });
+  await expect(news(page).getByRole('listitem')).toHaveCount(1);
+  const routine = tile(page, 'Claude Code routine');
+  await expect(news(page).locator('[data-source="Claude Code routine"]')).toHaveCount(1);
+  // First, above Linear, the first of the others; its tile keeps « Connect » and has no badge.
+  expect((await box(routine)).y).toBeLessThan((await box(tile(page, 'Linear'))).y);
+  expect((await box(newsTitle(page))).y).toBeLessThan((await box(routine)).y);
+  await expect(routine.getByRole('button', { name: 'Connect Claude Code routine', exact: true })).toBeVisible();
+  await expect(routine.locator('[data-pill]')).toHaveCount(0);
+  await expectNoViolation(page, 'the group of the new kinds');
+
+  // The search and the segment: the group goes when none of its kinds is shown, and comes back.
+  await search(page).fill('linear');
+  await expect.poll(() => names(page)).toEqual(['Linear']);
+  await expect(newsTitle(page)).toHaveCount(0);
+  await search(page).fill('routine');
+  await expect.poll(() => names(page)).toEqual(['Claude Code routine']);
+  await expect(news(page).getByRole('listitem')).toHaveCount(1);
+  await search(page).fill('');
+  const segment = catalogue(page).getByRole('group', { name: 'Kind of connector' });
+  await segment.getByRole('button', { name: 'Trackers' }).click();
+  await expect(tiles(page)).toHaveCount(9);
+  await expect(newsTitle(page)).toHaveCount(0);
+  await segment.getByRole('button', { name: 'Agents' }).click();
+  await expect(news(page).getByRole('listitem')).toHaveCount(1);
+
+  // A workspace that has connected a routine: the kind is not new to it, and is in its place again.
+  worker.connectors = [LINEAR, ADDRESS, ROUTINE];
+  await open(page);
+  await expect(tiles(page)).toHaveCount(12);
+  await expect(newsTitle(page)).toHaveCount(0);
+  await expect.poll(() => names(page)).toEqual(CATALOGUE.map(([name]) => name));
+  await expect(routine.getByRole('button', { name: 'Add another Claude Code routine (1 connected)' })).toBeVisible();
+
+  // 60 days after its release, the routine is not new to a workspace that has none either.
+  worker.connectors = [LINEAR, ADDRESS];
+  await page.clock.setFixedTime(new Date('2027-01-24T23:59:00Z'));
+  await open(page);
+  await expect(news(page).getByRole('listitem')).toHaveCount(1);
+  await page.clock.setFixedTime(new Date('2027-01-25T00:00:00Z'));
+  await open(page);
+  await expect(tiles(page)).toHaveCount(12);
+  await expect(newsTitle(page)).toHaveCount(0);
+  await expect.poll(() => names(page)).toEqual(CATALOGUE.map(([name]) => name));
+});
+
+test('« Soon » is a dashed button that does nothing, at the place and the height of « Connect » (FRU-741)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.setFixedTime(ROUTINE_NEW);
+  await workerWith(page);
+  await open(page);
+  const slack = tile(page, 'Slack');
+  const soon = slack.getByRole('button', { name: 'Slack: soon', exact: true });
+  await expect(soon).toBeDisabled();
+  expect
+    .soft(await styles(soon, ['height', 'border-top-style', 'border-top-width', 'font-size']))
+    .toEqual({ height: '24px', 'border-top-style': 'dashed', 'border-top-width': '1px', 'font-size': '12px' });
+  // « Connect » of the routine: the same height, and the same place from the right edge of its tile.
+  const routine = tile(page, 'Claude Code routine');
+  const connect = routine.getByRole('button', { name: 'Connect Claude Code routine', exact: true });
+  const [soonBox, slackBox, connectBox, routineBox] = await Promise.all([
+    box(soon),
+    box(slack),
+    box(connect),
+    box(routine),
+  ]);
+  expect(soonBox.height).toBe(connectBox.height);
+  expect(slackBox.x + slackBox.width - (soonBox.x + soonBox.width)).toBe(
+    routineBox.x + routineBox.width - (connectBox.x + connectBox.width),
+  );
+  expect(soonBox.y - slackBox.y).toBe(connectBox.y - routineBox.y);
+  // A press does nothing: no form opens, and nothing is asked of the worker.
+  await soon.click({ force: true });
+  await expect(slack.locator('form, [role="alert"]')).toHaveCount(0);
+});
+
+/**
+ * FRU-741, the criterion of the ticket: no tile cuts its name, in English and in French, on a
+ * desktop (four tiles of 284 px in a row at 1440 px), a tablet (834 px) and a phone (390 px).
+ */
+for (const locale of ['en', 'fr'] as const) {
+  test(`no tile cuts its name at 1440, 834 and 390 px, in « ${locale} » (FRU-741)`, async ({ page }) => {
+    await page.clock.setFixedTime(ROUTINE_NEW);
+    await workerWith(page, 'owner', locale);
+    const region = page.getByRole('region', { name: locale === 'en' ? 'Add a connector' : 'Ajouter un connecteur' });
+    const items = region.getByRole('listitem');
+    for (const width of [1440, 834, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page);
+      await expect(items).toHaveCount(12);
+      // The name of each tile is the element that holds its words alone. Cut: wider or higher than its
+      // box, which hides the rest.
+      const found = await items.evaluateAll((tiles) =>
+        tiles.map((tile) => {
+          const name = tile.getAttribute('data-source') ?? '';
+          const span = [...tile.querySelectorAll('span')].find(
+            (each) => each.children.length === 0 && each.textContent?.trim() === name,
+          );
+          if (span === undefined) return `${name}: no name`;
+          const cut = span.scrollWidth > span.clientWidth || span.scrollHeight > span.clientHeight;
+
+          return cut
+            ? `${name}: ${span.scrollWidth} × ${span.scrollHeight} in ${span.clientWidth} × ${span.clientHeight}`
+            : '';
+        }),
+      );
+      expect(found, `the names found at ${width} px`).toHaveLength(12);
+      const cut = found.filter((each) => each !== '');
+      expect.soft(cut, `the names cut at ${width} px`).toEqual([]);
+      const widths = await items.evaluateAll((each) => each.map((item) => item.getBoundingClientRect().width));
+      expect.soft(Math.min(...widths), `the narrowest tile at ${width} px`).toBeGreaterThanOrEqual(260);
+      // Every tile keeps its 64 px, with a name on two lines.
+      const heights = await items.evaluateAll((each) => each.map((item) => item.getBoundingClientRect().height));
+      expect.soft([...new Set(heights)], `the heights of the tiles at ${width} px`).toEqual([64]);
+    }
+  });
+}
 
 test('the catalogue searches its tiles, and shows one kind at a time', async ({ page }) => {
   await workerWith(page);

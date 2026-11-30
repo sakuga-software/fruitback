@@ -747,8 +747,6 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'No limit': 'Sans limite',
   '{count} / hour': '{count} / heure',
   'To approve': 'À approuver',
-  'Notes from visitors on the sites that hold them. Approve one to send it on, or reject it.':
-    'Les notes des visiteurs sur les sites qui les retiennent. Approuvez-en une pour la transmettre, ou rejetez-la.',
   'The tracker no longer has the place of this site. The note still waits.':
     'L’outil de suivi n’a plus l’emplacement de ce site. La note attend toujours.',
   'This site sends its notes nowhere yet. The note still waits.':
@@ -771,6 +769,28 @@ export const FRENCH: Readonly<Record<string, string>> = {
   Reject: 'Rejeter',
   'Hold new visitor notes': 'Retenir les nouvelles notes des visiteurs',
   'A member approves before they are sent': 'Un membre les approuve avant leur envoi',
+  // FRU-706: « Signed by your site », and the key of the site.
+  'This instance keeps no key of a site: FRUITBACK_SECRETS_KEY is not set.':
+    'Cette instance ne garde aucune clé de site : FRUITBACK_SECRETS_KEY n’est pas défini.',
+  'Copy the key now: Fruitback shows it only once, and keeps it sealed.':
+    'Copiez la clé maintenant : Fruitback ne l’affiche qu’une fois, et la garde scellée.',
+  'Your backend signs a short token with the key of the site. A new key stops the one before.':
+    'Votre backend signe un jeton court avec la clé du site. Une nouvelle clé arrête la précédente.',
+  'Make the key of the site, then save. Your backend signs a short token with it.':
+    'Créez la clé du site, puis enregistrez. Votre backend signe un jeton court avec elle.',
+  'Make a new key': 'Créer une nouvelle clé',
+  // FRU-705: « A confirmed e-mail ».
+  'This instance sends no e-mail, so it cannot confirm the address of a visitor.':
+    'Cette instance n’envoie aucun e-mail : elle ne peut pas confirmer l’adresse d’un visiteur.',
+  'Before their first edit or deletion, a visitor confirms an address by a link, valid 30 minutes. Fruitback keeps a digest of it, never the address.':
+    'Avant sa première modification ou suppression, un visiteur confirme une adresse par un lien, valable 30 minutes. Fruitback en garde une empreinte, jamais l’adresse.',
+  Docs: 'Documentation',
+  'Make the key': 'Créer la clé',
+  'Make the key of the site before you save « Signed by your site ».':
+    'Créez la clé du site avant d’enregistrer « Signé par votre site ».',
+  'Only an owner or an admin of the workspace makes the key of a site.':
+    'Seul un propriétaire ou un admin de l’espace crée la clé d’un site.',
+  'The key was not made. Try again.': 'La clé n’a pas été créée. Réessayez.',
   // FRU-704: « Keep every version », and the history of a note in its panel.
   'Keep every version': 'Garder chaque version',
   'Edits and deletions stay in the history': 'Les modifications et les suppressions restent dans l’historique',
@@ -2267,11 +2287,40 @@ export const FRENCH: Readonly<Record<string, string>> = {
   '1 send not delivered': '1 envoi non livré',
   '{count} sends not delivered': '{count} envois non livrés',
   Soon: 'Bientôt',
+  // FRU-741: the group of the new kinds at the top of the catalogue, and « Soon » as a button.
+  'New in Fruitback': 'Nouveautés',
+  '{source}: soon': '{source} : bientôt',
   'Add another {source} (1 connected)': 'Ajouter un autre {source} (1 connecté)',
   'Add another {source} ({count} connected)': 'Ajouter un autre {source} ({count} connectés)',
   '1 connected': '1 connecté',
   '{count} connected': '{count} connectés',
   'Other ways to connect {source}': 'Autres façons de connecter {source}',
+  // FRU-753: « Where the notes go », at step 3 of the setup.
+  'Keep them in Fruitback': 'Les garder dans Fruitback',
+  'They wait in this workspace. Send them to a tracker later, if you like.':
+    'Elles attendent dans cet espace. Envoyez-les vers un outil de suivi plus tard, si vous le souhaitez.',
+  'Send to Linear': 'Envoyer vers Linear',
+  'An issue in a team. Linear asks you to allow Fruitback.':
+    'Un ticket dans une équipe. Linear vous demande d’autoriser Fruitback.',
+  'Send to GitHub': 'Envoyer vers GitHub',
+  'An issue in a repository. GitHub asks you to install the App.':
+    'Un ticket dans un dépôt. GitHub vous demande d’installer l’App.',
+  'Notes go to {place}.': 'Les notes vont dans {place}.',
+  'Choose the place below.': 'Choisissez la destination ci-dessous.',
+  'This Fruitback keeps no notes itself: choose where they go before the first note.':
+    'Ce Fruitback ne garde aucune note lui-même : choisissez où elles vont avant la première note.',
+  'Choose the team of Linear': 'Choisissez l’équipe Linear',
+  'Choose the repository': 'Choisissez le dépôt',
+  'Team {key} of Linear': 'Équipe {key} de Linear',
+  'A private repository': 'Un dépôt privé',
+  'A public repository: its issues are public': 'Un dépôt public : ses tickets sont publics',
+  '1 more is in the tab « Destinations » of the site.': '1 autre est dans l’onglet « Destinations » du site.',
+  '{count} more are in the tab « Destinations » of the site.':
+    '{count} autres sont dans l’onglet « Destinations » du site.',
+  'Open it': 'L’ouvrir',
+  'The connection did not start. Try again.': 'La connexion n’a pas démarré. Réessayez.',
+  'Where the notes go was not saved. Try again.': 'Le choix de la destination n’a pas été enregistré. Réessayez.',
+  'It went to {place}.': 'Elle est partie vers {place}.',
   ...JIRA,
   ...GITLAB,
   ...SLACK,

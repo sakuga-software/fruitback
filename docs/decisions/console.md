@@ -214,9 +214,17 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
   by a link (`useCarryOn`) or a provider (`connect-return.ts`), leads back to the question, never to
   the answer: the mockup says « it connects in the same move », and the page says « Sign in, then
   check the word and connect it ». A request that expired, is unknown, or was answered by another
-  account says « This request no longer works »; one answered in another tab is read again. An
-  account with no workspace can connect: its browser reads nothing until it has one, and the page
-  sends it to the setup. « Use another address » under the question signs out, for a browser that
+  account says « This request no longer works »; one answered in another tab is read again. **An
+  account with no workspace gets its first one at « Connect »** (FRU-754), before the answer, as the
+  setup makes it (`connectWorkspace` of `setup-stage.ts`: `firstWorkspace` under the same lock, named
+  after the address, with the short name of FRU-715 that the worker reads in the name): the popup then
+  adds the site and turns it on, and the person never sees the setup. The page « Connect » opens only
+  for a request of the extension, so the setup stays the way of who starts from the console or the
+  landing. The rule of the setup holds: with an invitation that waits, or invitations that cannot be
+  read, nothing is made, the browser connects as before, and the page sends to the setup. A workspace
+  that could not be made connects nothing, and says why. `e2e/connect-first-workspace.spec.ts` walks
+  it with the real extension, from the welcome page to a site turned on from the popup, and checks
+  that no page of the setup opened. « Use another address » under the question signs out, for a browser that
   holds the session of somebody else. `e2e/console-connect.spec.ts` holds each state on a worker of
   stubs; `e2e/console-connect-worker.spec.ts` the whole path on a worker with accounts.
 - **The setup is one screen, and resumes where the worker says the person is** (FRU-239, screen 01 of
@@ -227,7 +235,17 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
   workspace, no site, a site. So a visit goes on anywhere, and the address has no `?step=`. **The
   front door sends a workspace with no site back to the setup**, for who adds a site (an owner, an
   admin); a list of sites that could not be read is not an empty list, there as everywhere. The step
-  « Source » is gone: a tracker is chosen in Connectors, after.
+  « Source » is gone: a tracker is chosen in Connectors, after. **Step 3 offers « Where the notes go »**
+  (FRU-753, `setup-destination.tsx`): « Keep them in Fruitback », chosen by default, « Send to Linear »
+  and « Send to GitHub », for the trackers that connect in one move (Linear with OAuth, the GitHub App).
+  A press on a tracker starts its connection with the site in its ticket; the worker sends the person
+  back to `/setup?connected=<kind>&connector=<id>`, and writes the one team or repository as the
+  destination of the site. With several, step 3 shows them in one list (`Pick`), and the choice writes
+  it. A word of failure comes back as `?linear=<word>` or `?github=<word>`, with the sentences of
+  « Connectors » (`connector-returns.ts`); the setup takes those keys out of its address once read.
+  With `FRUITBACK_TASKS=off` (`tasks: false` of `/console/me`), « Keep them in Fruitback » is not
+  drawn, and the step says that a destination is needed. A read of the connectors that fails draws no
+  block, and the setup goes on as before.
 - **Nobody names a workspace** (FRU-239). The first one of a person takes its name from their
   address (`workspace-name.ts`: the label of the domain that names its owner, or what is before the
   `@` for a public mailbox), and « Rename » changes it in place (`POST /console/workspaces/<id>`,

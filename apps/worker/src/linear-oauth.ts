@@ -3,15 +3,18 @@ import { type AccountStore, can } from './accounts.ts';
 import { type OAuthClient, parseOAuthClient } from './oauth-client.ts';
 import type { Kv } from './kv.ts';
 import {
+  type PlaceSite,
   STATE_TTL_MS,
+  type Who,
   issueTicket,
   random,
   redirect,
+  setupReturn,
   spendState,
   spendTicket,
   stateCookie as cookieOf,
 } from './oauth-flow.ts';
-import { readLinearViewer } from './linear.ts';
+import { readLinearTeams, readLinearViewer } from './linear.ts';
 import { open, seal } from './secrets.ts';
 import { StoreError } from './store.ts';
 
@@ -261,6 +264,8 @@ export type LinearOAuthContext = {
   kv: Kv;
   secretsKey: string;
   now?: number;
+  /** Writes the team of a connection that the setup started as the destination of its site (FRU-753). */
+  placeSite?: PlaceSite;
 };
 
 /**
@@ -269,10 +274,7 @@ export type LinearOAuthContext = {
  * The console gets it with its access token, then sends the browser to the worker with it. A
  * navigation carries no `Authorization`, so the ticket is what says who starts, once and for a minute.
  */
-export async function linearTicket(
-  context: Pick<LinearOAuthContext, 'kv' | 'publicUrl'>,
-  who: { workspace: string; account: string; connector?: string },
-): Promise<string> {
+export async function linearTicket(context: Pick<LinearOAuthContext, 'kv' | 'publicUrl'>, who: Who): Promise<string> {
   const ticket = await issueTicket(context.kv, TICKETS, who);
 
   return `${context.publicUrl}${LINEAR_START}?ticket=${ticket}`;
@@ -291,6 +293,38 @@ function back(context: LinearOAuthContext, workspace: string | undefined, word: 
   const where = workspace === undefined ? '/' : `/w/${workspace}/connectors?linear=${word}${opens}`;
 
   return redirect(`${context.consoleUrl}${where}`, [stateCookie('', 0)]);
+}
+
+/**
+ * Back to the setup, for a connection that its step 3 started (FRU-753). A connection made, or made
+ * again, says `connected=linear` and its connector.
+ */
+function backToSetup(context: LinearOAuthContext, word: string, connector?: string): Response {
+  const made = word === 'connected' || word === 'reconnected';
+
+  return redirect(setupReturn(context.consoleUrl, 'linear', made ? 'connected' : word, connector), [
+    stateCookie('', 0),
+  ]);
+}
+
+/**
+ * The team of Linear that the connection reaches, written as the one destination of the site that
+ * the setup started it from (FRU-753). Only when Linear answers one team: with several, the setup
+ * shows them in one list, and the choice of the person writes it. A failure writes nothing: the
+ * setup then shows the list, which reads the teams again.
+ */
+async function placeSiteOn(
+  context: LinearOAuthContext,
+  workspace: string,
+  site: string,
+  connector: string,
+  authorization: string,
+): Promise<void> {
+  if (context.placeSite === undefined) return;
+  const read = await readLinearTeams(authorization).catch(() => undefined);
+  const [team, ...others] = read?.teams ?? [];
+  if (team === undefined || others.length > 0 || read?.next !== undefined) return;
+  await context.placeSite(workspace, site, connector, team.id).catch(() => false);
 }
 
 export async function handleLinearOAuth(
@@ -313,7 +347,13 @@ async function start(request: Request, context: LinearOAuthContext): Promise<Res
   const verifier = random(48);
   await context.kv.set(
     `${STATES}${state}`,
-    JSON.stringify({ verifier, workspace: who.workspace, account: who.account, connector: who.connector }),
+    JSON.stringify({
+      verifier,
+      workspace: who.workspace,
+      account: who.account,
+      connector: who.connector,
+      site: who.site,
+    }),
     STATE_TTL_MS,
   );
 
@@ -341,17 +381,22 @@ async function callback(request: Request, context: LinearOAuthContext): Promise<
   }
   const { verifier, workspace, account } = kept as { verifier: string; workspace: string; account: string };
   const target = typeof kept.connector === 'string' ? kept.connector : undefined;
+  // FRU-753: a connection that step 3 of the setup started goes back there, and becomes the destination
+  // of its site. Not for a connector connected again: that one keeps its sites as they are.
+  const site = target === undefined && typeof kept.site === 'string' ? kept.site : undefined;
+  const done = (word: string, connector?: string): Response =>
+    site === undefined ? back(context, workspace, word, connector) : backToSetup(context, word, connector);
 
   // A person who said no at Linear comes back with an error and no code.
-  if (params.get('error') !== null) return back(context, workspace, 'declined');
+  if (params.get('error') !== null) return done('declined');
   const code = params.get('code');
-  if (code === null) return back(context, workspace, 'failed');
+  if (code === null) return done('failed');
 
   // Asked again here: ten minutes passed, and a role can change in ten minutes.
   const role = await context.accounts.role(workspace, account);
-  if (role === undefined || !can(role, 'manage-workspace')) return back(context, workspace, 'forbidden');
+  if (role === undefined || !can(role, 'manage-workspace')) return done('forbidden');
   // A flow that started before a suspension keeps no connector after it (FRU-282).
-  if ((await context.accounts.suspension(workspace)) !== undefined) return back(context, workspace, 'suspended');
+  if ((await context.accounts.suspension(workspace)) !== undefined) return done('suspended');
 
   // WARNING: this must run before the code is exchanged. The exchange ends the pair of every connector of
   // the workspace of Linear, and a pair kept before FRU-633 can say its workspace only while it works.
@@ -369,11 +414,12 @@ async function callback(request: Request, context: LinearOAuthContext): Promise<
     },
     now,
   ).catch(() => undefined);
-  if (answer?.tokens === undefined) return back(context, workspace, 'failed');
+  if (answer?.tokens === undefined) return done('failed');
 
   // Asked before anything is kept, like a key: a token that Linear refuses is never stored.
-  const named = await readLinearViewer(authorizationOf({ via: 'oauth', ...answer.tokens })).catch(() => undefined);
-  if (named === undefined || named.organizationId === '') return back(context, workspace, 'failed');
+  const authorization = authorizationOf({ via: 'oauth', ...answer.tokens });
+  const named = await readLinearViewer(authorization).catch(() => undefined);
+  if (named === undefined || named.organizationId === '') return done('failed');
   const organization = named.organizationId;
   const label = `${OAUTH_LABEL_PREFIX}${named.organization === '' ? 'Linear' : named.organization}`;
   const sealed = sealCredential({ via: 'oauth', ...answer.tokens, organization }, context.secretsKey);
@@ -396,17 +442,29 @@ async function callback(request: Request, context: LinearOAuthContext): Promise<
   // sites and its settings, and no second connector is made for the same workspace of Linear.
   const linears = (await context.accounts.connectors(workspace)).filter((each) => each.kind === 'linear');
   const own = linears.find((each) => revived.includes(each.id));
-  if (own !== undefined) return back(context, workspace, 'reconnected', own.id);
+  const placed = async (word: string, connector: string): Promise<Response> => {
+    if (site !== undefined) await placeSiteOn(context, workspace, site, connector, authorization);
+
+    return done(word, connector);
+  };
+  if (own !== undefined) return placed('reconnected', own.id);
   for (const each of linears) {
     if (!(await sameOrganization(context, workspace, each.id, organization, label))) continue;
     await context.accounts.shareLinearPair(organization, sealed, each.id);
 
-    return back(context, workspace, 'reconnected', each.id);
+    return placed('reconnected', each.id);
   }
 
-  await context.accounts.addConnector(workspace, { kind: 'linear', label, sealed, linearOrganization: organization });
+  const made = await context.accounts.addConnector(workspace, {
+    kind: 'linear',
+    label,
+    sealed,
+    linearOrganization: organization,
+  });
+  // The connectors screen opens the last connector of Linear: it said no id before FRU-753.
+  if (site === undefined) return back(context, workspace, 'connected');
 
-  return back(context, workspace, 'connected');
+  return placed('connected', made.id);
 }
 
 /**

@@ -1,5 +1,5 @@
 {
-  "id": "b180b1ea-e9be-45a4-84b1-f8c327bc974b",
+  "id": "f2a2fa1a-701a-4d24-9b91-bd4d9bbb5d91",
   "prevId": "32b1fcdf-14ab-4604-b0d9-ff5f30086388",
   "version": "7",
   "dialect": "postgresql",
@@ -3744,12 +3744,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "first_note_at": {
-          "name": "first_note_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
         "visitor_notes_per_hour": {
           "name": "visitor_notes_per_hour",
           "type": "integer",
@@ -3777,6 +3771,19 @@
           "primaryKey": false,
           "notNull": true,
           "default": 30
+        },
+        "visitor_identity": {
+          "name": "visitor_identity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'browser'"
+        },
+        "identity_key": {
+          "name": "identity_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -4724,18 +4731,6 @@
         "appearance": {
           "name": "appearance",
           "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "analyticsConsent": {
-          "name": "analyticsConsent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "analyticsConsentAt": {
-          "name": "analyticsConsentAt",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
