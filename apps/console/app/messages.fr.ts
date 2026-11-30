@@ -1424,6 +1424,24 @@ export const FRENCH: Readonly<Record<string, string>> = {
     'Les statuts de {tool} ne se sont pas chargés. Le statut d’arrivée reste tel quel.',
   'This status is no longer in the team. Choose another, then save.':
     'Ce statut n’est plus dans l’équipe. Choisissez-en un autre, puis enregistrez.',
+  // FRU-746: the status of arrival of Jira and ClickUp, the section of arrival of Asana, and frame C.
+  'Section of arrival': 'Section d’arrivée',
+  'the section of arrival': 'la section d’arrivée',
+  'A status removed from the project': 'Un statut retiré du projet',
+  'A status removed from the list': 'Un statut retiré de la liste',
+  'A section removed from the project': 'Une section retirée du projet',
+  'This status is no longer in the project. Choose another, then save.':
+    'Ce statut n’est plus dans le projet. Choisissez-en un autre, puis enregistrez.',
+  'This status is no longer in the list. Choose another, then save.':
+    'Ce statut n’est plus dans la liste. Choisissez-en un autre, puis enregistrez.',
+  'This section is no longer in the project. Choose another, then save.':
+    'Cette section n’est plus dans le projet. Choisissez-en une autre, puis enregistrez.',
+  'The sections of {tool} did not load. The section of arrival stays as it is.':
+    'Les sections de {tool} ne se sont pas chargées. La section d’arrivée reste telle quelle.',
+  'Jira opens an issue in the first status of its workflow, then moves it to this one. A status that no transition leads to leaves it where it opens.':
+    'Jira ouvre un ticket dans le premier statut de son workflow, puis le déplace dans celui-ci. Un statut qu’aucune transition n’atteint le laisse où il s’ouvre.',
+  '{tool} has no status to arrive in: an issue opens. The stage follows its state.':
+    '{tool} n’a pas de statut d’arrivée : un ticket s’ouvre. L’étape suit son état.',
   // FRU-747: the assignee of a place.
   'The people of {tool} did not load. The assignee stays as it is.':
     'Les personnes de {tool} ne se sont pas chargées. L’assigné reste tel quel.',

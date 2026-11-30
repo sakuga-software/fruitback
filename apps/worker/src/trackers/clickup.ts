@@ -360,6 +360,10 @@ function createClickupStore(
       // number is not sent; a person ClickUp refuses (`400`) or leaves out leaves the task unassigned,
       // and the destination says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      // FRU-746: the status of arrival, by its name, as the list has it now.
+      const wanted = place?.settings.state;
+      const status =
+        wanted === undefined ? undefined : (list.statuses ?? []).find((each) => statusKey(each.status) === wanted);
       const kept = place?.settings.assignee;
       const assignee = kept !== undefined && isClickupUserId(kept) ? Number(kept) : undefined;
       if (kept !== undefined && assignee === undefined) {
@@ -368,7 +372,10 @@ function createClickupStore(
       let sent = false;
       const created = createdTaskSchema.safeParse(
         await createWithSettings(
-          assignee === undefined ? [] : ['assignee'],
+          [
+            ...(status === undefined ? [] : (['state'] as const)),
+            ...(assignee === undefined ? [] : (['assignee'] as const)),
+          ],
           (asked) => {
             sent = asked.includes('assignee');
 
@@ -385,6 +392,7 @@ function createClickupStore(
                     ...(policy.locale === undefined ? {} : { locale: policy.locale }),
                   }),
                   tags,
+                  ...(asked.includes('state') && status !== undefined ? { status: status.status } : {}),
                   ...(sent ? { assignees: [assignee] } : {}),
                 }),
               },
@@ -403,6 +411,10 @@ function createClickupStore(
       const assigned = created.success ? created.data.assignees : undefined;
       if (sent && assigned != null && !assigned.some((each) => each.id === assignee)) {
         await place?.refused('assignee', `ClickUp did not assign the user ${kept}`);
+      }
+      // A status removed from the list since it was chosen: the task opened in the first one.
+      if (wanted !== undefined && status === undefined) {
+        await place?.refused('state', 'This status is no longer in the list');
       }
       if (!created.success) throw new StoreError('ClickUp returned no task');
       const issue = {

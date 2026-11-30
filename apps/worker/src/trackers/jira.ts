@@ -11,7 +11,13 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
-import { MAX_PEOPLE, type TrackerPerson, createWithSettings, placeDefaultsOf } from '../destination-settings.ts';
+import {
+  type PlaceDefaults,
+  type TrackerPerson,
+  createWithSettings,
+  MAX_PEOPLE,
+  placeDefaultsOf,
+} from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import type { FilesAnswer } from '../store.ts';
 import { type NoteStore, StoreError, type TrackerState } from '../store.ts';
@@ -314,6 +320,56 @@ async function sendFiles(
   return { sent, lost, waiting: [] };
 }
 
+const movesSchema = z.object({
+  fields: z.object({ status: z.object({ id: z.string(), name: z.string() }) }),
+  transitions: z.array(z.object({ id: z.string(), to: z.object({ id: z.string() }) })),
+});
+
+/**
+ * FRU-746: the status of arrival. Jira creates an issue in the first status of its workflow, and
+ * another status is a transition, made right after the create. A status that no transition leads to,
+ * or a transition that Jira refuses, leaves the issue where it is: it is made already, so the note is
+ * kept, and the destination says « Action required » with the cause.
+ */
+async function moveTo(
+  access: TrackerAccess,
+  site: Site,
+  key: string,
+  status: string,
+  refused: PlaceDefaults['refused'],
+): Promise<void> {
+  try {
+    const read = movesSchema.safeParse(
+      await jira(access, `/ex/jira/${site.id}/rest/api/3/issue/${key}?fields=status&expand=transitions`),
+    );
+    if (!read.success) throw new StoreError('Jira returned no transitions');
+    // The first status of the workflow needs no move.
+    if (read.data.fields.status.id === status) return;
+    const transition = read.data.transitions.find((each) => each.to.id === status);
+    if (transition === undefined) {
+      await refused('state', `No transition of the workflow leads from « ${read.data.fields.status.name} » to it`);
+
+      return;
+    }
+    await jira(access, `/ex/jira/${site.id}/rest/api/3/issue/${key}/transitions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transition: { id: transition.id } }),
+    });
+  } catch (error) {
+    if (!(error instanceof StoreError)) throw error;
+    // The issue is made: thrown now, the note would be sent again and written twice. A token refused
+    // between the create and the move is no fault of the status: it is not blamed, and the next call of
+    // the connector says it (review of #1031, #d0ed23). A refusal of rights to move is the status's.
+    if (error instanceof TrackerKeyRefused) {
+      console.error(`[fruitback] Jira refused the token at the move of ${key}: the status is not applied`);
+
+      return;
+    }
+    await refused('state', causeOf(error));
+  }
+}
+
 function commentsOf(row: z.infer<typeof issueRowSchema>): NoteComment[] {
   return (row.fields.comment?.comments ?? []).slice(-COMMENTS_PER_ISSUE).map((comment) => ({
     id: comment.id,
@@ -370,6 +426,10 @@ function createJiraStore(
         ),
       );
       if (!created.success) throw new StoreError('Jira returned no issue');
+      // FRU-746: the status of arrival, by a transition right after the create.
+      if (place?.settings.state !== undefined) {
+        await moveTo(access, site, created.data.key, place.settings.state, place.refused);
+      }
       const issue = {
         id: created.data.id,
         identifier: created.data.key,
