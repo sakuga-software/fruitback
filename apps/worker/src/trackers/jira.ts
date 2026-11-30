@@ -352,6 +352,14 @@ async function moveTo(
     });
   } catch (error) {
     if (!(error instanceof StoreError)) throw error;
+    // The issue is made: thrown now, the note would be sent again and written twice. A token refused
+    // between the create and the move is no fault of the status: it is not blamed, and the next call of
+    // the connector says it (review of #1031, #d0ed23). A refusal of rights to move is the status's.
+    if (error instanceof TrackerKeyRefused) {
+      console.error(`[fruitback] Jira refused the token at the move of ${key}: the status is not applied`);
+
+      return;
+    }
     await refused('state', causeOf(error));
   }
 }

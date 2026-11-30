@@ -523,6 +523,30 @@ describe('a workspace connects ClickUp (FRU-625)', () => {
       body: { place: '124/p9', places: { '124/p9': { state: 'in progress' } } },
     });
     assert.equal(saved.status, 200, await saved.clone().text());
+    // Two keys of one list: the list is read once for the save (review of #1031, #9140cc).
+    assert.equal(
+      await env.accounts.setDestinations(workspace.id, site.id, [
+        { connector: id, teamId: '124', projectId: 'p9' },
+        { connector: id, teamId: '124', projectId: 'p8' },
+      ]),
+      true,
+    );
+    const reads: string[] = [];
+    const counted = env.context.trackerHttp as NonNullable<typeof env.context.trackerHttp>;
+    env.context.trackerHttp = async (input, init) => {
+      if ((init?.method ?? 'GET') === 'GET' && new URL(String(input)).pathname === '/api/v2/list/124') {
+        reads.push(String(input));
+      }
+
+      return counted(input, init);
+    };
+    const both = await callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+      token,
+      body: { places: { '124/p9': { state: 'complete' }, '124/p8': { state: 'to do' } } },
+    });
+    assert.equal(both.status, 200, await both.clone().text());
+    assert.equal(reads.length, 1);
+    env.context.trackerHttp = counted;
     // A key no site sends to has no state to check.
     const nowhere = await callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
       token,

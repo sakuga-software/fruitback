@@ -582,6 +582,22 @@ describe('the status a Jira issue arrives in, set on its project (FRU-746)', () 
     assert.deepEqual(refused, [{ place: PLACE, setting: 'state', cause: 'Jira responded 503' }]);
   });
 
+  it('keeps the issue and blames no status when Jira refuses the token at the move (review of #1031)', async () => {
+    const jira = fakeJira();
+    const revoked: typeof jira.http = async (input, init) =>
+      new URL(String(input)).pathname.endsWith('/issue/DES-1')
+        ? Response.json({ code: 401, message: 'Unauthorized' }, { status: 401 })
+        : jira.http(input, init);
+    const { policy, refused } = policyWith('3');
+    const created = await plugin
+      .store({ ...accessTo(jira), http: revoked }, { connector: 'con_1' })
+      .create(note(), { teamId: PLACE }, policy);
+
+    assert.equal(created.identifier, 'DES-1', 'the note is kept: thrown, it would be written twice');
+    assert.equal(jira.state.issues.length, 1);
+    assert.deepEqual(refused, [], 'the token is no fault of the status');
+  });
+
   it('blames no status for a project Jira refuses: the create fails as before', async () => {
     const jira = fakeJira();
     jira.state.hidden.add('10000');
