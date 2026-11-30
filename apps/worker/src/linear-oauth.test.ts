@@ -67,6 +67,8 @@ function fakeLinear() {
     slowRefresh: undefined as Promise<void> | undefined,
     /** The workspace of Linear the next consent is for (FRU-633). */
     organization: { id: 'org_acme', name: 'Acme Inc' },
+    /** The teams the token reaches (FRU-753: one, or several). */
+    teams: [{ id: 'team_design', name: 'Design', key: 'DES', projects: { nodes: [] } }],
   };
   const mint = () => {
     state.generation += 1;
@@ -126,7 +128,7 @@ function fakeLinear() {
         data: {
           viewer: { name: 'Fruitback' },
           organization: state.organization,
-          teams: { nodes: [{ id: 'team_design', name: 'Design', key: 'DES', projects: { nodes: [] } }] },
+          teams: { nodes: state.teams },
         },
       });
     }
@@ -184,8 +186,14 @@ async function acme(env: Env, name = 'Acme') {
 type World = Awaited<ReturnType<typeof acme>>;
 
 /** The console asks where to go, and the browser goes there: the address at Linear, and the cookie it left with. */
-async function leave(env: Env, world: World, token = world.owner.token, path = '/connectors/linear/oauth') {
-  const asked = await call(env, 'POST', `${world.base}${path}`, { token });
+async function leave(
+  env: Env,
+  world: World,
+  token = world.owner.token,
+  path = '/connectors/linear/oauth',
+  body?: unknown,
+) {
+  const asked = await call(env, 'POST', `${world.base}${path}`, { token, ...(body === undefined ? {} : { body }) });
   assert.equal(asked.status, 201, await asked.clone().text());
   const { url } = (await asked.json()) as { url: string };
   const started = await call(env, 'GET', new URL(url).pathname + new URL(url).search);
@@ -962,5 +970,134 @@ describe('a new consent started from the popup (FRU-633)', () => {
       (await sessionCall(env, 'POST', '/session/sources/reconnect', { body, origin: EXTENSION })).status,
       401,
     );
+  });
+});
+
+describe('a connection that step 3 of the setup starts becomes the destination of its site (FRU-753)', () => {
+  const placesOf = async (world: World) =>
+    ((await world.accounts.site(world.workspace.id, world.site.id))?.destinations ?? []).map(
+      ({ connector, teamId, label }) => ({ connector, teamId, label }),
+    );
+
+  it('writes the one team of Linear as the destination of the site, and goes back to the setup', async () => {
+    const env = await envWith();
+    const linear = fakeLinear();
+    const world = await acme(env);
+    const back = await comeBack(
+      env,
+      linear,
+      await leave(env, world, world.owner.token, '/connectors/linear/oauth', { site: world.site.id }),
+    );
+
+    const [connector] = await world.accounts.connectors(world.workspace.id);
+    assert.ok(connector !== undefined);
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?connected=linear&connector=${connector.id}`);
+    assert.deepEqual(await placesOf(world), [
+      { connector: connector.id, teamId: 'team_design', label: 'Linear · Design' },
+    ]);
+  });
+
+  it('writes the team for the connector of before when the setup finds it, and « Reconnect » writes none', async () => {
+    const env = await envWith();
+    const linear = fakeLinear();
+    const world = await acme(env);
+    const before = await connected(env, linear, world);
+    // The site of the case keeps its notes in Fruitback again: the place that `connected` wrote goes.
+    assert.ok(await world.accounts.setDestinations(world.workspace.id, world.site.id, []));
+    assert.deepEqual(await placesOf(world), []);
+
+    // « Reconnect Linear » names its connector: no site changes.
+    const again = await comeBack(
+      env,
+      linear,
+      await leave(env, world, world.owner.token, `/connectors/${before}/reconnect`),
+    );
+    assert.match(again.headers.get('Location') ?? '', /linear=reconnected/);
+    assert.deepEqual(await placesOf(world), []);
+
+    // Step 3 of the setup, for the same workspace of Linear: the connector of before, and its one team.
+    const back = await comeBack(
+      env,
+      linear,
+      await leave(env, world, world.owner.token, '/connectors/linear/oauth', { site: world.site.id }),
+    );
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?connected=linear&connector=${before}`);
+    assert.equal((await world.accounts.connectors(world.workspace.id)).length, 1);
+    assert.deepEqual(await placesOf(world), [{ connector: before, teamId: 'team_design', label: 'Linear · Design' }]);
+  });
+
+  it('writes nothing when Linear answers several teams: the setup shows them in one list', async () => {
+    const env = await envWith();
+    const linear = fakeLinear();
+    linear.teams.push({ id: 'team_web', name: 'Web', key: 'WEB', projects: { nodes: [] } });
+    const world = await acme(env);
+    const back = await comeBack(
+      env,
+      linear,
+      await leave(env, world, world.owner.token, '/connectors/linear/oauth', { site: world.site.id }),
+    );
+
+    const [connector] = await world.accounts.connectors(world.workspace.id);
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?connected=linear&connector=${connector?.id}`);
+    assert.deepEqual(await placesOf(world), []);
+  });
+
+  it('changes no site for a connection of « Connectors », as before', async () => {
+    const env = await envWith();
+    const linear = fakeLinear();
+    const world = await acme(env);
+    const back = await comeBack(env, linear, await leave(env, world));
+
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/w/${world.workspace.id}/connectors?linear=connected`);
+    assert.deepEqual(await placesOf(world), []);
+  });
+
+  it('goes back to the setup with the word of a refusal, and writes nothing', async () => {
+    const env = await envWith();
+    fakeLinear();
+    const world = await acme(env);
+    const left = await leave(env, world, world.owner.token, '/connectors/linear/oauth', { site: world.site.id });
+    const back = await call(env, 'GET', `/auth/linear/callback?error=access_denied&state=${left.state}`, {
+      cookie: left.cookie,
+    });
+
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?linear=declined`);
+    assert.deepEqual(await world.accounts.connectors(world.workspace.id), []);
+  });
+
+  it('asks the role again at the way back: an admin who is a member again writes no connector and no destination', async () => {
+    const env = await envWith();
+    const linear = fakeLinear();
+    const world = await acme(env);
+    const admin = await world.person('admin@acme.dev');
+    const role = async (value: string): Promise<void> => {
+      await rowsOf(
+        env.database,
+        `DELETE FROM member WHERE "organizationId" = '${world.workspace.id}' AND "userId" = '${admin.account.id}'`,
+      );
+      await memberOf(env, world.workspace.id, admin.account.id, value);
+    };
+    await role('admin');
+    const left = await leave(env, world, admin.token, '/connectors/linear/oauth', { site: world.site.id });
+    await role('member');
+    const back = await comeBack(env, linear, left);
+
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?linear=forbidden`);
+    assert.deepEqual(await world.accounts.connectors(world.workspace.id), []);
+    assert.deepEqual(await placesOf(world), []);
+  });
+
+  it('starts nothing for a site of another workspace', async () => {
+    const env = await envWith();
+    fakeLinear();
+    const world = await acme(env);
+    const other = await acme(env, 'Other');
+    const asked = await call(env, 'POST', `${world.base}/connectors/linear/oauth`, {
+      token: world.owner.token,
+      body: { site: other.site.id },
+    });
+
+    assert.equal(asked.status, 404);
+    assert.deepEqual(await asked.json(), { error: 'site-not-found' });
   });
 });
