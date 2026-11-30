@@ -8,6 +8,8 @@ import { CONSOLE, type Worker, cloudWorker, finished, served } from './cloud-wor
  */
 
 const POSTHOG = 'https://posthog.test';
+/** The address of a site that came from the landing: a host of the test, answered by the test. */
+const SITE = 'https://acme.test';
 
 let worker: Worker;
 const contexts: BrowserContext[] = [];
@@ -35,6 +37,10 @@ async function aBrowser(browser: import('@playwright/test').Browser) {
     steps.push(route.request().postDataJSON() as (typeof steps)[number]);
     await route.fulfill({ contentType: 'application/json', body: '{"status":"Ok"}' });
   });
+  // The site the setup frames is a page of the test: no request reaches a real site.
+  await context.route(`${SITE}/**`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Acme</title><h1>Acme</h1>' }),
+  );
   const page = await context.newPage();
 
   return { context, page, steps, asked };
@@ -52,7 +58,7 @@ test.describe('the steps of the browser, after the consent (FRU-756)', () => {
     browser,
   }) => {
     const { context, page, steps, asked } = await aBrowser(browser);
-    await page.goto(`${CONSOLE}/setup?site=${encodeURIComponent('https://acme.dev')}`);
+    await page.goto(`${CONSOLE}/setup?site=${encodeURIComponent(SITE)}`);
     await expect(banner(page)).toBeVisible();
     // The page read /analytics, drew the banner, and waits for an answer: nothing to PostHog yet.
     await expect(page.getByRole('textbox', { name: 'Work email' })).toBeVisible();
