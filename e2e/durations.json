@@ -109,6 +109,7 @@
   "extension-panel-button.spec.ts": 4.3,
   "extension-paste.spec.ts": 4.1,
   "extension-shortcut.spec.ts": 6,
+  "extension-site-panel.spec.ts": 24.3,
   "extension-welcome.spec.ts": 1.7,
   "extension.spec.ts": 57.4,
   "first-destination.spec.ts": 48,

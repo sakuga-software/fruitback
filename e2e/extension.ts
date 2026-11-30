@@ -176,7 +176,7 @@ export async function mountTheSiteWidget(page: Page, endpoint: string): Promise<
     type Mounted = { destroy(): void };
     const scope = globalThis as unknown as {
       Fruitback: { init(options: Record<string, unknown>): Mounted };
-      fruitbackExtension?: { transport: unknown };
+      fruitbackExtension?: { transport: unknown; captureVisible?: unknown; openSidebar?: unknown };
     };
     let widget: Mounted | undefined;
     const follow = (): void => {
@@ -189,7 +189,9 @@ export async function mountTheSiteWidget(page: Page, endpoint: string): Promise<
         label: 'Team feedback',
         transport: scope.fruitbackExtension.transport,
         // FRU-332: the capture of the page, which the extension offers beside its transport.
-        captureVisible: (scope.fruitbackExtension as { captureVisible?: unknown }).captureVisible,
+        captureVisible: scope.fruitbackExtension.captureVisible,
+        // FRU-757: the side panel, as `docs/install.md` tells a site to pass it.
+        openSidebar: scope.fruitbackExtension.openSidebar,
       });
     };
     // The extension can announce before or after this runs, so the site does both.

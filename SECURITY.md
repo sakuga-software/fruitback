@@ -3221,6 +3221,16 @@ Chrome, `sidebar_action` on Firefox. It is a page of the extension, `sidepanel.h
   test:`is carried only while the window holds the activation of a gesture (review of #648)`). It
   gains nothing: the panel is a page of the extension that reads nothing of the site, and the answer
   says only whether it opened. A page where Fruitback is not on cannot reach the bridge.
+- And from the button of the widget that a site in team mode embeds itself. In team mode the
+  extension puts `openSidebar` on `window.fruitbackExtension`, beside the transport, and the site
+  passes it to `init`. It posts the same `open-panel-request` on the same bridge, so the same
+  conditions bound it: a gesture of the person, read in the isolated world, once in 2 s per tab, and
+  the widget opens its own list when the answer is `false` or does not come in 3 s. A script of the
+  site can call it whenever it wants. It gets nothing that it could not post on the bridge before:
+  the panel may open in the seconds after a click or a key of the person on the page, and the answer
+  says only whether it opened (`e2e/extension-site-panel.spec.ts` calls it from a timer of the page,
+  after the activation expired, and the panel stays closed). The global is there only on an origin
+  the reviewer turned on in team mode, and it goes away when they turn it off.
 - « Hide Fruitback on this page » of the settings of the widget: the widget posts
   `hide-request` on the bridge, which carries no field, and the bridge writes its own origin in
   `hiddenOrigins` of the local storage. A script of a site the reviewer turned on can post that request
