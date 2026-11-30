@@ -161,6 +161,7 @@
   "thread.spec.ts": 29.5,
   "touch.spec.ts": 7.6,
   "two-copies.spec.ts": 7.9,
+  "visitor-email.spec.ts": 5.6,
   "visitor-signed.spec.ts": 3.6,
   "visitor-you.spec.ts": 9,
   "visitor.spec.ts": 3.8,
