@@ -11,12 +11,15 @@ import { describe, it } from 'node:test';
  */
 const CONSOLE = new URL('../', import.meta.url);
 
-function policyOf(env: Record<string, string>): { connect: string[]; failed?: string } {
-  const root = mkdtempSync(join(tmpdir(), 'fruitback-console-'));
+function policyOf(env: Record<string, string>): { connect: string[]; line: string; failed?: string } {
+  // A name with no « fruitback » in it, and one pass: on Linux the folder is in /tmp, and a second
+  // replacement of « /tmp/fruitback » would hit the path the first one wrote.
+  const root = mkdtempSync(join(tmpdir(), 'console-csp-'));
   try {
-    const script = readFileSync(new URL('entrypoint.sh', CONSOLE), 'utf8')
-      .replaceAll('/etc/fruitback/', `${root}/etc/`)
-      .replaceAll('/tmp/fruitback', `${root}/out`);
+    const script = readFileSync(new URL('entrypoint.sh', CONSOLE), 'utf8').replace(
+      /\/etc\/fruitback\/|\/tmp\/fruitback/g,
+      (path) => (path === '/etc/fruitback/' ? `${root}/etc/` : `${root}/out`),
+    );
     execFileSync('mkdir', ['-p', `${root}/etc`]);
     writeFileSync(`${root}/etc/console.conf.template`, readFileSync(new URL('nginx.conf.template', CONSOLE), 'utf8'));
     writeFileSync(`${root}/entrypoint.sh`, script);
@@ -26,12 +29,18 @@ function policyOf(env: Record<string, string>): { connect: string[]; failed?: st
         stdio: 'pipe',
       });
     } catch (error) {
-      return { connect: [], failed: String((error as { stderr?: Buffer }).stderr ?? error) };
+      return { connect: [], line: '', failed: String((error as { stderr?: Buffer }).stderr ?? error) };
     }
     const server = readFileSync(`${root}/out/console.conf`, 'utf8');
-    const connect = /connect-src ([^;]*);/.exec(server)?.[1] ?? '';
+    const line = /connect-src [^;]*;/.exec(server)?.[0] ?? '';
 
-    return { connect: connect.split(/\s+/).filter(Boolean) };
+    return {
+      connect: line
+        .replace(/^connect-src |;$/g, '')
+        .split(/\s+/)
+        .filter(Boolean),
+      line,
+    };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -52,6 +61,11 @@ describe('the policy of the console, written when its container starts (FRU-756)
   });
 
   it('names no host of PostHog on a self-hosted console, whatever is set', () => {
+    // Written as before FRU-756, to the character: the checks of the image in CI read this line.
+    assert.equal(
+      policyOf({ FRUITBACK_API: 'https://feedback.acme.dev' }).line,
+      "connect-src 'self' https://feedback.acme.dev;",
+    );
     assert.deepEqual(policyOf({ FRUITBACK_API: 'https://feedback.acme.dev' }).connect, [
       "'self'",
       'https://feedback.acme.dev',

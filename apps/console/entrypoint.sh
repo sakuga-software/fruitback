@@ -36,16 +36,19 @@ ORIGIN=$(printf '%s' "$API" | sed -E 's|^(https?://[^/]+).*$|\1|')
 # FRU-756: the console of Fruitback Cloud posts the steps of its funnel to PostHog, after the consent of
 # its person. Its policy names that host, and nothing else: FRUITBACK_POSTHOG_HOST, the EU region by
 # default. Any other console calls no host of PostHog, whatever is set.
+# The source goes with the space before it: a console with none keeps the policy of before, to the
+# character, which the checks of the image read.
 ANALYTICS=""
 if [ "$ORIGIN" = "https://api.fruitback.com" ]; then
-  ANALYTICS="${FRUITBACK_POSTHOG_HOST:-https://eu.i.posthog.com}"
-  printf '%s' "$ANALYTICS" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$' ||
+  HOST="${FRUITBACK_POSTHOG_HOST:-https://eu.i.posthog.com}"
+  printf '%s' "$HOST" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$' ||
     fail "FRUITBACK_POSTHOG_HOST is not an https:// address with no path."
+  ANALYTICS=" $HOST"
 fi
 
 mkdir -p /tmp/fruitback
 printf 'globalThis.__FRUITBACK__ = { api: "%s" };\n' "$API" >/tmp/fruitback/config.js
-sed -e "s|__WORKER_ORIGIN__|$ORIGIN|g" -e "s|__ANALYTICS_ORIGIN__|$ANALYTICS|g" -e "s|__LISTEN__|$PORT|g" /etc/fruitback/console.conf.template >/tmp/fruitback/console.conf
+sed -e "s|__WORKER_ORIGIN__|$ORIGIN|g" -e "s| __ANALYTICS_ORIGIN__|$ANALYTICS|g" -e "s|__LISTEN__|$PORT|g" /etc/fruitback/console.conf.template >/tmp/fruitback/console.conf
 
 echo "fruitback-console: serving on port $PORT, for the worker at $API"
 exec "$@"

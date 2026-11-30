@@ -69,7 +69,8 @@ export function eventBody(
 
 type Seams = {
   target: () => Promise<Target | undefined>;
-  send: (url: string, body: string) => Promise<unknown>;
+  /** Posts one step; `true` when PostHog took it. */
+  send: (url: string, body: string) => Promise<boolean>;
   cookies: { read: () => string; write: (line: string) => void };
   place: () => Place;
   granted: () => boolean;
@@ -81,14 +82,20 @@ function browserSeams(): Seams {
   return {
     target: () => analyticsTarget(),
     // No cookie, and the page may close: the step still leaves.
-    send: (url, body) =>
-      fetch(url, {
+    // No cookie, and the page may close: the step still leaves. The body of the answer is cancelled: one
+    // that is not read keeps the request open in Chromium (#1028).
+    send: async (url, body) => {
+      const answer = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body,
         credentials: 'omit',
         keepalive: true,
-      }),
+      });
+      await answer.body?.cancel();
+
+      return answer.ok;
+    },
     cookies: { read: () => document.cookie, write: (line) => void (document.cookie = line) },
     place: () => window.location,
     granted: () => consentOfBrowser()?.consent === 'granted',
@@ -99,7 +106,9 @@ function browserSeams(): Seams {
 
 /** The funnel of this page. `seams` are for a test. */
 export function createBrowserFunnel(seams: Seams = browserSeams()) {
+  /** The account said to PostHog, once its `$identify` left; and the one on its way. */
   let identified: string | undefined;
+  let identifying: string | undefined;
 
   /** The id of this browser, made at the first step after « Accept ». */
   const idOfBrowser = (): string => {
@@ -111,37 +120,49 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
     return made;
   };
 
-  const post = async (event: string, distinctId: () => string, properties: Record<string, unknown>) => {
-    if (!seams.granted()) return;
+  /** Sends one step; `true` when it left. */
+  const post = async (
+    event: string,
+    distinctId: () => string,
+    properties: Record<string, unknown>,
+  ): Promise<boolean> => {
+    if (!seams.granted()) return false;
     const target = await seams.target();
     // The answer may have changed while `/analytics` was asked.
-    if (target === undefined || !seams.granted()) return;
+    if (target === undefined || !seams.granted()) return false;
     try {
-      await seams.send(
+      return await seams.send(
         `${target.host}/i/v0/e/`,
         JSON.stringify(eventBody(target, event, distinctId(), properties, seams.now())),
       );
     } catch {
       // A step that does not leave is lost, and the page goes on: nothing is kept to send again.
+      return false;
     }
   };
 
   return {
     /** Sends a step of the browser, after « Accept » only. */
     capture(event: string, properties: Record<string, unknown> = {}): Promise<void> {
-      return post(event, () => identified ?? idOfBrowser(), properties);
+      return post(event, () => identified ?? idOfBrowser(), properties).then(() => undefined);
     },
     /** Says once, after « Accept », that the id of this browser is `account`. */
     identify(account: string): Promise<void> {
-      if (identified === account || !seams.granted()) return Promise.resolve();
+      if (identified === account || identifying === account || !seams.granted()) return Promise.resolve();
       const anonymous = idOfBrowser();
-      identified = account;
+      identifying = account;
 
-      return post('$identify', () => account, { $anon_distinct_id: anonymous });
+      // Known only once `$identify` left (#7de365): a send that did not happen is tried at the next
+      // `/console/me` or « Accept ».
+      return post('$identify', () => account, { $anon_distinct_id: anonymous }).then((sent) => {
+        if (identifying === account) identifying = undefined;
+        if (sent) identified = account;
+      });
     },
     /** « Refuse », now or later: the id goes, and nothing more is sent. */
     forget(): void {
       identified = undefined;
+      identifying = undefined;
       if (readFunnelId(seams.cookies.read()) !== undefined)
         seams.cookies.write(funnelIdCookie(undefined, seams.place()));
     },

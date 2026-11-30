@@ -11,11 +11,24 @@ const CLOUD = { hostname: 'app.fruitback.com', protocol: 'https:' };
 
 /** A page whose consent a case sets, with its cookies and every request it sent. */
 function aPage(consent: 'granted' | 'denied' | undefined) {
-  const state = { consent, cookies: [] as string[], sent: [] as { url: string; body: Record<string, unknown> }[] };
+  const state = {
+    consent,
+    cookies: [] as string[],
+    sent: [] as { url: string; body: Record<string, unknown> }[],
+    /** What `GET /analytics` answers: the target, or nothing. */
+    target: TARGET as typeof TARGET | undefined,
+    /** Whether PostHog takes a step. */
+    up: true,
+  };
   const jar = new Map<string, string>();
   const funnel = createBrowserFunnel({
-    target: async () => TARGET,
-    send: async (url, body) => void state.sent.push({ url, body: JSON.parse(body) as Record<string, unknown> }),
+    target: async () => state.target,
+    send: async (url, body) => {
+      if (!state.up) return false;
+      state.sent.push({ url, body: JSON.parse(body) as Record<string, unknown> });
+
+      return true;
+    },
     cookies: {
       read: () => [...jar].map(([name, value]) => `${name}=${value}`).join('; '),
       write: (line) => {
@@ -83,6 +96,23 @@ describe('the steps of the browser (FRU-756)', () => {
         ['$identify', 'acc_alice', ID],
         ['setup_opened', 'acc_alice', undefined],
       ],
+    );
+  });
+
+  it('says who the account is again when the first $identify did not leave (#7de365)', async () => {
+    const { funnel, state } = aPage('granted');
+    state.target = undefined;
+    await funnel.identify('acc_alice');
+    state.target = TARGET;
+    state.up = false;
+    await funnel.identify('acc_alice');
+    assert.equal(state.sent.length, 0, 'a step left while /analytics or PostHog did not answer');
+    state.up = true;
+    await funnel.identify('acc_alice');
+    await funnel.identify('acc_alice');
+    assert.deepEqual(
+      state.sent.map(({ body }) => [body.event, body.distinct_id]),
+      [['$identify', 'acc_alice']],
     );
   });
 
