@@ -23,7 +23,7 @@ import type { Channel, NoteIndex } from './notes-index.ts';
 import type { SessionIdentity, SessionStore } from './session.ts';
 import type { Release } from './release.ts';
 import type { ReplyAuthor, NoteStore } from './store.ts';
-import type { VisitorAction } from './visitor-key.ts';
+import type { VisitorAction, VisitorNoteOwner } from './visitor-key.ts';
 
 /**
  * What one request of `app.ts` reads, out of `app.ts` so that each module of routes names it
@@ -230,7 +230,13 @@ export type CallerChecks = {
     site: string | undefined,
     issues: readonly NoteIssue[],
     noteIndex: NoteIndex | undefined,
-  ) => Promise<{ notes: Set<string>; by?: 'account' | 'browser' | 'signed' | 'email'; unconfirmed?: true }>;
+  ) => Promise<{
+    notes: Set<string>;
+    /** FRU-707: for a visitor, the open notes of other visitors. */
+    others?: Set<string>;
+    by?: 'account' | 'browser' | 'signed' | 'email';
+    unconfirmed?: true;
+  }>;
   /** The account of a session of the extension that reads `site` in `workspace` now: `memberOf` of `app.ts`. */
   memberOf: (
     request: Request,
@@ -252,11 +258,13 @@ export type CallerChecks = {
   ) => Promise<{ digest: string; by: 'browser' | 'signed' | 'email'; unconfirmed?: true } | undefined>;
   /**
    * Whether a visitor known by their browser may edit or withdraw a note of theirs on a site of this
-   * policy (FRU-701, FRU-702): `visitorMay` of `visitor-key.ts`.
+   * policy (FRU-701, FRU-702), or edit, withdraw or put in a status the note of another visitor
+   * (`others`, FRU-707): `visitorMay` of `visitor-key.ts`.
    */
   visitorMay: (
-    client: Pick<ClientConfig, 'visitorEdit' | 'visitorDelete'> | undefined,
+    client: Pick<ClientConfig, 'visitorEdit' | 'visitorDelete' | 'visitorOthers' | 'holdVisitorNotes'> | undefined,
     action: VisitorAction,
+    whose?: VisitorNoteOwner,
   ) => boolean;
   /** Whether the caller is a person who may see the tracker of this client: `seesTracker` of `app.ts`. */
   seesTracker: (request: Request, config: Served, policy: ClientPolicy) => Promise<boolean>;

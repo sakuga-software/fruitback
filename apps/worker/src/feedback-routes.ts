@@ -159,6 +159,9 @@ export async function getFeedback(
     const withdrawalsHere = mayWithdraw && places.length < 2 && (await takesWithdrawals(store, route.client));
     // FRU-718: and change the status of a note from its thread, with the rights of the route of a status.
     const setsStatus = await statusSetterOf(request, config, store, route.client, clientId, checks);
+    // FRU-707: what a visitor may do to the open notes of other visitors, where the site opens it. The
+    // routes decide again, note by note.
+    const onOthers = await othersOffered(store, route.client, route.policy, reader, checks);
     // FRU-618: the notes an agent works on, and for a member of the team the address of its session.
     const agents = await agentsOf(
       request,
@@ -173,6 +176,9 @@ export async function getFeedback(
     const issues: NoteIssue[] = all.map((issue) => {
       const checked = issue.stage === 'done' ? checkedOf(issue.comments) : undefined;
       const mine = own.has(issue.note.id);
+      // FRU-707: the open note of another visitor, for a visitor of a site that opens it.
+      const theirs = reader.others?.has(issue.note.id) === true;
+      const edits = (mine && editsHere) || (theirs && onOthers.edit);
       const agent = agents.sessions.get(issue.identifier);
       const marked = {
         ...issue,
@@ -180,13 +186,18 @@ export async function getFeedback(
         ...(agent === undefined ? {} : { agent: agents.team && HTTPS.test(agent) ? { url: agent } : {} }),
         ...(checked === undefined ? {} : { checked }),
         ...(mine ? { mine: true as const } : {}),
-        ...(mine && editsHere && EDITABLE_STAGES.has(issue.stage) ? { editable: true as const } : {}),
-        // FRU-704: and an edit keeps the text of before, for the members of the site.
-        ...(mine && editsHere && EDITABLE_STAGES.has(issue.stage) && route.client?.keepNoteVersions === true
+        ...(edits && EDITABLE_STAGES.has(issue.stage) ? { editable: true as const } : {}),
+        // FRU-704: and an edit keeps the text of before, for the members of the site. FRU-707: always on
+        // the note of another visitor.
+        ...(edits && EDITABLE_STAGES.has(issue.stage) && (route.client?.keepNoteVersions === true || theirs)
           ? { versionsKept: true as const }
           : {}),
-        ...(mine && withdrawalsHere && EDITABLE_STAGES.has(issue.stage) ? { withdrawable: true as const } : {}),
-        ...(setsStatus === 'every' || (setsStatus === 'own' && mine) ? { canSetStatus: true as const } : {}),
+        ...(((mine && withdrawalsHere) || (theirs && onOthers.withdraw)) && EDITABLE_STAGES.has(issue.stage)
+          ? { withdrawable: true as const }
+          : {}),
+        ...(setsStatus === 'every' || (setsStatus === 'own' && mine) || (theirs && onOthers.status)
+          ? { canSetStatus: true as const }
+          : {}),
       };
 
       return hidden ? withoutTrackerStatus(withoutTracker(marked, issue.note.id)) : marked;
@@ -1087,6 +1098,31 @@ async function statusSetterOf(
 
     return 'none';
   }
+}
+
+/**
+ * What a visitor may do to the open notes of other visitors on this site (FRU-707), as the read offers
+ * it: « On notes of others » of the site, on a site with one place whose store takes it. Nothing for a
+ * member (a session), for a reader the worker does not know, and for a browser that has not confirmed
+ * the address the site asks for (FRU-705). The routes decide again: this only says where to offer it.
+ */
+async function othersOffered(
+  store: NoteStore,
+  client: ClientConfig | undefined,
+  policy: ClientPolicy,
+  reader: { others?: Set<string>; by?: string; unconfirmed?: true },
+  checks: CallerChecks,
+): Promise<{ edit: boolean; withdraw: boolean; status: boolean }> {
+  const none = { edit: false, withdraw: false, status: false };
+  if (reader.others === undefined || reader.others.size === 0 || reader.unconfirmed === true) return none;
+  if ((client?.destinations?.length ?? 0) > 1) return none;
+  const may = (action: 'edit' | 'withdraw' | 'status') => checks.visitorMay(client, action, 'others');
+
+  return {
+    edit: may('edit') && (await takesEdits(store, client, policy)),
+    withdraw: may('withdraw') && (await takesWithdrawals(store, client)),
+    status: may('status') && (await takesStatuses(store, client)),
+  };
 }
 
 /** The stages a connector gives some states (FRU-102), read at this request. None when it cannot say. */

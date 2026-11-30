@@ -1,11 +1,21 @@
 import { type ReactNode, useState } from 'react';
-import { type Access, type Level, LEVELS, levelOf, visitorReplies, withLevel } from '../access-policy';
+import {
+  type Access,
+  type Level,
+  LEVELS,
+  collaborates,
+  levelOf,
+  visitorReplies,
+  withHold,
+  withLevel,
+} from '../access-policy';
 import {
   DELETED_NOTE_KEEPS,
   type DeletedNoteKeep,
   VISITOR_NOTE_LIMITS,
   type Visibility,
   type VisitorNoteLimit,
+  type VisitorOthers,
   type VisitorRight,
   type Writers,
 } from '../api';
@@ -21,8 +31,8 @@ import { useLocale } from '../use-locale';
  * no setting of the worker holds is written as words, not drawn as a list that could change it.
  *
  * The card « Safeguards » (FRU-704) grows one line by safeguard, each with its pull request: « Notes
- * per visitor » first. Drawn and not chosen: the level « Collaborate » (FRU-707) and the way to
- * recognise a visitor that comes later (FRU-705). « Signed by your site » is chosen since FRU-706.
+ * per visitor » first. « Signed by your site » is chosen since FRU-706. FRU-707: the level
+ * « Collaborate » and the column « On notes of others », only where the notes of visitors are held.
  */
 
 /** The icons of the tab, drawn as every icon of the console: a grid of 24, a stroke of 2. */
@@ -136,8 +146,9 @@ const LEVEL_ICONS: Readonly<Record<Level, IconName>> = {
 };
 
 /**
- * « Public access »: the four levels as cards with a radio. Choosing one fills the table. « Collaborate »
- * comes with FRU-707: it is drawn, and its radio is disabled. A table that is no level checks no card.
+ * « Public access »: the four levels as cards with a radio. Choosing one fills the table. A table that is
+ * no level checks no card. FRU-707: « Collaborate » is disabled, with the reason, until « Hold new
+ * visitor notes » is on: the worker lets a visitor act on the notes of others only then.
  */
 export function AccessLevels({
   host,
@@ -166,19 +177,20 @@ export function AccessLevels({
           value={level}
           disabled={disabled}
           onChange={(chosen) => {
-            if (chosen !== 'collaborate' && chosen !== 'custom') onChange(withLevel(access, chosen));
+            if (chosen !== 'custom') onChange(withLevel(access, chosen));
           }}
-          options={LEVELS.map((each) => ({
-            value: each,
-            label: t(LEVEL_WORDS[each]),
-            // « Collaborate » comes with FRU-707: drawn, and not chosen.
-            detail:
-              each === 'collaborate'
-                ? t('Comes later. Visitors edit their own notes until then.')
-                : t(LEVEL_DETAILS[each]),
-            icon: <Icon name={LEVEL_ICONS[each]} />,
-            disabled: each === 'collaborate',
-          }))}
+          options={LEVELS.map((each) => {
+            // FRU-707: « Collaborate » waits for « Hold new visitor notes », and says so.
+            const waits = each === 'collaborate' && !access.holdVisitorNotes;
+
+            return {
+              value: each,
+              label: t(LEVEL_WORDS[each]),
+              detail: waits ? t('Turn on « Hold new visitor notes » first, in Safeguards.') : t(LEVEL_DETAILS[each]),
+              icon: <Icon name={LEVEL_ICONS[each]} />,
+              disabled: waits,
+            };
+          })}
         />
       </div>
     </AccessCard>
@@ -211,8 +223,9 @@ function Row({ icon, action, own, others }: { icon: IconName; action: string; ow
 /**
  * « What a visitor can do »: one row by action, a column for the notes of the visitor and one for the
  * notes of others. The lists are the settings of the worker: who reads (`visibility`), who writes
- * (`writers`), and what a visitor does to a note of their own (`visitorEdit`, `visitorDelete`). The
- * other cells say what the worker does, and change with them.
+ * (`writers`), what a visitor does to a note of their own (`visitorEdit`, `visitorDelete`), and
+ * (FRU-707) to an open note of another visitor (`visitorOthers`), where the notes of visitors are held.
+ * The other cells say what the worker does, and change with them.
  */
 export function VisitorRights({
   access,
@@ -244,6 +257,24 @@ export function VisitorRights({
         disabled={disabled}
         options={rights}
         onChange={(value) => onChange({ ...access, [field]: value as VisitorRight })}
+      />
+    ) : (
+      <Fixed>{t('Never')}</Fixed>
+    );
+  // FRU-707: « On notes of others », where the notes of visitors are held; « Never » in words elsewhere.
+  const opens = collaborates(access);
+  const others = (field: keyof VisitorOthers, label: string) =>
+    opens ? (
+      <Choice
+        compact
+        labelHidden
+        label={label}
+        value={access.visitorOthers[field]}
+        disabled={disabled}
+        options={rights}
+        onChange={(value) =>
+          onChange({ ...access, visitorOthers: { ...access.visitorOthers, [field]: value as VisitorRight } })
+        }
       />
     ) : (
       <Fixed>{t('Never')}</Fixed>
@@ -315,19 +346,19 @@ export function VisitorRights({
               icon="pencil"
               action={t('Edit the text')}
               own={own('visitorEdit', t('Edit the text of their own notes'))}
-              others={<Fixed>{t('Never')}</Fixed>}
+              others={others('edit', t('Edit the text of the notes of others'))}
             />
             <Row
               icon="trash"
               action={t('Delete')}
               own={own('visitorDelete', t('Delete their own notes'))}
-              others={<Fixed>{t('Never')}</Fixed>}
+              others={others('delete', t('Delete the notes of others'))}
             />
             <Row
               icon="flag"
               action={t('Change the status')}
               own={<Fixed>{t('Never')}</Fixed>}
-              others={<Fixed>{t('Never')}</Fixed>}
+              others={others('status', t('Change the status of the notes of others'))}
             />
             {/* The read of a visitor carries the issue of the tracker: what the worker does, said as it is. */}
             <Row
@@ -339,6 +370,21 @@ export function VisitorRights({
           </tbody>
         </table>
       </div>
+      {/* FRU-707: why « On notes of others » says « Never » on a site where anybody writes. */}
+      {access.writers === 'anyone' && !opens ? (
+        <p className="border-t border-line px-[16px] py-[10px] text-(length:--text-hint) text-muted" data-others-waits>
+          {t(
+            'Visitors act on the notes of others only when « Hold new visitor notes » is on: a member approves each note first.',
+          )}
+        </p>
+      ) : null}
+      {opens ? (
+        <p className="border-t border-line px-[16px] py-[10px] text-(length:--text-hint) text-muted" data-others-undo>
+          {t(
+            'Never on a note of a member. The history of the note keeps what a visitor changed, and a member puts it back.',
+          )}
+        </p>
+      ) : null}
     </AccessCard>
   );
 }
@@ -575,6 +621,7 @@ export function VisitorPreview({ access }: { access: Access }) {
             status="progress"
             statusWord={t('In progress')}
             who={t('Another visitor')}
+            actions={<OthersActions access={access} />}
             text={t('The headline runs to three lines on a phone.')}
             under={
               visitorReplies(access) ? (
@@ -591,6 +638,33 @@ export function VisitorPreview({ access }: { access: Access }) {
         </p>
       </div>
     </AccessCard>
+  );
+}
+
+/** FRU-707: what a visitor may do to the note of another visitor, as icons on the preview. */
+function OthersActions({ access }: { access: Access }) {
+  if (!collaborates(access)) return null;
+  const { edit, delete: remove, status } = access.visitorOthers;
+  if (edit === 'never' && remove === 'never' && status === 'never') return null;
+
+  return (
+    <span className="flex items-center gap-[8px] text-ink-soft">
+      {edit === 'never' ? null : (
+        <span data-preview-action="edit-others">
+          <Icon name="pencil" size={14} />
+        </span>
+      )}
+      {remove === 'never' ? null : (
+        <span data-preview-action="delete-others">
+          <Icon name="trash" size={14} />
+        </span>
+      )}
+      {status === 'never' ? null : (
+        <span data-preview-action="status-others">
+          <Icon name="flag" size={14} />
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -715,7 +789,8 @@ export function Safeguards({
               hint={t('A member approves before they are sent')}
               value={access.holdVisitorNotes}
               disabled={disabled}
-              onChange={(holdVisitorNotes) => onChange({ ...access, holdVisitorNotes })}
+              // FRU-707: off, every right on the notes of others closes with it.
+              onChange={(holdVisitorNotes) => onChange(withHold(access, holdVisitorNotes))}
             />
           </span>
         </div>

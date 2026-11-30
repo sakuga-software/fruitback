@@ -63,6 +63,12 @@ export type Writers = 'members' | 'anyone';
 /** What a visitor may do to a note of their own (FRU-703): change its text, or take it back. */
 export type VisitorRight = 'never' | 'while-open';
 
+/**
+ * FRU-707: what a visitor may do to an open note of another visitor, the column « On notes of others »:
+ * change its text, delete it, change its status. Only on a site that holds the notes of its visitors.
+ */
+export type VisitorOthers = { edit: VisitorRight; delete: VisitorRight; status: VisitorRight };
+
 /** FRU-706: how a visitor with no account is recognised, as the worker stores it. */
 export type VisitorIdentity = 'browser' | 'signed' | 'email';
 /** FRU-704: the notes a visitor leaves on a site in an hour, as the worker takes them. `0` is « No limit ». */
@@ -121,6 +127,8 @@ export type Site = {
    */
   visitorEdit?: VisitorRight;
   visitorDelete?: VisitorRight;
+  /** FRU-707: « On notes of others ». A worker of before sends nothing: `never` for each, what it did. */
+  visitorOthers?: VisitorOthers;
   /**
    * FRU-704: the notes a visitor with no account leaves in an hour, `0` for no limit. A worker of
    * before sends nothing: it counted nothing, « No limit ».

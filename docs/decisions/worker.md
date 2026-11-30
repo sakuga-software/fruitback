@@ -1929,6 +1929,37 @@ site opened to anyone, a site closed again when a caller names no `writers`, and
   the account suite hold the rest; the guard of `manage-sites` and the change of `clientOf` were each
   taken out by hand on 2026-11-25, and the case that holds them failed.
 
+## What a visitor may do to the notes of others (FRU-707)
+
+- **`visitor_edit_others`, `visitor_delete_others` and `visitor_status_others` of `sites`: `never` or
+  `while-open`**, the column « On notes of others » of the tab « Access » (`visitorOthers` of a site,
+  `VisitorOthersRights`). `0068` adds them with `never` for every site, and a new site takes `never`.
+  `addSite` keeps a right that the caller does not name, each on its own.
+- **Only with « Hold new visitor notes »** (the decision for FRU-699): `POST …/sites` answers `400
+  collaborate-needs-hold` for a right without it, read on the site as it will be after the request
+  (turning the hold off while a right is open is refused too). `clientOf` gives `visitorOthers` to the
+  routes only where anybody writes, the hold is on and one right is open; `visitorMay(client, action,
+  'others')` reads the hold again.
+- **`actsOn` of `edit-routes.ts` decides whose note it is**, from the author `NoteIndex.authors` names:
+  `own`, or `others` for a visitor on a note whose author is another `visitor:` with the right of the
+  site. A member is never `others`, and a note of a member or with no author known is no one's.
+- **The routes**: the edit and the withdrawal take `others` as they take `own`, with a reply that
+  names « a visitor » with no name; `POST /feedback/<id>/status` takes a visitor with no session in
+  `postVisitorStatus` (`401` on a site that lets no visitor do it, as before), on an open note only,
+  checked again under the lock of the write (`setStatus(…, whileOpen)` answers `status-changed`). A
+  visitor's status sends no e-mail of a note done and calls no trigger. Each counts with the replies
+  of the minute.
+- **Every action on the note of another writes a version on every site**, whatever « Keep every
+  version » says: `edit` and `delete` as before, and `status` with the status of before
+  (`note_versions.status`, `0068`). `POST …/notes/<note>/versions/<version>/restore` puts back the text
+  (`putTextBack`, the way of an edit, by the member) or the status (with the rights of `POST
+  …/notes/<note>/status`), for `see-tracker`; a deletion is undone by `…/restore` of the note.
+- **The read** offers `editable`, `withdrawable` and `canSetStatus` on the open notes of other visitors
+  to a visitor the worker knows (`others` of `notesOfReader`), with `versionsKept`. No new field: the
+  widget offers the menu on a note that is not `mine` where the read says so.
+- `visitor-collaborate.test.ts` holds each rule, and takes out the check of the author of a member on
+  the route and on the read, and the version kept on every site, each in a copy of its module.
+
 ## The notes of a visitor in an hour (FRU-704)
 
 - **`visitor_notes_per_hour` of `sites`: `0`, 5, 10, 20 or 50**, the line « Notes per visitor » of

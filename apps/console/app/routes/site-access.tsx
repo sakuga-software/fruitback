@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { type Access, accessBody, accessOf, draftAfter, sameAccess } from '../access-policy';
-import { type Site, call } from '../api';
+import { type Access, NO_OTHERS, accessBody, accessOf, draftAfter, sameAccess, sameOthers } from '../access-policy';
+import { type Site, type VisitorOthers, call } from '../api';
 import { msg, t } from '../i18n';
 import { problemOf } from '../problems';
 import { siteName } from '../site-address';
@@ -18,6 +18,8 @@ import { useSite } from './site-frame';
 
 const ACCESS_PROBLEMS: Readonly<Record<string, string>> = {
   forbidden: msg('Only an owner or an admin of the workspace changes who sees the notes.'),
+  // FRU-707: the worker takes « On notes of others » only where the notes of visitors are held.
+  'collaborate-needs-hold': msg('Turn on « Hold new visitor notes » before visitors act on the notes of others.'),
   // FRU-706: « Signed by your site » takes the key of the site first.
   'identity-key-required': msg('Make the key of the site before you save « Signed by your site ».'),
   'identity-keys-unavailable': msg('This instance keeps no key of a site: FRUITBACK_SECRETS_KEY is not set.'),
@@ -102,6 +104,9 @@ export default function SiteAccessPage() {
       data?.id !== site.id ||
       data.visitorEdit !== body.visitorEdit ||
       data.visitorDelete !== body.visitorDelete ||
+      // FRU-707: a worker that did not keep « On notes of others » did not take this access.
+      // FRU-707: a worker of before keeps no right on the notes of others: every one closed.
+      !sameOthers(data.visitorOthers ?? NO_OTHERS, body.visitorOthers as VisitorOthers) ||
       (body.visitorNotesPerHour !== undefined && data.visitorNotesPerHour !== body.visitorNotesPerHour) ||
       (body.holdVisitorNotes !== undefined && data.holdVisitorNotes !== body.holdVisitorNotes) ||
       (body.keepNoteVersions !== undefined && data.keepNoteVersions !== body.keepNoteVersions) ||

@@ -10,6 +10,7 @@ import {
   levelOf,
   sameAccess,
   visitorReplies,
+  withHold,
   withLevel,
 } from './access-policy.ts';
 
@@ -31,6 +32,8 @@ describe('the access of a site, in the tab « Access » (FRU-703)', () => {
       writers: 'anyone',
       visitorEdit: 'never',
       visitorDelete: 'never',
+      // FRU-707: a worker of before let no visitor act on the note of another.
+      visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
       notifyDone: false,
       // A worker of before counted nothing (FRU-704).
       visitorNotesPerHour: 0,
@@ -48,6 +51,7 @@ describe('the access of a site, in the tab « Access » (FRU-703)', () => {
         writers: 'members',
         visitorEdit: 'while-open',
         visitorDelete: 'never',
+        visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
         notifyDone: true,
         visitorNotesPerHour: 0,
         holdVisitorNotes: false,
@@ -78,6 +82,7 @@ describe('the access of a site, in the tab « Access » (FRU-703)', () => {
       writers: 'members',
       visitorEdit: 'never',
       visitorDelete: 'never',
+      visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
       notifyDone: true,
       visitorNotesPerHour: 10,
       holdVisitorNotes: false,
@@ -94,6 +99,7 @@ describe('the access of a site, in the tab « Access » (FRU-703)', () => {
       writers: 'anyone',
       visitorEdit: 'never',
       visitorDelete: 'while-open',
+      visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
       notifyDone: false,
       visitorNotesPerHour: 10,
       holdVisitorNotes: false,
@@ -109,6 +115,7 @@ describe('the access of a site, in the tab « Access » (FRU-703)', () => {
       writers: 'members',
       visitorEdit: 'never',
       visitorDelete: 'never',
+      visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
     });
   });
 
@@ -168,5 +175,40 @@ describe('the draft of the tab « Access » when the frame holds another site (F
     const changed: Access = { ...accessOf(SITE), notifyDone: true };
     const other: Site = { ...kept, id: 's2' };
     assert.deepEqual(draftAfter(changed, SITE, other), accessOf(other));
+  });
+});
+
+describe('« Collaborate » and « On notes of others » (FRU-707)', () => {
+  const HELD: Access = { ...CONTRIBUTE, holdVisitorNotes: true };
+  const EVERY = { edit: 'while-open', delete: 'while-open', status: 'while-open' } as const;
+
+  it('is chosen only where the notes of visitors are held, and opens every right on the notes of others', () => {
+    assert.deepEqual(withLevel(CONTRIBUTE, 'collaborate'), CONTRIBUTE);
+    const chosen = withLevel(HELD, 'collaborate');
+    assert.deepEqual(chosen.visitorOthers, EVERY);
+    assert.equal(levelOf(chosen), 'collaborate');
+    // Back to « Contribute »: every right on the notes of others closes.
+    assert.deepEqual(withLevel(chosen, 'contribute').visitorOthers, LEVEL_ACCESS.contribute.visitorOthers);
+    assert.equal(levelOf({ ...chosen, visitorOthers: { ...EVERY, status: 'never' } }), 'custom');
+  });
+
+  it('closes every right on the notes of others with « Hold new visitor notes », and sends them closed without it', () => {
+    const chosen = withLevel(HELD, 'collaborate');
+    const off = withHold(chosen, false);
+    assert.equal(off.holdVisitorNotes, false);
+    assert.deepEqual(off.visitorOthers, { edit: 'never', delete: 'never', status: 'never' });
+    assert.equal(levelOf(off), 'contribute');
+    assert.deepEqual(withHold(chosen, true).visitorOthers, EVERY);
+
+    assert.deepEqual(accessBody('https://acme.dev', chosen).visitorOthers, EVERY);
+    // Rights kept in a draft without the hold: the table says « Never », and that is what is sent.
+    assert.deepEqual(accessBody('https://acme.dev', { ...chosen, holdVisitorNotes: false }).visitorOthers, {
+      edit: 'never',
+      delete: 'never',
+      status: 'never',
+    });
+    assert.equal(sameAccess(chosen, HELD), false);
+    assert.equal(sameAccess({ ...HELD, holdVisitorNotes: false, visitorOthers: EVERY }, CONTRIBUTE), true);
+    assert.deepEqual(accessOf({ ...SITE, holdVisitorNotes: true, visitorOthers: EVERY }).visitorOthers, EVERY);
   });
 });

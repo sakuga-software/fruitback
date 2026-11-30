@@ -243,7 +243,7 @@ describe('the versions of a note (FRU-704)', () => {
   }[] = [
     {
       guard: 'an edit keeps the text of before',
-      from: 'target?.keepNoteVersions === true && text !== found.note.text',
+      from: "(target?.keepNoteVersions === true || whose === 'others') && text !== found.note.text",
       to: 'false',
       holds: async ({ world, edit, issue }) => {
         await edit(issue, 'Another text.', { key: KEY_A });
