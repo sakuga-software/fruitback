@@ -514,6 +514,8 @@ describe('a workspace connects ClickUp (FRU-625)', () => {
       'details',
       'labels',
       'priority',
+      // FRU-750: ClickUp takes the files of a note, so the capture by default.
+      'capture',
     ]);
 
     // The statuses of the list the site sends to, each with its stage, and none of a list nobody sends to.

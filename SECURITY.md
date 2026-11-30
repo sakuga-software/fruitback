@@ -3430,6 +3430,15 @@ Each one waits in the database of the worker until the tracker has it, and no lo
 What a capture shows is whatever the page showed on the screen, the open composer of the widget
 included when it covers it.
 
+The capture joined by default changes which capture the composer takes at the open, never
+whether one leaves. An owner or an admin of the workspace sets it on a connector (`manage-workspace`,
+`POST …/connectors/<id>/settings`, `capture`): the element, the visible window, or none. The worker
+says it in a read only to a reader it lets send files (`canAttach`), as that field. The capture stays
+in the composer until the person sends the note, and a cross removes it, whatever is set. Off, the
+composer joins nothing, and the person can still add a file: the worker does not filter files, and
+cannot tell a capture from a file the person chose. GitHub takes no file, and refuses the setting.
+test:`tells a reader with a session the capture the composer joins by default, beside canAttach (FRU-750)`.
+
 ### The logo of a workspace (FRU-428)
 
 A workspace can have a logo, which the console shows in its rail and on the screen of its settings.
