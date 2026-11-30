@@ -18,6 +18,7 @@ import {
   type NoteStore,
   type ReplyTarget,
   StoreError,
+  captureDefault,
   findNote,
   takesAttachments,
   takesChecks,
@@ -180,8 +181,10 @@ function withSettings(
           ...(settings.places === undefined ? {} : { places: settings.places }),
           ...(settingRefused === undefined ? {} : { settingRefused }),
         });
-  if (settings.showComments) return worded;
-  return quietStore(worded);
+  // FRU-750: the capture the composer joins by default, said to the read of the page.
+  const captured = settings.capture === undefined ? worded : { ...worded, capture: settings.capture };
+  if (settings.showComments) return captured;
+  return quietStore(captured);
 }
 
 /**
@@ -451,7 +454,11 @@ export function createConnectorStores(
         const replies = kept.settings.showComments && own.reply !== undefined;
         receiving = replies ? { ...told, reply: own.reply as NonNullable<NoteStore['reply']> } : told;
       }
-      if (filesReachable) return receiving;
+      // FRU-750: the capture by default of an address or a channel, which takes files as links or posts.
+      // Only where the files reach it: a store that takes no file says no capture (`NoteStore.capture`).
+      if (filesReachable) {
+        return kept.settings.capture === undefined ? receiving : { ...receiving, capture: kept.settings.capture };
+      }
       // Takes no file, and never queues one: the route refuses files before it (`409`), and a call
       // that would still bring some sends the note alone, with no file said to wait (raised in review).
       const { attachments: _files, ...noFiles } = receiving;
@@ -554,6 +561,8 @@ export function createRoutedStore(
     create: async (note, client, policy, files) => (await pick(client)).create(note, client, policy, files),
     // FRU-331: the store of the site says whether it takes files. The worker's own store takes none.
     attachmentsFor: async (client) => takesAttachments(await pick(client), client),
+    // FRU-750: the capture by default of the store of the site. The worker's own store sets none.
+    captureFor: async (client) => captureDefault(await pick(client), client),
     // The store of the client decides how a batch is written: under a parent, or one note at a time.
     createBatch: async (notes, client, policy, memory) => createAll(await pick(client), notes, client, policy, memory),
     findForPage: async (query, client, policy) => (await pick(client)).findForPage(query, client, policy),

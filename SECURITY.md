@@ -2159,6 +2159,14 @@ the rules; `docs/privacy.md` says what is sent.
   readers in the same moment count one (test:`answers the first date of a way and the first note of
   a site once, and nothing for a site gone (FRU-755)`). A visitor that sends the `Origin` of a site
   can make the step `widget_first_seen` of that site come early, once: it says nothing of anyone.
+- The banner of the cookies shows only when the worker answers `GET /analytics`: test:`a
+  worker that answers no /analytics, as a self-hosted one, draws no banner and no « Cookie settings »`.
+  The console asks that route with no cookie (`credentials: 'omit'`), so its open CORS gives a page
+  nothing of a session. Its answer, `fruitback_consent`, is a cookie of the first party that holds a
+  word and a day, and no identifier: test:`refusing writes fruitback_consent=denied and nothing else,
+  and no request goes to PostHog`. A page of another site can neither read it nor write it; a page
+  of `.fruitback.com` can, and the answer is a preference, not a right. The landing and the console
+  write it in one format (`consent-landing.test.ts`).
 
 ### The other addresses of an account (FRU-450)
 
@@ -3415,6 +3423,15 @@ Each one waits in the database of the worker until the tracker has it, and no lo
 
 What a capture shows is whatever the page showed on the screen, the open composer of the widget
 included when it covers it.
+
+The capture joined by default changes which capture the composer takes at the open, never
+whether one leaves. An owner or an admin of the workspace sets it on a connector (`manage-workspace`,
+`POST …/connectors/<id>/settings`, `capture`): the element, the visible window, or none. The worker
+says it in a read only to a reader it lets send files (`canAttach`), as that field. The capture stays
+in the composer until the person sends the note, and a cross removes it, whatever is set. Off, the
+composer joins nothing, and the person can still add a file: the worker does not filter files, and
+cannot tell a capture from a file the person chose. GitHub takes no file, and refuses the setting.
+test:`tells a reader with a session the capture the composer joins by default, beside canAttach (FRU-750)`.
 
 ### The logo of a workspace (FRU-428)
 
