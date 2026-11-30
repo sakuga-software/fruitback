@@ -407,6 +407,7 @@ export async function deliverDue({
           keyHash: await digest(runKey),
           workspaceId: workspace,
           connectorId: delivery.connectorId,
+          delivery: delivery.id,
           site: call.site,
           notes: call.notes.map((note) => note.id),
           reply: target.reply,
@@ -446,10 +447,17 @@ export async function deliverDue({
     }
 
     // 409: an attempt before this one started the agent of this `agentId`, and its answer was lost. The
-    // run holds the key of that attempt: the key of this one opened nothing, and goes.
+    // run holds the key of that attempt: the key of this one opened nothing, and goes. The keys of the
+    // other attempts that had no answer stay to their end: the worker cannot tell which one started it.
+    // 2xx: this attempt started the agent, so no attempt before did (Cursor would answer 409): their
+    // keys go, and only the key of this run stays.
     const conflict = status === 409;
     if (status !== undefined && ((status >= 200 && status < 300) || conflict)) {
-      if (conflict && runKeyId !== undefined) await accounts.dropRunKey(runKeyId).catch(() => false);
+      if (runKeyId !== undefined) {
+        await (conflict ? accounts.dropRunKey(runKeyId) : accounts.dropRunKeysOf(delivery.id, runKeyId)).catch(
+          () => false,
+        );
+      }
       const url = conflict ? agentPageOf(agentId) : agentUrlOf(answer);
       // WARNING: the agent started. As for a routine, a page that cannot be kept is said in the log
       // only: a throw would leave the delivery due, and the next pass would call again.
@@ -491,6 +499,9 @@ export async function deliverDue({
       error = 'Cursor refused the request: check the repository and its branch';
     }
     const wait = refused || final ? undefined : RETRY_AFTER_SECONDS[delivery.attempts];
+    // A call given up started no agent for Fruitback: the keys of all its attempts go now, those of
+    // the attempts that had no answer included (review of #1037).
+    if (wait === undefined) await accounts.dropRunKeysOf(delivery.id).catch(() => 0);
     await accounts.settleDelivery(delivery.id, {
       delivered: false,
       attempts: delivery.attempts,

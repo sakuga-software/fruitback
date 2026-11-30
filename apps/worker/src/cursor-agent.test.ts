@@ -366,10 +366,16 @@ describe('the call of a trigger to a Cursor agent (FRU-596)', () => {
       (await panel()).sessions?.[0]?.identifiers,
       notes.map((note) => note.identifier),
     );
-    for (const note of notes) {
-      const read = await tool(world, runKeyOf(0), 'get_note', { id: note.id });
+    // The ids exactly as the call carries them, read from its prompt: those the agent is given (review).
+    const sent = [...String(fake.calls[0]?.parsed?.prompt?.text).matchAll(/^- [^:]+: (.+)$/gm)].map((line) => line[1]);
+    assert.deepEqual(
+      sent,
+      notes.map((note) => note.id),
+    );
+    for (const id of sent) {
+      const read = await tool(world, runKeyOf(0), 'get_note', { id });
       assert.equal(read.body.result.isError, undefined, JSON.stringify(read.body));
-      assert.equal(read.body.result.structuredContent.note.id, note.id);
+      assert.equal(read.body.result.structuredContent.note.id, id);
     }
   });
 });
@@ -572,6 +578,42 @@ describe('what Cursor answers (FRU-596)', () => {
     assert.equal(waiting?.lastStatus, 429);
     assert.equal(waiting?.nextAt, new Date(at + (RETRY_AFTER_SECONDS[0] as number) * 1_000).toISOString());
     assert.deepEqual(await rowsOf(world.database, 'SELECT id FROM agent_run_keys'), []);
+  });
+
+  it('drops the keys of the attempts before one that started the agent, and of every attempt of a call given up (review)', async () => {
+    const { world, fake, deliver, panel, write, runKeyOf } = await acme();
+    const [note] = await write('sd_siblings');
+    const at = soon();
+    const later = at + (RETRY_AFTER_SECONDS[0] as number) * 1_000;
+    fake.next.status = 503;
+    fake.next.body = JSON.stringify({ error: { code: 'upstream_error', message: 'Maybe' } });
+    await deliver(at);
+    assert.equal((await rowsOf(world.database, 'SELECT id FROM agent_run_keys')).length, 1, 'a 503 keeps its key');
+    delete fake.next.status;
+    delete fake.next.body;
+
+    // The second attempt starts it: no attempt before did, or Cursor would answer 409.
+    await deliver(later);
+
+    assert.deepEqual((await panel()).deliveries, []);
+    assert.ok(await opensNothing(world, runKeyOf(0), note?.id), 'the key of the 503 still opens');
+    assert.equal((await tool(world, runKeyOf(1), 'get_note', { id: note?.id })).status, 200);
+    assert.equal((await rowsOf(world.database, 'SELECT id FROM agent_run_keys')).length, 1);
+
+    // A call given up after a 503: the keys of all its attempts go.
+    await write('sd_given_up');
+    fake.next.status = 503;
+    await deliver(later);
+    assert.equal((await rowsOf(world.database, 'SELECT id FROM agent_run_keys')).length, 2);
+    fake.next.status = 401;
+    await deliver(later + (RETRY_AFTER_SECONDS[0] as number) * 1_000);
+    assert.equal(fake.calls.length, 4);
+    assert.ok(await opensNothing(world, runKeyOf(2), note?.id), 'the key of a call given up still opens');
+    assert.equal(
+      (await rowsOf(world.database, 'SELECT id FROM agent_run_keys')).length,
+      1,
+      'only the run that started',
+    );
   });
 
   it('keeps the key of a 503, which may have started the run, until its end', async () => {

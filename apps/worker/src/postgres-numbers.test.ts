@@ -138,8 +138,8 @@ async function withEveryTableFilled(open: () => Promise<PgDatabase>): Promise<Pg
   // The key of one run of a Cursor agent (FRU-596): its digest, never the key.
   await rowsOf(
     database,
-    `INSERT INTO agent_run_keys (id, key_hash, workspace_id, connector_id, site_id, notes, can_reply, created_by, created_at, expires_at)
-       VALUES ('run_1', 'digest-of-a-run-key', 'ws_acme', 'con_linear', 'site_acme', '["n1"]', false, 'acc_alice', 1, 1)`,
+    `INSERT INTO agent_run_keys (id, key_hash, workspace_id, connector_id, delivery_id, site_id, notes, can_reply, created_by, created_at, expires_at)
+       VALUES ('run_1', 'digest-of-a-run-key', 'ws_acme', 'con_linear', 'dlv_1', 'site_acme', '["n1"]', false, 'acc_alice', 1, 1)`,
   );
   // A write of that key (FRU-464).
   await rowsOf(

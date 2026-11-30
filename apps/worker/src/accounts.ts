@@ -592,6 +592,8 @@ export type RunKey = {
   id: string;
   workspaceId: string;
   connectorId: string;
+  /** The call of the queue that made it: its other attempts' keys go with it (`dropRunKeysOf`). */
+  delivery: string;
   site: string;
   notes: string[];
   reply: boolean;
@@ -1438,6 +1440,8 @@ export type AccountStore = {
   runKeyOf(keyHash: string): Promise<{ key: RunKey; reach: Reach } | undefined>;
   /** Removes the key of a run that started nothing. Answers whether one went. */
   dropRunKey(id: string): Promise<boolean>;
+  /** Removes the keys of the attempts of a call, but `keep`. Answers how many went. */
+  dropRunKeysOf(delivery: string, keep?: string): Promise<number>;
   /** Removes the keys of the runs that ended before `before`. Answers how many. */
   dropRunKeys(before: number): Promise<number>;
   /**

@@ -272,7 +272,8 @@ export const agent_sessions = pgTable(
  * call only (`notes`, a JSON array of the ids `get_note` takes), on one site, for one hour at most.
  * `can_reply`: the connector lets the run reply in the thread. `created_by` is the member who connected
  * Cursor: the key never does more than that member, read again at each request. A connector, a site,
- * a workspace or a member that goes takes its keys.
+ * a workspace or a member that goes takes its keys. `delivery_id` is the call that made it: a call
+ * that started an agent, or that was given up, drops the keys of its other attempts.
  */
 export const agent_run_keys = pgTable(
   'agent_run_keys',
@@ -281,6 +282,7 @@ export const agent_run_keys = pgTable(
     key_hash: text('key_hash').notNull(),
     workspace_id: text('workspace_id').notNull(),
     connector_id: text('connector_id').notNull(),
+    delivery_id: text('delivery_id').notNull(),
     site_id: text('site_id').notNull(),
     notes: text('notes').notNull(),
     can_reply: boolean('can_reply').notNull(),
@@ -312,6 +314,7 @@ export const agent_run_keys = pgTable(
       foreignColumns: [user.id],
     }).onDelete('cascade'),
     index('agent_run_keys_by_connector').on(table.connector_id),
+    index('agent_run_keys_by_delivery').on(table.delivery_id),
     index('agent_run_keys_by_site').on(table.site_id),
     index('agent_run_keys_by_end').on(table.expires_at),
   ],

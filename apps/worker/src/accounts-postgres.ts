@@ -3553,6 +3553,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
           key_hash: key.keyHash,
           workspace_id: key.workspaceId,
           connector_id: key.connectorId,
+          delivery_id: key.delivery,
           site_id: key.site,
           notes: JSON.stringify(key.notes),
           can_reply: key.reply,
@@ -3592,6 +3593,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
           id: first.key.id,
           workspaceId: first.key.workspace_id,
           connectorId: first.key.connector_id,
+          delivery: first.key.delivery_id,
           site: first.key.site_id,
           notes: notes as string[],
           reply: first.key.can_reply,
@@ -3609,6 +3611,19 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       );
 
       return dropped.length > 0;
+    },
+
+    async dropRunKeysOf(delivery, keep) {
+      const dropped = await run((db) =>
+        db
+          .delete(agent_run_keys)
+          .where(
+            and(eq(agent_run_keys.delivery_id, delivery), keep === undefined ? undefined : ne(agent_run_keys.id, keep)),
+          )
+          .returning({ id: agent_run_keys.id }),
+      );
+
+      return dropped.length;
     },
 
     async dropRunKeys(before) {

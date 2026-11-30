@@ -182,7 +182,8 @@ with no key, nothing leaves.
   - **Choices of the agent, the most prudent where nothing decided**: Basic, as every example of the
     documentation; `verifiedOnly` off for that key, since it names its notes and the trigger chose
     them; the key goes on a refusal (`4xx`), and stays to its end on a `5xx` or no answer, which may
-    have started the run; a `409` means the agent of that `agentId` started at an attempt before,
+    have started the run, until an attempt starts the agent (the others go) or the call is given up
+    (all go); a `409` means the agent of that `agentId` started at an attempt before,
     and its link is the documented `https://cursor.com/agents/<id>`; no `/mcp` reachable (no
     `FRUITBACK_PUBLIC_URL`), no call; the member gone, no call.
   - **To measure on the bench**: the status of a created agent (the page names none: any `2xx` is

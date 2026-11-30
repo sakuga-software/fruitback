@@ -195,6 +195,7 @@ export function accountStoreOn(database: Database): AccountStore {
     createRunKey: true,
     runKeyOf: true,
     dropRunKey: true,
+    dropRunKeysOf: true,
     dropRunKeys: true,
     addDomain: true,
     domains: true,
