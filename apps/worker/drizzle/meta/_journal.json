@@ -470,6 +470,13 @@
       "when": 1796058036091,
       "tag": "0066_funnel_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796063628264,
+      "tag": "0067_sites_task_defaults",
+      "breakpoints": true
     }
   ]
 }

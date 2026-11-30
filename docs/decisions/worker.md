@@ -5841,18 +5841,18 @@ Measured on `main` at `581d4f86`.
 
 | Setting                  | Linear    | GitHub            | GitLab            | Jira               | ClickUp        | Asana     | Slack   | Address | Fruitback |
 | ------------------------ | --------- | ----------------- | ----------------- | ------------------ | -------------- | --------- | ------- | ------- | --------- |
-| Status of arrival        | state     | no                | no                | a transition after | status         | section   | no      | no      | later     |
+| Status of arrival        | state     | no                | no                | a transition after | status         | section   | no      | no      | site      |
 | Title and description    | yes       | yes               | yes               | yes, in ADF        | yes            | yes, text | message | no      | no        |
-| Assignee                 | yes       | yes               | yes               | yes                | yes            | yes       | no      | no      | later     |
+| Assignee                 | yes       | yes               | yes               | yes                | yes            | yes       | no      | no      | site      |
 | Capture by default       | yes       | no file           | yes               | yes                | yes            | yes       | yes     | links   | no file   |
 | Technical details        | yes       | yes               | yes               | yes                | yes            | yes       | yes     | no      | no        |
-| Labels, priority, others | all three | labels, milestone | labels, milestone | labels, priority   | tags, priority | tags      | no      | no      | later     |
+| Labels, priority, others | all three | labels, milestone | labels, milestone | labels, priority   | tags, priority | tags      | no      | no      | site      |
 
 - **An address of your own receives the whole note**, as `rest-connector.md` says: the contract of
   that body is the note, so nothing of it is hidden.
 - **Fruitback keeps its notes in the worker**, and a task already has a status, an assignee, a
-  priority and labels (FRU-652). Defaults for a new task are a setting of the site, not of a connector.
-  They are out of this framing.
+  priority and labels (FRU-652). Defaults for a new task are a setting of the site, not of a connector
+  (« site » in the table): FRU-751 below.
 - **GitHub takes no file** (`store.ts`): the capture is not sent there today, and the setting is not
   drawn.
 - **Jira creates an issue in the first status of its workflow.** Another status is a transition, made
@@ -6029,6 +6029,30 @@ type PlaceSettings = {
 - **A batch of notes** (FRU-124) keeps the issues of today: no state and no assignee, as since
   FRU-745.
 
+**What FRU-751 built** (decision 4, a setting of the site):
+
+- **One column, `sites.task_defaults`**, text with JSON in it, as `connectors.settings` (`0067`): the
+  status (a key of the worker's store of the site, with no `own:`), the assignee (an account), the
+  priority and the labels (ids of the workspace). NULL is none: a note arrives as before, in `new`,
+  with nobody, no priority and no label. `readTaskDefaults` reads it leniently: a field that is not
+  right is left out, never a throw, so no note is refused for the column.
+- **The routes.** `GET` and `POST …/sites/<id>/task-defaults`, for `manage-sites`, answer
+  `{ defaults, gone }`. A save writes the defaults whole (`readTaskDefaultsBody`, the status written
+  `own:<key>`), checked as « New task » checks a task, with the same refusals (`409 status-changed`,
+  `status-hidden`, `not-member`, `unknown-label`). A worker that keeps no task refuses the write.
+- **The store applies them, in the transaction of the note** (`insert` of `notes-postgres.ts`), for a
+  client with no connector only: a note sent on to an address has a destination. One read of the
+  site row; a site with no default costs nothing more. `resolveTaskDefaults` checks each default
+  against the workspace now: a status removed or hidden, a person who left, a label removed is left
+  out, the note still arrives, and `gone` names it. The console then says « Action required » on the
+  row « Fruitback » until a save.
+- **The index takes them from the row** (`keptTaskColumns` of `notes-index-postgres.ts`): its stage,
+  the assignee, the priority and the labels, as `createTask` writes them, so the filters and the
+  groups of the list see the task as it arrived. A note of a tracker keeps the stage `new` of before.
+- **Where it is set**: the tab « Destinations » of a site with no destination draws a row « Fruitback »,
+  with « Settings ». The panel reads the statuses of the site, the members and the labels of the
+  workspace, as « New task » reads them.
+
 ### The decisions
 
 The orchestrator decided where the settings live, what a template touches, and that hiding a detail
@@ -6044,7 +6068,8 @@ hides only the text. It took the five recommendations below on 2026-11-28.
    `{{component}}`, and the boxes then only empty the variables. Without a template, the boxes remove
    the lines of today.
 4. **The defaults of a task that Fruitback keeps (status, assignee) are not here.** They are a setting
-   of the site, in a ticket of their own: Fruitback is not a connector, and has no `connectors.settings`.
+   of the site, in a ticket of their own (FRU-751): Fruitback is not a connector, and has no
+   `connectors.settings`.
 5. **A refused status, assignee or label makes the destination « Action required »**, with the cause,
    until a save of the settings. It is the only way the team learns that its issues lost a setting.
 

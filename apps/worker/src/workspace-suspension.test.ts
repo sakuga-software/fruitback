@@ -707,6 +707,13 @@ const CONSOLE_WRITES: readonly Write[] = [
   { method: 'POST', rest: (fx) => `/sites/${fx.site.id}/destination`, body: () => ({ connector: null }), status: 200 },
   // FRU-706: the key a site signs its visitors with.
   { method: 'POST', rest: (fx) => `/sites/${fx.site.id}/identity-key`, status: 201 },
+  // FRU-751: the defaults of a task of the site.
+  {
+    method: 'POST',
+    rest: (fx) => `/sites/${fx.site.id}/task-defaults`,
+    body: () => ({ priority: 'high' }),
+    status: 200,
+  },
   {
     method: 'POST',
     rest: (fx) => `/sites/${fx.site.id}/destinations`,
