@@ -198,6 +198,8 @@ export default defineContentScript({
       version: EXTENSION_API_VERSION,
       // FRU-332: for the widget of a site of a workspace, as for the one this script mounts.
       captureVisible,
+      // FRU-757: the side panel, for the widget of the site, as for the one this script mounts (FRU-469).
+      openSidebar,
       transport: createRelayTransport({
         // Same target as the handshake below. The request is the page's own call, and the token it
         // comes back with is attached in the background, so nothing secret travels here.
