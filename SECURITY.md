@@ -1697,6 +1697,23 @@ shares them. `docs/decisions/worker.md`, « The settings of a destination », is
 - The settings, `refused` with them, are in the list of the connectors, which every person who sees
   the tracker reads (`see-tracker`). The cause is the words of the tracker about one setting of the
   workspace: no key, no note, no person.
+- The template of the title and of the description, and the boxes of the details, change
+  only the words above the block of the note. The block is written after them, whole, always: the
+  anchor, the DOM path, the component, the viewport and the browser stay in it whatever a box hides,
+  and a template cannot take them out. Hiding a detail is a choice of wording, not a protection: a
+  detail that must not reach the tracker has to stay out of the note (`docs/privacy.md`).
+- A template has no logic, and the worker refuses it on save when it names a variable the list does
+  not have (`400 unknown-variable`, with the name) or when one of its lines opens a fenced block,
+  which would pair with the fence of the block and lose the note on the next read. Its values are
+  the note's, as in the description of before: a visitor writes the text of the note, never the
+  template.
+- A value of a template is text wherever the tool reads marks. Slack escapes it in the label of the
+  link and in the message (`&`, `<`, `>`, and `|` in a label): a `<!channel>` in a note pings nobody,
+  and a `>` or a `|` does not end the link. The ADF of Jira writes the words of the template with
+  their marks, and every value but the element as plain text: a link or a mark that a visitor writes
+  stays words. A tracker of Markdown (Linear, GitHub, GitLab, ClickUp, Asana) reads a value as it
+  reads the text of a note in a description of before: a template moves the text, it does not open a
+  new way in.
 
 ### A domain a workspace proves it owns, to cover its previews (FRU-103)
 

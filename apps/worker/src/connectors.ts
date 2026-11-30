@@ -1,5 +1,7 @@
 import { NOTE_STAGES, type Note } from '@fruitback/shared';
 import type { AccountStore, ConnectorKind, ConnectorSettings } from './accounts.ts';
+import type { IssueText } from '@fruitback/shared';
+import { issueTextOf } from './destination-settings.ts';
 import { createAll } from './batch.ts';
 import type { ClientConfig } from './clients.ts';
 import { type GithubApp, createGithubConnectorStore, openInstallation } from './github-connector.ts';
@@ -164,7 +166,23 @@ async function siteStages(
  * replies are not asked for, and not returned.
  */
 function withSettings(store: NoteStore, settings: ConnectorSettings): NoteStore {
-  if (settings.showComments) return store;
+  const text = issueTextOf(settings);
+  // FRU-744: the template and the boxes reach the store with the policy it already reads the locale from.
+  const worded = text === undefined ? store : withIssueText(store, text);
+  if (settings.showComments) return worded;
+  return quietStore(worded);
+}
+
+/** The store, with the template and the boxes of its connector on the policy of each creation (FRU-744). */
+function withIssueText(store: NoteStore, issueText: IssueText): NoteStore {
+  return {
+    ...store,
+    create: (note, client, policy, files) => store.create(note, client, { ...policy, issueText }, files),
+  };
+}
+
+/** The store, with the replies of its tracker taken away (FRU-102). */
+function quietStore(store: NoteStore): NoteStore {
   const quiet = <P extends { showComments: boolean }>(policy: P): P => ({ ...policy, showComments: false });
   // A reply that nobody reads back on the page is a reply lost for its author (FRU-257), and so is a
   // verdict, which is a reply (FRU-294).

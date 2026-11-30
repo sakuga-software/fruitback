@@ -250,12 +250,12 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
       const project = projectOf(client);
       const uploaded = await upload(project, files);
       const labels = buildIssueLabels(note).map(githubLabelName);
-      const description = buildIssueDescription(note, { locale: policy.locale });
+      const description = buildIssueDescription(note, { ...policy.issueText, locale: policy.locale });
       const created = createdSchema.safeParse(
         await call(project, '/issues', {
           method: 'POST',
           json: {
-            title: buildIssueTitle(note),
+            title: buildIssueTitle(note, policy.issueText),
             description:
               uploaded.length === 0 ? description : `${description}\n\n${FILES_HEADING}\n\n${uploaded.join('\n\n')}\n`,
             labels: labels.join(','),
