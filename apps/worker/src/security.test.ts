@@ -381,6 +381,7 @@ describe('SECURITY.md states what the code does', () => {
         holdVisitorNotes: false,
         keepNoteVersions: false,
         deletedNotesKeepDays: 30 as const,
+        visitorIdentity: 'browser' as const,
         destinations: [],
       }).read,
       'authenticated',
@@ -399,6 +400,7 @@ describe('SECURITY.md states what the code does', () => {
         holdVisitorNotes: false,
         keepNoteVersions: false,
         deletedNotesKeepDays: 30 as const,
+        visitorIdentity: 'browser' as const,
         destinations: [],
       }).read,
       'public',
@@ -440,6 +442,7 @@ describe('SECURITY.md states what the code does', () => {
       holdVisitorNotes: false,
       keepNoteVersions: false,
       deletedNotesKeepDays: 30 as const,
+      visitorIdentity: 'browser' as const,
     };
     assert.equal(clientOf({ ...site, writers: 'members' }).write, 'authenticated');
     assert.equal(clientOf({ ...site, writers: 'anyone' }).write, 'public');
