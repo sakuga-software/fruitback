@@ -2402,6 +2402,28 @@ seen » is shown to owners and admins only.
 - The read takes the site with no `Origin`, as a tool of MCP does: the console is no origin of the
   site, and its own rights are checked before the read.
 
+### The defaults of a task that Fruitback keeps (FRU-751)
+
+- `GET` and `POST /console/workspaces/<id>/sites/<site>/task-defaults` read and write what a note of
+  the site arrives with when it stays in Fruitback: a status, an assignee, a priority and labels. An
+  owner or an admin only (`manage-sites`): a member and a guest get `403`, a site of another workspace
+  `404`, and a worker that keeps no task refuses the write with `403 tasks-off`.
+  test:`is for an owner or an admin, of a site of the workspace, on a worker that keeps tasks`.
+- A save is checked as « New task » checks a task, in one transaction with the site held: a status of
+  another site or a hidden one, a person who is not a member of the workspace and a label of another
+  workspace are `409`, a field the body does not know is `400`, and nothing is written.
+  test:`refuses on save a status, a person or a label the site does not have, and writes nothing`.
+- The defaults are checked again when each note arrives, in the transaction that writes it. A
+  person who left the workspace since is not given the task, a status removed or hidden since is
+  not used (the note arrives in New), and a label removed since is not put on it. The other defaults
+  still apply, the note is never refused for them, and the read of the defaults names the ones that
+  are gone. test:`leaves a task with no assignee when the person left the workspace, and says the default is gone`,
+  test:`arrives in New when its status is gone, and without a label that was removed`.
+- Only a note that stays in Fruitback takes them. A note sent on to an address has a destination, and
+  takes none. test:`gives nothing to a note sent on to an address, which has a destination`.
+- A visitor who writes the note chooses none of it: the defaults are the site's, read by the worker,
+  and the answer of `POST /feedback` does not change.
+
 ### A task written by hand, in the console (FRU-657)
 
 - `POST /console/workspaces/<id>/notes` writes a task with no page and no pin in a site of the

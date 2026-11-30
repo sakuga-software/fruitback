@@ -238,3 +238,89 @@ export function readNewTask(
 
   return task;
 }
+
+/**
+ * What a task arrives with when a note of a site stays in Fruitback (FRU-751): a setting of the site,
+ * in `sites.task_defaults`, since Fruitback is not a connector. Every field is optional, and an absent
+ * field is the behaviour of before: the built-in status `new`, nobody, no priority, no label.
+ *
+ * `status` is the key of a status of the worker's store of the site, with no `own:` (as `NewTask`).
+ */
+export type TaskDefaults = {
+  status?: string;
+  assignee?: string;
+  priority?: TaskPriority;
+  labels?: string[];
+};
+
+/**
+ * The defaults that name something which can go after they are saved: a status removed or hidden, a
+ * person who left the workspace, a label removed. A note then arrives without it, and the panel says so.
+ */
+export const TASK_DEFAULTS_GONE = ['status', 'assignee', 'labels'] as const;
+export type TaskDefaultGone = (typeof TASK_DEFAULTS_GONE)[number];
+
+const STATUS_KEY = /^[A-Za-z0-9_:-]{1,64}$/u;
+
+/**
+ * The defaults kept in the column, or none. Lenient: a field that is not what it should be is left
+ * out, never a throw, so a column that a later worker wrote does not stop a note from arriving.
+ */
+export function readTaskDefaults(column: string | null | undefined): TaskDefaults {
+  if (column === null || column === undefined || column === '') return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(column);
+  } catch {
+    return {};
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+  const kept = parsed as Record<string, unknown>;
+  const defaults: TaskDefaults = {};
+  if (typeof kept.status === 'string' && STATUS_KEY.test(kept.status)) defaults.status = kept.status;
+  if (typeof kept.assignee === 'string' && kept.assignee !== '') defaults.assignee = kept.assignee;
+  if (isPriority(kept.priority)) defaults.priority = kept.priority;
+  const labels = labelIdsOf(kept.labels);
+  if (labels !== undefined && labels.length > 0) defaults.labels = labels;
+
+  return defaults;
+}
+
+/** The column of these defaults: `NULL` when there is none, so a site of before and a site reset read alike. */
+export function taskDefaultsColumn(defaults: TaskDefaults): string | null {
+  return Object.keys(defaults).length === 0 ? null : JSON.stringify(defaults);
+}
+
+/**
+ * The body of `POST …/sites/<id>/task-defaults` (FRU-751): the whole defaults, each field absent or
+ * `null` for « none ». `status` is written `own:<key>`, as the routes of a task take it. A field the
+ * list does not have is refused with its name: the console sends no other. Or the name of the first
+ * field that is wrong.
+ */
+export function readTaskDefaultsBody(body: Record<string, unknown> | undefined): TaskDefaults | { invalid: string } {
+  if (body === undefined) return { invalid: 'body' };
+  const unknown = Object.keys(body).find((key) => !['status', 'assignee', 'priority', 'labels'].includes(key));
+  if (unknown !== undefined) return { invalid: unknown };
+  const defaults: TaskDefaults = {};
+  if (body.status !== undefined && body.status !== null) {
+    if (typeof body.status !== 'string' || !/^own:[A-Za-z0-9_:-]{1,64}$/u.test(body.status)) {
+      return { invalid: 'status' };
+    }
+    defaults.status = body.status.slice('own:'.length);
+  }
+  if (body.assignee !== undefined && body.assignee !== null) {
+    if (typeof body.assignee !== 'string' || body.assignee === '') return { invalid: 'assignee' };
+    defaults.assignee = body.assignee;
+  }
+  if (body.priority !== undefined && body.priority !== null) {
+    if (!isPriority(body.priority)) return { invalid: 'priority' };
+    defaults.priority = body.priority;
+  }
+  if (body.labels !== undefined && body.labels !== null) {
+    const labels = labelIdsOf(body.labels);
+    if (labels === undefined) return { invalid: 'labels' };
+    if (labels.length > 0) defaults.labels = labels;
+  }
+
+  return defaults;
+}

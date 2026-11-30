@@ -324,6 +324,30 @@ export type Connector = {
  */
 export type ConnectorHealth = { failing: number; notes?: number; lastDeliveredAt?: string };
 /**
+ * What a task arrives with when a note of a site stays in Fruitback (FRU-751), as
+ * `GET …/sites/<id>/task-defaults` answers it: a setting of the site, since Fruitback is not a
+ * connector. `status` is written `own:<key>`. `gone`: the saved defaults that no longer exist, which a
+ * note arrives without until a save. `tasks`: whether this worker keeps tasks at all.
+ */
+export type TaskDefaults = {
+  status?: string;
+  assignee?: string;
+  priority?: 'low' | 'medium' | 'high' | 'urgent';
+  labels?: string[];
+};
+export type TaskDefaultsRead = { defaults: TaskDefaults; gone: ('status' | 'assignee' | 'labels')[]; tasks: boolean };
+
+/** How many defaults a site sets, for the line of its row « Fruitback ». */
+export function taskDefaultsCount(defaults: TaskDefaults): number {
+  return (
+    (defaults.status === undefined ? 0 : 1) +
+    (defaults.assignee === undefined ? 0 : 1) +
+    (defaults.priority === undefined ? 0 : 1) +
+    (defaults.labels === undefined || defaults.labels.length === 0 ? 0 : 1)
+  );
+}
+
+/**
  * What a workspace sets on a tracker (FRU-102): the replies, and the stages some states take. Since
  * FRU-743, the settings of its places too, each one optional: `worker.md`, « The settings of a
  * destination ». `refused` is the worker's: what the tracker refused, by place, until a save.
