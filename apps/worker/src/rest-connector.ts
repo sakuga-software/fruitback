@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
-import type { Note } from '@fruitback/shared';
+import type { IssueText, Note } from '@fruitback/shared';
 import { AGENT_SESSION_KEPT_DAYS, type AccountStore, type DueDelivery } from './accounts.ts';
 import {
   FIRE_ANSWER_MAX_BYTES,
@@ -13,6 +13,7 @@ import {
 import { open, seal } from './secrets.ts';
 import { type AttachmentStore, SIGNED_URL_MS, legacyFileOf, signedAttachmentPath } from './attachments.ts';
 import { pluginOf } from './trackers/index.ts';
+import { issueTextOf } from './destination-settings.ts';
 import { isPluginKind } from './trackers/kinds.ts';
 import {
   type Http,
@@ -370,7 +371,12 @@ export async function deliverDue({
    * One attempt of a plugin that receives (FRU-624, Slack): the body of the queue with its files signed
    * for this attempt, handed to the plugin, which says what its service answered.
    */
-  const attemptPlugin = async (delivery: DueDelivery, plugin: TrackerPlugin, sealed: string): Promise<boolean> => {
+  const attemptPlugin = async (
+    delivery: DueDelivery,
+    plugin: TrackerPlugin,
+    sealed: string,
+    issueText: IssueText | undefined,
+  ): Promise<boolean> => {
     const receiver = plugin.receiver as NonNullable<TrackerPlugin['receiver']>;
     let files: string[] = [];
     let answer: Awaited<ReturnType<typeof receiver.deliver>>;
@@ -397,7 +403,7 @@ export async function deliverDue({
         now,
         ...(http === undefined ? {} : { http }),
       });
-      answer = await receiver.deliver(access, JSON.parse(signed.body) as ReceiverDelivery);
+      answer = await receiver.deliver(access, JSON.parse(signed.body) as ReceiverDelivery, issueText);
     } catch (thrown) {
       // A credential or a place the service refuses: every attempt left would be refused too.
       let trouble: 'key-refused' | 'key-lacks-access' | undefined;
@@ -443,7 +449,10 @@ export async function deliverDue({
     const kept = await accounts.sealedKey(delivery.connectorId);
     if (kept?.kind === 'claude-routine') return attemptRoutine(delivery, kept.sealed);
     const plugin = kept !== undefined && isPluginKind(kept.kind) ? pluginOf(kept.kind) : undefined;
-    if (kept !== undefined && plugin?.receiver !== undefined) return attemptPlugin(delivery, plugin, kept.sealed);
+    if (kept !== undefined && plugin?.receiver !== undefined) {
+      // FRU-744: the message follows the template and the boxes the connector keeps at this attempt.
+      return attemptPlugin(delivery, plugin, kept.sealed, issueTextOf(kept.settings));
+    }
     const target = kept?.kind === 'rest' ? openTarget(kept.sealed, secretsKey) : undefined;
 
     let status: number | undefined;

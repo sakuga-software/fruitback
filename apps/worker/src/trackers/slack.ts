@@ -1,4 +1,12 @@
-import type { Note } from '@fruitback/shared';
+import {
+  type IssueText,
+  type Note,
+  buildIssueTitle,
+  detailShown,
+  renderTemplate,
+  templateValues,
+  templatedDescription,
+} from '@fruitback/shared';
 import { StoreError } from '../store.ts';
 import {
   type Http,
@@ -88,21 +96,49 @@ export function noteLink(note: Note): string {
   return page.toString();
 }
 
-/** The message of one note: a text for the notification, and its blocks. */
-export function slackMessage(delivery: ReceiverDelivery): { text: string; blocks: unknown[] } {
+/**
+ * The message of one note: a text for the notification, and its blocks.
+ *
+ * FRU-744: a template of the title writes the words of the link, and a template of the description
+ * writes the words under it, in place of the lines of the element and of the reporter (decision 3).
+ * Without a template, an unticked box takes its line away: « Element » the selector, « Component » the
+ * component and its file, « Reported by » the name.
+ */
+export function slackMessage(
+  delivery: ReceiverDelivery,
+  issueText: IssueText = {},
+): { text: string; blocks: unknown[] } {
   const { note, identifier } = delivery;
-  const page = note.page.title?.trim() || note.page.path || note.page.url;
-  const words = note.text.length > SECTION_MAX ? `${note.text.slice(0, SECTION_MAX)}…` : note.text;
-  const element = [
-    note.anchor?.selector === undefined ? undefined : `\`${escapeSlack(note.anchor.selector.replace(/`/g, "'"))}\``,
-    note.source?.component === undefined ? undefined : escapeSlack(note.source.component),
-    note.source?.file === undefined
-      ? undefined
-      : escapeSlack(`${note.source.file}${note.source.line === undefined ? '' : `:${note.source.line}`}`),
-  ].filter((each): each is string => each !== undefined);
+  const { details } = issueText;
+  // A title template that comes out empty leaves the link as today: the page, not the first line of
+  // the note (review of #1022). `link` escapes the label: no mention, no end of the link from it.
+  const rendered =
+    issueText.template?.title === undefined
+      ? ''
+      : renderTemplate(issueText.template.title, templateValues(note, issueText)).replace(/\s+/g, ' ').trim();
+  const titled = rendered === '' ? '' : buildIssueTitle(note, { ...issueText, maxLength: 150 });
+  const page = titled || note.page.title?.trim() || note.page.path || note.page.url;
+  // A template that comes out empty is today's words and lines (review of #1022).
+  const described = templatedDescription(note, issueText);
+  const text = described ?? note.text;
+  const words = text.length > SECTION_MAX ? `${text.slice(0, SECTION_MAX)}…` : text;
+  const element =
+    described !== undefined
+      ? []
+      : [
+          note.anchor?.selector === undefined || !detailShown(details, 'element')
+            ? undefined
+            : `\`${escapeSlack(note.anchor.selector.replace(/`/g, "'"))}\``,
+          note.source?.component === undefined || !detailShown(details, 'component')
+            ? undefined
+            : escapeSlack(note.source.component),
+          note.source?.file === undefined || !detailShown(details, 'component')
+            ? undefined
+            : escapeSlack(`${note.source.file}${note.source.line === undefined ? '' : `:${note.source.line}`}`),
+        ].filter((each): each is string => each !== undefined);
   const files = delivery.attachments ?? [];
   const image = files.find((file) => IMAGE_TYPES.has(file.type));
-  const by = note.reporter?.name?.trim();
+  const by = described !== undefined || !detailShown(details, 'reporter') ? undefined : note.reporter?.name?.trim();
 
   return {
     // The text of the notification is read as mrkdwn too: a `<!channel>` a visitor writes stays words
@@ -209,7 +245,7 @@ export const plugin: TrackerPlugin | undefined = {
   },
   receiver: {
     takes: (note, credential) => slackTakes(note, credential.extra.notes),
-    async deliver(access, delivery) {
+    async deliver(access, delivery, issueText) {
       // Only a note is posted. Another event of the queue (`note.edited`, FRU-605) is never queued for
       // Slack, and one of a row of before is given up rather than posted as a note.
       if ((delivery as { event?: string }).event !== 'note.created') {
@@ -220,7 +256,7 @@ export const plugin: TrackerPlugin | undefined = {
         throw new StoreError('The webhook of this Slack connector could not be opened');
       }
 
-      const message = slackMessage(delivery);
+      const message = slackMessage(delivery, issueText);
       const said = await post(access.http, credential.token, message);
       if (said.ok || said.status !== 400) return said;
       // A message of blocks that Slack refuses (an image it cannot fetch, a block too long) goes again

@@ -807,7 +807,11 @@ export function createIssueStore({
       const created = createdIssueSchema.safeParse(
         await call(repository, `/repos/${repository}/issues`, {
           method: 'POST',
-          body: { title: buildIssueTitle(note), body: buildIssueDescription(note, { locale: policy.locale }), labels },
+          body: {
+            title: buildIssueTitle(note, policy.issueText),
+            body: buildIssueDescription(note, { ...policy.issueText, locale: policy.locale }),
+            labels,
+          },
         }),
       );
       if (!created.success) throw new StoreError('GitHub returned no issue');

@@ -7,6 +7,7 @@ import {
   type NoteReporter,
   parseNote,
 } from './note.ts';
+import { type IssueText, type TemplateVariable, detailShown, renderTemplate } from './issue-text.ts';
 
 /**
  * A note stored in a markdown description, with the issue still readable by whoever triages it
@@ -37,6 +38,8 @@ export type TeamWords = {
   element: string;
   component: string;
   viewport: string;
+  /** FRU-744: the line of the browser, when a box of the destination asks for it. */
+  browser: string;
   reportedBy: string;
   client: string;
   anonymous: string;
@@ -51,6 +54,7 @@ const ENGLISH: TeamWords = {
   element: 'Element',
   component: 'Component',
   viewport: 'Viewport',
+  browser: 'Browser',
   reportedBy: 'Reported by',
   client: 'Client',
   anonymous: 'Anonymous',
@@ -66,6 +70,7 @@ export const TEAM_WORDS: Record<string, TeamWords> = {
     element: 'Élément',
     component: 'Composant',
     viewport: 'Fenêtre',
+    browser: 'Navigateur',
     reportedBy: 'Signalé par',
     client: 'Client',
     anonymous: 'Anonyme',
@@ -101,18 +106,34 @@ export const NOTE_BLOCK_CAPTION = ENGLISH.caption;
 
 const DEFAULT_TITLE_MAX_LENGTH = 80;
 
+/** The first line of the note that is not empty, on one line, or `undefined`. */
+function firstLineOf(note: Note): string | undefined {
+  return note.text
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length > 0)
+    ?.replace(/\s+/g, ' ');
+}
+
 /**
  * Issue title: the visitor's own words, trimmed to one line. Falls back to the element when the
  * note is empty (a pin with a screenshot and no text is still worth triaging).
+ *
+ * FRU-744: a template of the destination writes it instead. One that comes out empty is today's title.
  */
-export function buildIssueTitle(note: Note, options: { maxLength?: number } = {}): string {
+export function buildIssueTitle(
+  note: Note,
+  options: { maxLength?: number; template?: IssueText['template']; details?: IssueText['details'] } = {},
+): string {
   const maxLength = options.maxLength ?? DEFAULT_TITLE_MAX_LENGTH;
-  const firstLine = note.text
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-
-  const title = firstLine ? firstLine.replace(/\s+/g, ' ') : `Note on <${note.anchor.tag}> — ${note.page.path}`;
+  const templated =
+    options.template?.title === undefined
+      ? ''
+      : renderTemplate(options.template.title, templateValues(note, { details: options.details }))
+          .replace(/\s+/g, ' ')
+          .trim();
+  const firstLine = firstLineOf(note);
+  const title = templated || (firstLine ?? `Note on <${note.anchor.tag}> — ${note.page.path}`);
 
   return truncate(title, maxLength);
 }
@@ -128,27 +149,82 @@ function truncate(value: string, maxLength: number): string {
   return `${cut.trimEnd()}…`;
 }
 
-/** What the description is written in. Absent is English, which is every worker before FRU-39. */
-export type DescriptionOptions = { locale?: string };
+/**
+ * What the description is written in. Absent is English, which is every worker before FRU-39.
+ * `template` and `details` are the settings of the destination (FRU-744): absent is today's issue.
+ */
+export type DescriptionOptions = { locale?: string } & IssueText;
 
-/** The human half of the description: what was said, where, and by whom, in the team's language. */
-export function buildIssueMetadata(note: Note, { locale }: DescriptionOptions = {}): string[] {
+/** The browser of a note, when its site sent `env` (FRU-744): the user agent, the platform, the locale. */
+function formatBrowser(note: Note): string {
+  return [note.env?.userAgent, note.env?.platform, note.env?.locale].filter(Boolean).join(' · ');
+}
+
+/** The file of a component and its line, `src/a.tsx:42`, or `''` when the build gave none. */
+function fileOf(source: NonNullable<Note['source']>): string {
+  return [source.file, source.line].filter((part) => part !== undefined).join(':');
+}
+
+/** The component of a note and its file, as the line « Component » writes them. */
+function formatComponent(source: NonNullable<Note['source']>): string {
+  const location = fileOf(source);
+  const component = source.component ? `\`${source.component}\`` : null;
+
+  return [component, location ? `\`${location}\`` : null].filter(Boolean).join(' — ');
+}
+
+/**
+ * The value of each variable of a template, for a note (FRU-744). A box of the details that is
+ * unticked empties its variable (decision 3): the template that names it writes nothing there.
+ */
+export function templateValues(
+  note: Note,
+  { locale, details }: DescriptionOptions = {},
+): Record<TemplateVariable, string> {
   const words = teamWords(locale);
-  const lines = [
-    `**${words.page}** · [${note.page.path}](${note.page.url})`,
-    `**${words.element}** · \`${anchorSelectorPath(note.anchor)}\` (\`<${note.anchor.tag}>\`)`,
-  ];
+  const shown = (line: Parameters<typeof detailShown>[1], value: string) => (detailShown(details, line) ? value : '');
+  // The schema of a note holds an address of http or https: it always has an origin.
+  const site = new URL(note.page.url).origin;
 
-  if (note.source?.component || note.source?.file) {
-    const location = [note.source.file, note.source.line].filter((part) => part !== undefined).join(':');
-    const component = note.source.component ? `\`${note.source.component}\`` : null;
-    lines.push(
-      `**${words.component}** · ${[component, location ? `\`${location}\`` : null].filter(Boolean).join(' — ')}`,
-    );
+  return {
+    note: note.text.trim(),
+    'note.first_line': firstLineOf(note) ?? '',
+    'page.url': note.page.url,
+    'page.path': note.page.path,
+    'page.title': note.page.title ?? '',
+    element: shown('element', `\`${anchorSelectorPath(note.anchor)}\` (\`<${note.anchor.tag}>\`)`),
+    component: shown('component', note.source?.component ?? ''),
+    file: shown('component', note.source === undefined ? '' : fileOf(note.source)),
+    reporter: shown('reporter', formatReporter(words, note.reporter)),
+    viewport: shown('viewport', `${note.viewport.width}×${note.viewport.height}${formatDpr(note.viewport.dpr)}`),
+    browser: shown('browser', formatBrowser(note)),
+    site,
+    client: note.client?.id ?? '',
+  };
+}
+
+/**
+ * The human half of the description: what was said, where, and by whom, in the team's language.
+ * FRU-744: a box of the details that is unticked takes its line away.
+ */
+export function buildIssueMetadata(note: Note, { locale, details }: DescriptionOptions = {}): string[] {
+  const words = teamWords(locale);
+  const lines = [`**${words.page}** · [${note.page.path}](${note.page.url})`];
+  if (detailShown(details, 'element')) {
+    lines.push(`**${words.element}** · \`${anchorSelectorPath(note.anchor)}\` (\`<${note.anchor.tag}>\`)`);
   }
 
-  lines.push(`**${words.viewport}** · ${note.viewport.width}×${note.viewport.height}${formatDpr(note.viewport.dpr)}`);
-  lines.push(`**${words.reportedBy}** · ${formatReporter(words, note.reporter)}`);
+  if (note.source !== undefined && (note.source.component || note.source.file) && detailShown(details, 'component')) {
+    lines.push(`**${words.component}** · ${formatComponent(note.source)}`);
+  }
+
+  if (detailShown(details, 'viewport')) {
+    lines.push(`**${words.viewport}** · ${note.viewport.width}×${note.viewport.height}${formatDpr(note.viewport.dpr)}`);
+  }
+  if (detailShown(details, 'browser') && formatBrowser(note) !== '') {
+    lines.push(`**${words.browser}** · ${formatBrowser(note)}`);
+  }
+  if (detailShown(details, 'reporter')) lines.push(`**${words.reportedBy}** · ${formatReporter(words, note.reporter)}`);
 
   if (note.client) {
     lines.push(`**${words.client}** · ${note.client.name ?? note.client.id}`);
@@ -191,14 +267,33 @@ export function buildNoteBlock(note: Note): string {
  * a translated caption the parser looked for, would break it.
  */
 export function buildIssueDescription(note: Note, options: DescriptionOptions = {}): string {
-  const sections = [
-    note.text.trim(),
-    buildIssueMetadata(note, options).join('\n'),
-    teamWords(options.locale).caption,
-    buildNoteBlock(note),
-  ];
+  return `${[...issueProse(note, options), teamWords(options.locale).caption, buildNoteBlock(note)]
+    .filter((section) => section.length > 0)
+    .join('\n\n')}\n`;
+}
 
-  return `${sections.filter((section) => section.length > 0).join('\n\n')}\n`;
+/**
+ * The words above the block, as sections: the text and the lines of today, or the template of the
+ * destination in their place (FRU-744, decision 3). Jira writes the same sections in ADF.
+ */
+export function issueProse(note: Note, options: DescriptionOptions = {}): string[] {
+  const templated = templatedDescription(note, options);
+  if (templated !== undefined) return [templated];
+
+  return [note.text.trim(), buildIssueMetadata(note, options).join('\n')];
+}
+
+/**
+ * The description a template of the destination writes, or `undefined`: no template, or one that
+ * comes out empty. An empty one is today's words, as an empty title is today's title: a note never
+ * arrives with no text because its variables were empty.
+ */
+export function templatedDescription(note: Note, options: DescriptionOptions = {}): string | undefined {
+  const template = options.template?.description;
+  if (template === undefined) return undefined;
+  const rendered = renderTemplate(template, templateValues(note, options));
+
+  return rendered === '' ? undefined : rendered;
 }
 
 /**

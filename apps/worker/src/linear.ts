@@ -1,5 +1,6 @@
 import {
   DEFAULT_NOTE_STAGE,
+  type IssueText,
   type Note,
   type NoteComment,
   type NoteIssue,
@@ -677,6 +678,8 @@ export async function createNoteIssue(
   parentId?: string,
   /** The files of the note in transit (FRU-331). Put in Linear before the issue is written. */
   files: readonly OutgoingFile[] = [],
+  /** FRU-744: the template and the boxes of the destination. Absent: today's issue. */
+  issueText: IssueText = {},
 ): Promise<CreatedWithFiles> {
   const uploaded = await uploadFiles(config, files);
   const labelIds = await resolveLabelIds(config, routing, buildIssueLabels(note));
@@ -685,8 +688,8 @@ export async function createNoteIssue(
     input: {
       teamId: routing.teamId,
       projectId: routing.projectId,
-      title: buildIssueTitle(note),
-      description: buildIssueDescription(note, { locale }),
+      title: buildIssueTitle(note, issueText),
+      description: buildIssueDescription(note, { ...issueText, ...(locale === undefined ? {} : { locale }) }),
       labelIds,
       ...(parentId === undefined ? {} : { parentId }),
     },
@@ -1502,7 +1505,7 @@ export function createLinearStore(
     create: (note, client, policy, files) => {
       const routing = linearRoutingFor(config, client);
       return writtenToPlace(config, routing, () =>
-        createNoteIssue(config, routing, note, policy.locale, undefined, files),
+        createNoteIssue(config, routing, note, policy.locale, undefined, files, policy.issueText),
       );
     },
     createBatch: (notes, client, policy, memory) => {

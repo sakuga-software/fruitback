@@ -45,6 +45,10 @@
       "src/task.ts": {
         "score": 100,
         "mutants": 40
+      },
+      "src/issue-text.ts": {
+        "score": 100,
+        "mutants": 72
       }
     }
   },

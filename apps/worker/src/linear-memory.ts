@@ -2,6 +2,7 @@ import {
   type Note,
   type NoteComment,
   type NoteIssue,
+  type IssueText,
   buildIssueDescription,
   buildIssueLabels,
   buildIssueTitle,
@@ -79,6 +80,7 @@ async function createNoteIssue(
   note: Note,
   locale?: string,
   files: readonly OutgoingFile[] = [],
+  issueText: IssueText = {},
 ): Promise<CreatedWithFiles> {
   const number = issues.length + 1;
   // The state and the replies follow the rank of the issue on its page, not in the whole store. The
@@ -93,9 +95,9 @@ async function createNoteIssue(
     identifier,
     // Deliberately not a linear.app URL: a dev pin must not offer a link that 404s on the real one.
     url: `http://localhost/dev-issue/${identifier}`,
-    title: buildIssueTitle(note),
+    title: buildIssueTitle(note, issueText),
     updatedAt: new Date().toISOString(),
-    description: buildIssueDescription(note, { locale }),
+    description: buildIssueDescription(note, { ...issueText, ...(locale === undefined ? {} : { locale }) }),
     state: { name: state.name, type: state.type },
     // Deliberately newest-first, like Linear's own default: the ordering is `toNoteComments`'s job,
     // and a fake that hands back an already-sorted list would never exercise it.
@@ -336,7 +338,7 @@ export function createMemoryStore(): NoteStore {
     scope: () => 'memory',
     // FRU-331: it stands in for Linear, which takes the files of a note.
     attachments: true,
-    create: (note, _client, policy, files) => createNoteIssue(note, policy.locale, files),
+    create: (note, _client, policy, files) => createNoteIssue(note, policy.locale, files, policy.issueText),
     findForPage: (query, _client, policy) => fetchNoteIssues(query, policy),
     reply: (target, reply, _client, policy) => createReply(target.issue, reply, target.clientId, policy.locale),
     check: (target, check, _client, policy) => createCheck(target.issue, check, target.clientId, policy.locale),
