@@ -3,7 +3,10 @@ import {
   type Note,
   buildIssueMetadata,
   buildNoteBlock,
+  type DescriptionOptions,
   parseNoteFromDescription,
+  renderTemplateLines,
+  templateValues,
   templatedDescription,
   teamWords,
 } from '@fruitback/shared';
@@ -64,13 +67,9 @@ export function buildAdfDescription(note: Note, locale: string | undefined, issu
   const block = buildNoteBlock(note).split('\n').slice(1, -1).join('\n');
   // FRU-744: a template of the destination writes the words above the block in place of today's, a
   // paragraph for each run of lines, with the marks of `inline`. One that comes out empty is today's.
-  const templated = templatedDescription(note, options);
   const prose: Block[] =
-    templated !== undefined
-      ? templated
-          .split(/\n\s*\n/)
-          .filter((part) => part.trim() !== '')
-          .map((part) => paragraph(part.split('\n').map(inline)))
+    templatedDescription(note, options) !== undefined
+      ? templatedAdf(note, options)
       : [...saidOf(note), paragraph(buildIssueMetadata(note, options).map(inline))];
 
   return {
@@ -82,6 +81,37 @@ export function buildAdfDescription(note: Note, locale: string | undefined, issu
       { type: 'codeBlock', attrs: { language: 'json' }, content: [{ type: 'text', text: block }] },
     ],
   };
+}
+
+/**
+ * The paragraphs of a template of the destination (FRU-744). The words of the template are read with
+ * the marks of `inline`, and so is the element, which the worker writes as code. Every other value is
+ * plain text: the text, the page, the name of a visitor never become a link or a mark of Jira.
+ */
+function templatedAdf(note: Note, options: DescriptionOptions): Block[] {
+  const template = options.template?.description ?? '';
+  const values = templateValues(note, options);
+  const paragraphs: Inline[][][] = [[]];
+  for (const parts of renderTemplateLines(template, values)) {
+    if (parts.every((part) => part.text.trim() === '')) {
+      paragraphs.push([]);
+      continue;
+    }
+    const lines: Inline[][] = [[]];
+    for (const part of parts) {
+      if (part.variable === undefined || part.variable === 'element') {
+        lines.at(-1)?.push(...inline(part.text));
+        continue;
+      }
+      part.text.split('\n').forEach((piece, index) => {
+        if (index > 0) lines.push([]);
+        if (piece !== '') lines.at(-1)?.push({ type: 'text', text: piece });
+      });
+    }
+    paragraphs.at(-1)?.push(...lines);
+  }
+
+  return paragraphs.filter((lines) => lines.some((line) => line.length > 0)).map(paragraph);
 }
 
 /** The words of the note, a paragraph for each run of lines, as plain text. */

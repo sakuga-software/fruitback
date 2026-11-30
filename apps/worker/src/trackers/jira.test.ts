@@ -431,6 +431,24 @@ describe('the description of a Jira issue with the settings of its destination (
     assert.deepEqual(noteOfDescription(doc), { ok: true, note });
   });
 
+  it('writes the values of a visitor as plain text: no link and no mark from a note (review of #1022)', () => {
+    const note = noteFixture({ text: '[click](https://evil.example) **loud** `code`\nsecond line' });
+    const doc = buildAdfDescription(note, undefined, {
+      template: { description: '**Said** · {{note}}\n\nWhere · {{element}}' },
+    });
+    const said = (doc.content[0] as { content: { type: string; text?: string; marks?: unknown[] }[] }).content;
+    assert.deepEqual(said, [
+      { type: 'text', text: 'Said', marks: [{ type: 'strong' }] },
+      { type: 'text', text: ' · ' },
+      { type: 'text', text: '[click](https://evil.example) **loud** `code`' },
+      { type: 'hardBreak' },
+      { type: 'text', text: 'second line' },
+    ]);
+    // The element, which the worker writes, keeps its marks of code.
+    assert.ok(JSON.stringify(doc.content[1]).includes('"marks":[{"type":"code"}]'), JSON.stringify(doc.content[1]));
+    assert.deepEqual(noteOfDescription(doc), { ok: true, note });
+  });
+
   it('takes the line of an unticked box away without a template', () => {
     const note = noteFixture({ text: 'The price wraps.' });
     const words = JSON.stringify(buildAdfDescription(note, undefined, { details: { viewport: false } }));
