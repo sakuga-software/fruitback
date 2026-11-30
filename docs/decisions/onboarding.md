@@ -255,9 +255,9 @@ tickets.
   would show the permissions of the issues to every person who only signs in. Changing the settings of
   the App of the Cloud is an action of Mathieu.
 - **The extension creates the first workspace, through the console it already opens.** A sign-in from
-  the extension goes through the page « Connect » of the console (FRU-482). An account with no workspace
-  is sent from there to the setup today. Instead, the page makes the first workspace as the setup does
-  (`firstWorkspace`, named from the address), then approves the browser. The popup then shows « Not in
+  the extension goes through the page « Connect » of the console (FRU-482). For an account with no
+  workspace, the page makes the first workspace as the setup does (`firstWorkspace`, named from the
+  address), then approves the browser (FRU-754, done; it sent the account to the setup before). The popup then shows « Not in
   your sites yet » and « Turn on » (FRU-255, FRU-453): the person adds the site, chooses where its notes
   go and turns it on, and never sees the setup. No new route for the token of an extension.
 
