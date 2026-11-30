@@ -109,7 +109,7 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
   /** The account said to PostHog, once its `$identify` left; and the one on its way. */
   let identified: string | undefined;
   let identifying: string | undefined;
-  /** Bumped by `forget`: the answer of a send that began before it is of an id that is gone (#cc17c3). */
+  /** Bumped by `forget`: the answer of a send that began before it is of an id that is gone (finding cc17c3 of Kentō). */
   let generation = 0;
 
   /** The id of this browser, made at the first step after « Accept ». */
@@ -129,9 +129,11 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
     properties: Record<string, unknown>,
   ): Promise<boolean> => {
     if (!seams.granted()) return false;
+    const asked = generation;
     const target = await seams.target();
-    // The answer may have changed while `/analytics` was asked.
-    if (target === undefined || !seams.granted()) return false;
+    // The answer may have changed while `/analytics` was asked: a « Refuse » in between erased the id
+    // the body would carry, even when an « Accept » came after it (finding 9a20c3 of Kentō).
+    if (target === undefined || !seams.granted() || asked !== generation) return false;
     try {
       return await seams.send(
         `${target.host}/i/v0/e/`,
@@ -155,7 +157,7 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
       identifying = account;
       const asked = generation;
 
-      // Known only once `$identify` left (#7de365): a send that did not happen is tried at the next
+      // Known only once `$identify` left (finding 7de365 of Kentō): a send that did not happen is tried at the next
       // `/console/me` or « Accept ».
       return post('$identify', () => account, { $anon_distinct_id: anonymous }).then((sent) => {
         if (asked !== generation) return;

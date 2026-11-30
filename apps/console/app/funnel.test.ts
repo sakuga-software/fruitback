@@ -21,10 +21,16 @@ function aPage(consent: 'granted' | 'denied' | undefined) {
     up: true,
     /** Set by a case: PostHog answers when the case says so. */
     hold: undefined as Promise<void> | undefined,
+    /** Set by a case: `GET /analytics` answers when the case says so. */
+    asking: undefined as Promise<void> | undefined,
   };
   const jar = new Map<string, string>();
   const funnel = createBrowserFunnel({
-    target: async () => state.target,
+    target: async () => {
+      await state.asking;
+
+      return state.target;
+    },
     send: async (url, body) => {
       await state.hold;
       if (!state.up) return false;
@@ -142,6 +148,29 @@ describe('the steps of the browser (FRU-756)', () => {
         ['$identify', ID],
         ['$identify', '1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9'],
       ],
+    );
+  });
+
+  it('sends no $identify with the id « Refuse » erased while /analytics was asked (#9a20c3)', async () => {
+    const { funnel, state, jar } = aPage('granted');
+    let answer = () => {};
+    state.asking = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const first = funnel.identify('acc_alice');
+    // « Refuse », then « Accept », while the console waits for /analytics.
+    state.consent = 'denied';
+    funnel.forget();
+    state.consent = 'granted';
+    answer();
+    await first;
+    state.asking = undefined;
+    assert.equal(state.sent.length, 0, 'a $identify left with the id that « Refuse » erased');
+    jar.set(FUNNEL_ID_COOKIE, '1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9');
+    await funnel.identify('acc_alice');
+    assert.deepEqual(
+      state.sent.map(({ body }) => (body.properties as Record<string, unknown>).$anon_distinct_id),
+      ['1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9'],
     );
   });
 
