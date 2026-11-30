@@ -58,7 +58,11 @@ describe('the patch of a save (FRU-743)', () => {
       error: 'setting-not-taken',
       setting: 'replies',
     });
-    assert.deepEqual(readSettingsPatch({ template: { title: '{{note}}' } }, 'linear'), {
+    assert.deepEqual(readSettingsPatch({ capture: { join: true, area: 'window' } }, 'linear'), {
+      error: 'setting-not-taken',
+      setting: 'capture',
+    });
+    assert.deepEqual(readSettingsPatch({ template: { title: '{{note}}' } }, 'rest'), {
       error: 'setting-not-taken',
       setting: 'template',
     });

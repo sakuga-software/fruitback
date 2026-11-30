@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isExtensionOrigin } from './cors.ts';
 import type { VisitorRight } from './accounts.ts';
+import type { IssueText } from '@fruitback/shared';
 import { CLIENT_MAP_EMPTY, CLIENT_MAP_NOT_JSON, READ_CHOSEN_IN_CONSOLE_NOTICE, publicReadNotice } from './messages.ts';
 
 /**
@@ -307,6 +308,11 @@ export type ClientPolicy = {
    * description is read where the issues are, not where the note was written.
    */
   locale: string;
+  /**
+   * FRU-744: the template and the boxes of the details of the connector the note goes to, which
+   * `withSettings` (`connectors.ts`) gives. Absent: today's title and description.
+   */
+  issueText?: IssueText;
   /**
    * How a session token reaches this client (FRU-95): the worker key that signs it, and the workspace
    * it must name. Absent on a client that belongs to no workspace, and on a worker with no sessions.

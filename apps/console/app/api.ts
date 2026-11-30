@@ -433,8 +433,9 @@ export type Answer<T> =
   /**
    * `field`: the field of the request the worker refused, when it names one (`invalid-request`).
    * `notes`: how many notes are in a status the worker would not remove (`status-in-use`, FRU-366).
+   * `variable`: the variable a template names and the list does not have (`unknown-variable`, FRU-744).
    */
-  | { ok: false; status: number; error: string; field?: string; notes?: number };
+  | { ok: false; status: number; error: string; field?: string; notes?: number; variable?: string };
 
 /** Whether the worker sends mail: `email` in what it says of better-auth. `undefined`: not asked yet. */
 let mails: boolean | undefined;
@@ -506,6 +507,7 @@ async function answer<T>(response: Response | undefined, workspace?: string): Pr
     code?: unknown;
     field?: unknown;
     notes?: unknown;
+    variable?: unknown;
   } & T;
   // A refusal of the worker names itself in `error`, and one of better-auth in `code` (FRU-209):
   // without the second, no sentence a screen holds for a code of better-auth was ever shown.
@@ -523,6 +525,7 @@ async function answer<T>(response: Response | undefined, workspace?: string): Pr
     error: named ?? 'unknown',
     ...(typeof body.field === 'string' ? { field: body.field } : {}),
     ...(typeof body.notes === 'number' ? { notes: body.notes } : {}),
+    ...(typeof body.variable === 'string' ? { variable: body.variable } : {}),
   };
 }
 

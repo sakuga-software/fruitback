@@ -5887,12 +5887,32 @@ type PlaceSettings = {
 - **`capabilities` is what the tool takes and this worker applies.** On `main`, a control never shows
   without an effect. A setting joins the list of a kind (`CAPABILITIES`, `destination-settings.ts`)
   in the change that applies it: the template and the details with FRU-744, the state of Linear with
-  FRU-745. In FRU-743 the list of a Linear is `replies` (`showComments`, which works since FRU-102),
-  and every other kind has none. A place whose connector lists nothing has no button « Settings ».
+  FRU-745. In FRU-743 the list of a Linear was `replies` (`showComments`, which works since FRU-102),
+  and every other kind had none. A place whose connector lists nothing has no button « Settings ».
 - **The routes.** `GET` and `POST …/connectors/<id>/settings` answer every kind, for `manage-workspace`.
   Both answer `{ settings, capabilities }`. A setting the kind does not list is refused with `400
   setting-not-taken` and its name. The list of the connectors carries `capabilities` too, so the tab
   « Destinations » draws its rows without one more read. `GET …/states` stays a Linear's only.
+
+**What FRU-744 built:**
+
+- **One renderer, in `packages/shared`** (`issue-text.ts`): the variables, `checkTemplate`,
+  `renderTemplate`, and `detailShown`. `buildIssueTitle`, `buildIssueDescription` (through
+  `issueProse`) and `templateValues` take `template` and `details` beside `locale`. The console draws
+  its preview with the same functions and a note of example, so the preview is the issue.
+- **Every tool that takes a description takes both**: Linear, GitHub, GitLab, ClickUp and Asana through
+  the markdown codec, Jira through `buildAdfDescription`, and Slack in `slackMessage` (the title is the
+  words of the link, the template the words under it). `withSettings` puts them on the policy of a
+  creation; the queue of a receiver reads them from the connector at each attempt.
+- **A box absent is today's line**: every line, and no line « Browser », which no description had
+  before. The box « Browser » writes a line only when the site sent `env`.
+- **A template is refused on save** when it names a variable the list does not have (`400
+  unknown-variable`, with the field and the name), and when a line opens a fenced block: that fence
+  would pair with the fence of the block of the note.
+- **The block is the last section, always.** `issue-text.test.ts` reads the note back from every
+  template, every box and every language of `TEAM_WORDS`.
+- **A batch of notes** (one issue for several notes, FRU-124) keeps the words of today: a template is
+  the words of one note.
 
 ### The decisions
 

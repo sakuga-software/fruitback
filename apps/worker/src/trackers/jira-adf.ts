@@ -1,4 +1,12 @@
-import { type Note, buildIssueMetadata, buildNoteBlock, parseNoteFromDescription, teamWords } from '@fruitback/shared';
+import {
+  type IssueText,
+  type Note,
+  buildIssueMetadata,
+  buildNoteBlock,
+  issueProse,
+  parseNoteFromDescription,
+  teamWords,
+} from '@fruitback/shared';
 
 /**
  * The description of a Jira issue, in the Atlassian Document Format that the v3 API takes (FRU-622).
@@ -50,25 +58,39 @@ function paragraph(lines: readonly Inline[][]): Block {
   return { type: 'paragraph', content };
 }
 
-export function buildAdfDescription(note: Note, locale: string | undefined): AdfDocument {
-  const text = note.text.trim();
-  const said: Block[] =
-    text === ''
-      ? []
-      : text.split(/\n\s*\n/).map((part) => paragraph(part.split('\n').map((line) => [{ type: 'text', text: line }])));
+export function buildAdfDescription(note: Note, locale: string | undefined, issueText: IssueText = {}): AdfDocument {
+  const options = { ...issueText, ...(locale === undefined ? {} : { locale }) };
   // The note block of every tracker, without its fence: ADF draws a code block of its own.
   const block = buildNoteBlock(note).split('\n').slice(1, -1).join('\n');
+  const template = issueText.template?.description;
+  // FRU-744: a template of the destination writes the words above the block in place of today's, a
+  // paragraph for each run of lines, with the marks of `inline`.
+  const prose: Block[] =
+    template !== undefined && template.trim() !== ''
+      ? (issueProse(note, options)[0] ?? '')
+          .split(/\n\s*\n/)
+          .filter((part) => part.trim() !== '')
+          .map((part) => paragraph(part.split('\n').map(inline)))
+      : [...saidOf(note), paragraph(buildIssueMetadata(note, options).map(inline))];
 
   return {
     type: 'doc',
     version: 1,
     content: [
-      ...said,
-      paragraph(buildIssueMetadata(note, { ...(locale === undefined ? {} : { locale }) }).map(inline)),
+      ...prose,
       paragraph([[{ type: 'text', text: teamWords(locale).caption }]]),
       { type: 'codeBlock', attrs: { language: 'json' }, content: [{ type: 'text', text: block }] },
     ],
   };
+}
+
+/** The words of the note, a paragraph for each run of lines, as plain text. */
+function saidOf(note: Note): Block[] {
+  const text = note.text.trim();
+
+  return text === ''
+    ? []
+    : text.split(/\n\s*\n/).map((part) => paragraph(part.split('\n').map((line) => [{ type: 'text', text: line }])));
 }
 
 type Node = { type?: unknown; text?: unknown; content?: unknown };

@@ -1,5 +1,17 @@
 import { useState } from 'react';
 import {
+  DETAIL_LINES,
+  type DetailLine,
+  MAX_TEMPLATE_DESCRIPTION,
+  MAX_TEMPLATE_TITLE,
+  TEMPLATE_VARIABLES,
+  buildIssueTitle,
+  checkTemplate,
+  createNote,
+  detailShown,
+  issueProse,
+} from '@fruitback/shared';
+import {
   type Connector,
   type ConnectorSettings,
   type Destination,
@@ -11,7 +23,7 @@ import {
 import { moment } from '../ago';
 import { msg, t } from '../i18n';
 import { writeProblemOf } from '../problems';
-import { Button, Callout, Drawer, Problem, Toggle } from '../ui';
+import { Button, Callout, Checks, Drawer, Field, Problem, TextBox, Toggle } from '../ui';
 import { useLocale } from '../use-locale';
 import { KINDS, sourceLine } from './connector-parts';
 
@@ -23,6 +35,65 @@ const REFUSED_SETTING: Record<SettingRefusal['setting'], string> = {
   priority: msg('the priority'),
   milestone: msg('the milestone'),
 };
+
+/** The words of each box of the details, and what its line says (frame B of the board). */
+const DETAILS: Record<DetailLine, { label: string; detail: string }> = {
+  element: { label: msg('Element'), detail: msg('The selector and the tag') },
+  component: { label: msg('Component'), detail: msg('The component and its file, when the build gives them') },
+  viewport: { label: msg('Viewport'), detail: msg('The size of the window') },
+  browser: { label: msg('Browser'), detail: msg('Only when the site sends it (includeEnv)') },
+  reporter: { label: msg('Reported by'), detail: msg('Who wrote the note') },
+};
+
+/** The note of example of the preview: test data, as the board draws it. */
+const EXAMPLE = createNote({
+  id: 'sd_example',
+  createdAt: '2026-11-28T09:00:00.000Z',
+  text: 'The price wraps under the button on a narrow window.',
+  page: { url: 'https://shop.acme.dev/cart', path: '/cart', title: 'Cart' },
+  viewport: { width: 390, height: 844, dpr: 3 },
+  anchor: { selector: '[data-testid="cart-total"]', tag: 'div', bounds: { xPct: 10, yPct: 40, wPct: 80, hPct: 6 } },
+  source: { component: 'CartTotal', file: 'src/cart/total.tsx', line: 18 },
+  reporter: { name: 'Ana', verified: true },
+  client: { id: 'shop' },
+  env: { userAgent: 'Mozilla/5.0 (iPhone)', platform: 'iPhone', locale: 'en-US' },
+});
+
+/** The length of a title at each tool, as the worker cuts it. */
+function titleLength(kind: Connector['kind']): number {
+  if (kind === 'jira' || kind === 'clickup' || kind === 'asana') return 250;
+
+  return kind === 'slack' ? 150 : 80;
+}
+
+/** The words of the preview with the marks of Markdown taken away: what a person reads in the tracker. */
+function readable(text: string): string {
+  return text
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$2');
+}
+
+/** The boxes ticked when nothing was set: every line of today, and no « Browser ». */
+function boxesOf(details: ConnectorSettings['details']): DetailLine[] {
+  return DETAIL_LINES.filter((line) => detailShown(details, line));
+}
+
+/**
+ * Why a field of the template is refused: the sentence in English, translated where it is shown, so
+ * that it follows a change of language.
+ */
+type FieldProblem = { field: 'title' | 'description'; sentence: string; variable?: string };
+
+/** The refusal of a variable a template does not know. */
+function unknownVariable(field: FieldProblem['field'], variable: string): FieldProblem {
+  return { field, sentence: msg('« {variable} » is not a variable.'), variable: `{{${variable}}}` };
+}
+
+/** The words of a refusal of a field, in the language of the screen. */
+function said(problem: FieldProblem): string {
+  return t(problem.sentence, problem.variable === undefined ? {} : { variable: problem.variable });
+}
 
 /**
  * The panel « Settings » of a place where the notes of a site go (FRU-743): what an issue looks like
@@ -55,13 +126,67 @@ export function DestinationSettings({
   const name = place.label ?? place.teamId ?? tool;
   const refusal = connector.settings.refused?.[key];
   const [showComments, setShowComments] = useState(connector.settings.showComments);
+  // FRU-744: the template and the boxes, as the worker keeps them.
+  const [title, setTitle] = useState(connector.settings.template?.title ?? '');
+  const [description, setDescription] = useState(connector.settings.template?.description ?? '');
+  const [boxes, setBoxes] = useState<DetailLine[]>(boxesOf(connector.settings.details));
+  const [fieldProblem, setFieldProblem] = useState<FieldProblem | undefined>();
+  const details = Object.fromEntries(DETAIL_LINES.map((line) => [line, boxes.includes(line)])) as Record<
+    DetailLine,
+    boolean
+  >;
+  const preview = {
+    title: buildIssueTitle(EXAMPLE, {
+      ...(title.trim() === '' ? {} : { template: { title } }),
+      details,
+      maxLength: titleLength(connector.kind),
+    }),
+    body: issueProse(EXAMPLE, { ...(description.trim() === '' ? {} : { template: { description } }), details })
+      .filter((section) => section !== '')
+      .map(readable),
+  };
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
 
+  /** The template to keep, or `null`: both fields empty, the issue of today. */
+  function templateToKeep(): { title?: string; description?: string } | null {
+    const kept = {
+      ...(title.trim() === '' ? {} : { title }),
+      ...(description.trim() === '' ? {} : { description }),
+    };
+
+    return Object.keys(kept).length === 0 ? null : kept;
+  }
+
+  /** The boxes to keep, or `null`: the ones of today, which need no setting. */
+  function detailsToKeep(): Record<DetailLine, boolean> | null {
+    return DETAIL_LINES.every((line) => details[line] === detailShown(undefined, line)) ? null : details;
+  }
+
   async function save() {
-    setSaving(true);
     setProblem(undefined);
-    const body = { place: key, ...(takes.includes('replies') ? { showComments } : {}) };
+    setFieldProblem(undefined);
+    // A variable the list does not have is said here, before a request: the worker says the same.
+    for (const [field, text, max] of [
+      ['title', title, MAX_TEMPLATE_TITLE],
+      ['description', description, MAX_TEMPLATE_DESCRIPTION],
+    ] as const) {
+      const checked = takes.includes('template') ? checkTemplate(text, max) : undefined;
+      if (checked?.problem === 'unknown-variable') return setFieldProblem(unknownVariable(field, checked.variable));
+      if (checked?.problem === 'fence') {
+        return setFieldProblem({
+          field,
+          sentence: msg('A line cannot open a block of code: the block of the note comes after.'),
+        });
+      }
+    }
+    setSaving(true);
+    const body = {
+      place: key,
+      ...(takes.includes('replies') ? { showComments } : {}),
+      ...(takes.includes('template') ? { template: templateToKeep() } : {}),
+      ...(takes.includes('details') ? { details: detailsToKeep() } : {}),
+    };
     // `call` answers a failure and does not reject: `UNREACHABLE` all the same if it ever does.
     const saved = await call<{ settings: ConnectorSettings }>(
       'POST',
@@ -72,6 +197,15 @@ export function DestinationSettings({
     if (saved.ok) {
       onSaved(saved.data.settings);
       onClose();
+
+      return;
+    }
+    if (
+      saved.error === 'unknown-variable' &&
+      (saved.field === 'title' || saved.field === 'description') &&
+      saved.variable !== undefined
+    ) {
+      setFieldProblem(unknownVariable(saved.field, saved.variable));
 
       return;
     }
@@ -117,6 +251,79 @@ export function DestinationSettings({
               value={showComments}
               onChange={setShowComments}
             />
+          </section>
+        ) : null}
+        {takes.includes('template') ? (
+          <section className="flex flex-col gap-[12px]" data-settings-template>
+            <h3 className="text-small leading-auto font-semibold">{t('Title and description')}</h3>
+            <Field
+              label={t('Title')}
+              code
+              value={title}
+              maxLength={MAX_TEMPLATE_TITLE}
+              placeholder="[{{site}}] {{note.first_line}}"
+              onChange={(event) => setTitle(event.target.value)}
+              {...(fieldProblem?.field === 'title' ? { error: said(fieldProblem) } : {})}
+            />
+            <TextBox
+              label={t('Description')}
+              value={description}
+              maxLength={MAX_TEMPLATE_DESCRIPTION}
+              rows={5}
+              onChange={setDescription}
+            />
+            {fieldProblem?.field === 'description' ? (
+              <p className="text-hint text-accent-strong" role="alert" data-template-problem>
+                {said(fieldProblem)}
+              </p>
+            ) : null}
+            <p className="text-hint text-muted">
+              {t(
+                'Variables: {variables}. An empty variable writes nothing, and a line left empty goes. Empty fields: the issue of today.',
+                { variables: TEMPLATE_VARIABLES.map((name) => `{{${name}}}`).join(', ') },
+              )}
+            </p>
+            <div
+              className="flex flex-col gap-[8px] rounded-card border border-dashed border-line px-[14px] py-[12px] text-small"
+              data-preview
+            >
+              <p className="text-hint text-muted">{t('Preview, with a note of example')}</p>
+              <p className="font-semibold [overflow-wrap:anywhere]" data-preview-title>
+                {preview.title}
+              </p>
+              {preview.body.map((section) => (
+                <p key={section} className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {section}
+                </p>
+              ))}
+              <p className="text-hint text-muted">
+                {t('Then the block of the note, always: Fruitback reads the note back from it.')}
+              </p>
+            </div>
+          </section>
+        ) : null}
+        {takes.includes('details') ? (
+          <section className="flex flex-col gap-[8px]" data-settings-details>
+            <h3 className="text-small leading-auto font-semibold">{t('Details')}</h3>
+            <Checks
+              label={t('Technical details in the description')}
+              value={boxes}
+              onChange={(value) =>
+                setBoxes(value.filter((each): each is DetailLine => (DETAIL_LINES as readonly string[]).includes(each)))
+              }
+              options={DETAIL_LINES.map((line) => ({
+                value: line,
+                label: t(DETAILS[line].label),
+                detail: t(DETAILS[line].detail),
+              }))}
+            />
+            <p className="text-hint text-muted">
+              {description.trim() === ''
+                ? t(
+                    'An unticked box removes its line from the text your team reads. The block of the note keeps every field.',
+                  )
+                : t('With a template, an unticked box empties its variable. The block of the note keeps every field.')}
+            </p>
           </section>
         ) : null}
         <p className="text-hint text-muted">

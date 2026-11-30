@@ -173,6 +173,34 @@ describe('the message of a note in Slack (FRU-624)', () => {
     assert.equal(escapeSlack('a&<>'), 'a&amp;&lt;&gt;');
   });
 
+  it('posts the words of the template and takes the lines of unticked boxes away (FRU-744)', () => {
+    const note = { ...noteFixture(), text: 'The price wraps.', reporter: { name: 'Mia', verified: true as const } };
+    const delivery = {
+      version: 2 as const,
+      event: 'note.created' as const,
+      workspace: 'ws',
+      site: { id: 's1' },
+      identifier: 'FB-12',
+      note,
+    };
+    // No template: the boxes take their line away, the element and the reporter here.
+    const boxed = JSON.stringify(slackMessage(delivery, { details: { element: false, reporter: false } }).blocks);
+    assert.ok(!boxed.includes('checkout-cta\\\"'), boxed);
+    assert.ok(!boxed.includes('Mia'), boxed);
+    assert.ok(boxed.includes('CheckoutCta · src/components/checkout-cta.tsx:42'), boxed);
+
+    // A template: its title is the link, its description the words, in place of the lines of today.
+    const templated = slackMessage(delivery, {
+      template: { title: '{{note.first_line}} on {{page.path}}', description: 'Seen by {{reporter}}: {{note}}' },
+    });
+    const text = JSON.stringify(templated.blocks);
+    assert.ok(text.includes(`|FB-12 · The price wraps. on /pricing>`), text);
+    assert.ok(text.includes('Seen by Mia (verified): The price wraps.'), text);
+    assert.equal(text.includes('CheckoutCta'), false, text);
+    // Absent, the message of today.
+    assert.deepEqual(slackMessage(delivery, {}), slackMessage(delivery));
+  });
+
   it('posts a verified note by default, and every note when the connector says so', () => {
     assert.equal(slackTakes({ reporter: { name: 'x', verified: true } }, 'verified'), true);
     assert.equal(slackTakes({ reporter: { name: 'x' } }, 'verified'), false);

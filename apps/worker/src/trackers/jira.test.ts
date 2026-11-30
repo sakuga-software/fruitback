@@ -9,7 +9,7 @@ import { StoreError } from '../store.ts';
 import { pluginOf } from './index.ts';
 import { JIRA_CLIENT, OTHER_SITE_ID, SITE_ID, fakeJira } from './jira-fake.fixture.ts';
 import { JIRA_SCOPES, jiraStage, jqlString, pageLabel, plugin } from './jira.ts';
-import { noteOfDescription } from './jira-adf.ts';
+import { buildAdfDescription, noteOfDescription } from './jira-adf.ts';
 import { type TrackerAccess, type TrackerCredential, TrackerKeyForbidden, TrackerKeyRefused } from './plugin.ts';
 
 /**
@@ -414,5 +414,31 @@ describe('a workspace connects Jira (FRU-622)', () => {
     );
     const asked = await callOn(env, 'POST', `/console/workspaces/${workspace.id}/connectors/jira/oauth`, { token });
     assert.equal(asked.status, 404);
+  });
+});
+
+describe('the description of a Jira issue with the settings of its destination (FRU-744)', () => {
+  it('writes the template in place of the lines of today, and the note is read back from its block', () => {
+    const note = noteFixture({ text: 'The price wraps.' });
+    const doc = buildAdfDescription(note, 'fr', {
+      template: { description: '**Page** · {{page.url}}\n\nComponent · {{component}}' },
+      details: { component: false },
+    });
+    const words = JSON.stringify(doc);
+    assert.ok(words.includes('"text":"Page","marks":[{"type":"strong"}]'), words);
+    assert.equal(words.includes('Component ·'), false, words);
+    assert.equal(words.includes('Élément'), false, 'no line of today beside a template');
+    assert.deepEqual(noteOfDescription(doc), { ok: true, note });
+  });
+
+  it('takes the line of an unticked box away without a template', () => {
+    const note = noteFixture({ text: 'The price wraps.' });
+    const words = JSON.stringify(buildAdfDescription(note, undefined, { details: { viewport: false } }));
+    assert.equal(words.includes('Viewport'), false, words);
+    assert.ok(words.includes('Element'), words);
+    assert.deepEqual(noteOfDescription(buildAdfDescription(note, undefined, { details: { viewport: false } })), {
+      ok: true,
+      note,
+    });
   });
 });
