@@ -20,7 +20,7 @@ INSERT INTO "account" ("id", "accountId", "providerId", "userId", "accessToken",
   ('lgn_drill3', 'bob@acme.dev', 'email', 'acc_drill2', NULL, NULL, NULL, NULL, NULL, NULL, NULL, '2026-10-11 10:01:00+00', '2026-10-11 10:01:00+00');
 
 INSERT INTO "organization" ("id", "name", "slug", "logo", "createdAt", "metadata") VALUES
-  ('ws_drill1', 'Acme', 'ws_drill1', NULL, '2026-10-11 10:00:00+00', NULL);
+  ('ws_drill1', 'Acme', 'acme', NULL, '2026-10-11 10:00:00+00', NULL);
 
 INSERT INTO "member" ("id", "organizationId", "userId", "role", "createdAt") VALUES
   ('mem_drill1', 'ws_drill1', 'acc_drill1', 'owner', '2026-10-11 10:00:00+00'),
@@ -159,10 +159,12 @@ INSERT INTO note_comments (note_id, author, body, created_at) VALUES
 INSERT INTO kv (key, value, expires_at) VALUES
   ('fruitback:drill:count', '3', 1);
 
--- The index of the notes (FRU-237): a note that went to a connector, and one the worker keeps.
+-- The index of the notes (FRU-237): a note that went to a connector, and one the worker keeps. And
+-- a task of the workspace with no site (FRU-672): `site_id` is '', and `site_ref`, computed, is NULL.
 INSERT INTO note_index (site_id, note_id, workspace_id, page_url, excerpt, stage, channel, author_kind, author_account_id, place, connector_id, reference, reference_url, created_at, checked_at) VALUES
   ('site_drill1', 'sd_drill1', 'ws_drill1', 'https://staging.acme.dev/pricing', 'The price is cut off on a phone.', 'new', 'script', 'visitor', NULL, 'fruitback', NULL, 'FB-1', NULL, 1, 1),
-  ('site_drill1', 'sd_drill9', 'ws_drill1', 'https://staging.acme.dev/', 'Sent to the hook.', 'done', 'extension', 'member', 'acc_drill1', 'connector', 'con_drill1', 'hook-1', NULL, 2, 3);
+  ('site_drill1', 'sd_drill9', 'ws_drill1', 'https://staging.acme.dev/', 'Sent to the hook.', 'done', 'extension', 'member', 'acc_drill1', 'connector', 'con_drill1', 'hook-1', NULL, 2, 3),
+  ('', 'task_drill1', 'ws_drill1', '', 'Renew the domain.', 'todo', NULL, 'member', 'acc_drill1', 'fruitback', NULL, 'FB-90', NULL, 4, 4);
 
 -- Who to tell when a note is done (FRU-604): the account of a member, and the address that a
 -- visitor gave for one note, which a read is sending now (`claimed_until`). Not a real address.
@@ -212,6 +214,10 @@ INSERT INTO workspace_suspensions (workspace_id, since, reason) VALUES
 -- The logo of a workspace (FRU-428): the first bytes of a PNG, enough for a row that the drill compares.
 INSERT INTO workspace_logos (workspace_id, content_type, content, updated_at) VALUES
   ('ws_drill1', 'image/png', '\x89504e470d0a1a0a0000000d49484452', 1760000000000);
+
+-- A short name that the workspace left (FRU-715): it still opens the workspace until the instant.
+INSERT INTO workspace_former_slugs (slug, workspace_id, until) VALUES
+  ('acme-old', 'ws_drill1', 1760000000000);
 
 -- The other addresses of an account (FRU-450): one that GitHub gave, one that Fruitback verified.
 INSERT INTO account_emails (email, account_id, providers, verified_at, created_at) VALUES

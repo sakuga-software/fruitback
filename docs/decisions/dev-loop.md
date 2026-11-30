@@ -179,6 +179,12 @@ builds `dist` first, because `package.spec.ts` loads the real file.
 - **Each run of a spec has a page of its own**, a retry and each `--repeat-each` repetition
   included (`caseOf` of `e2e/pin.ts`). The worker's store lives for the whole run. A flaky spec is
   measured with `--repeat-each 20 --workers 1`.
+- **On CI, a test that passes only on its retry keeps the trace of its first run** (FRU-737).
+  The config records that run with `retain-on-first-failure`, and `tools/ci/e2e-flaky.ts` reads the
+  `json` report. The part stays green, and its artifact `playwright-report-<part>` is kept as for a
+  failed part. Open the trace with `npx playwright show-trace <trace.zip>`. Before, only a failed
+  part kept its traces, and `on-first-retry` recorded the retry, which passed: FRU-736 read the first
+  error again in 30 logs of jobs.
 - **An absence needs a control.** The no-rule spec then adds the rule and sees the widget; the token
   search fails unless it finds a token in both storage areas. A spec that counts zero proves nothing alone.
 
@@ -233,6 +239,15 @@ builds `dist` first, because `package.spec.ts` loads the real file.
   pin (`npm`, `extension`), and on a pull request that changes the suite. A red run on `main` means
   that the worker of `main` breaks a client that people have: fix the worker, or publish a client
   that follows it before the worker is deployed.
+- **The pull request of a version runs these specs against the extension it releases** (FRU-612).
+  When a pull request moves the version of `apps/extension/package.json` (`tools/ci/extension-release.ts`),
+  `published.yml` builds the archive as `release-extension.yml` does (`pnpm --filter
+  @fruitback/extension zip`) and gives it to `fetch.ts` with `FRUITBACK_PUBLISHED_EXTENSION_ARCHIVE`.
+  A word of the extension that changed fails there, and the person who releases fixes the spec in
+  that pull request. Before, the spec passed until the release, then failed on every commit of
+  `main` for two days (FRU-555, 0.7.0). The npm packages stay the `latest` ones. Between the merge
+  of that pull request and the archive attached to the release, a run of `main` tests the new spec
+  against the old release.
 - **These specs drive the published interface with its own words**, and not with the helpers of
   `extension.ts` that click through the popup and the options page: those follow `main`. A release
   that changes these words changes these specs.

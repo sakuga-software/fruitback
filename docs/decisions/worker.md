@@ -1613,7 +1613,7 @@ Read on drizzle-orm 0.45.4 and drizzle-kit 0.31.11, the versions of the catalogu
   store of the accounts`, test:`decides a pairing and a session by their instants, on each side of
   2^32`.
 - **better-auth reads no `BIGINT` of its tables on that pool, and a count is one.** Its seven tables
-  have none (test:`knows the sixty-eight BIGINT columns of the worker, and that better-auth has none`).
+  have none (test:`knows the sixty-nine BIGINT columns of the worker, and that better-auth has none`).
   `count(*)` is a `BIGINT` whatever the table: the pool now answers it as a string, and better-auth
   reads it as a number, through its adapter and the layer of FRU-181
   (test:`gives better-auth a count as a string, which better-auth reads as a number`).
@@ -1805,7 +1805,7 @@ Read on drizzle-orm 0.45.4 and drizzle-kit 0.31.11, the versions of the catalogu
 ### The rules, in short
 
 - **`sites.visitor_identity`: `browser` or `signed`**, the card « How a visitor is recognised » of the
-  tab « Access ». `browser` by default, for the sites of before too (`0062`). « A confirmed e-mail »
+  tab « Access ». `browser` by default, for the sites of before too (`0064`). « A confirmed e-mail »
   comes with FRU-705. `clientOf` says it only where `writers` is `anyone`: a site of members has no
   visitor.
 - **`sites.identity_key`: the key of the site, sealed** with `FRUITBACK_SECRETS_KEY` (`seal` of
@@ -2186,9 +2186,10 @@ fixture, `accounts-sqlite.fixture.ts`.
 - **`user.name` takes no `NULL`, so « no name » is the empty text.** `accountOf` reads it as no
   name, and a sign-in that brings a name fills it. A row of before that held `NULL` or the empty
   text is the same row now.
-- **`organization.slug` is the id of the workspace.** better-auth requires a slug, unique. A
-  workspace has no slug that somebody reads, so it gets the one value that is already unique and
-  never changes. A slug that a person chooses is a feature, with its own rules.
+- **`organization.slug` was the id of the workspace.** better-auth requires a slug, unique. A
+  workspace had no slug that somebody read, so it got the one value that is already unique and
+  never changes. Since FRU-715 it is the short name of the workspace, with its own rules: see
+  _The short name of a workspace_ below.
 - **`locale` is an additional field of `user`**, in `authOptions` and in `auth-schema.ts`, with
   `input: false`: a sign-up of better-auth cannot give it.
 - **`roleOf` stays strict.** `member.role` is text, and better-auth reads `guest,admin` as two
@@ -2486,8 +2487,8 @@ Read on better-auth 1.7.7, in `plugins/organization/routes/crud-members.mjs`, `c
 - **A session whose row names an « active » workspace**: the plugin takes it out when the person
   leaves, and finds the session by its token, through the layer that keeps a digest.
   test:`lets somebody leave whose session names the workspace as its « active » one`.
-- **`create` through the plugin wants a slug.** The store writes the id of the workspace there. The
-  plugin makes the id itself, so the route gives a random `slug_…` that nothing reads.
+- **`create` through the plugin wants a slug.** The route gives it the short name it chose with
+  `freeSlugFor` (FRU-715); the store, which makes the id itself, chooses it the same way.
 - **`beforeCreateOrganization` is not used**: when it answers data, 1.7.7 merges it over the whole
   body of the call, `keepCurrentActiveOrganization` and `userId` included (read in `crud-org.mjs`,
   not measured). The route gives the plugin what it validated, and needs no hook.
@@ -3497,7 +3498,7 @@ workspace too: the reason is free text, « impayé » for example.
 - **Why a table of its own, and not two columns of `organization`.** The ticket offered columns on
   `organization`. That table is of better-auth, and two tests hold it: `auth-schema.test.ts` compares
   its columns with the ones that better-auth makes, and
-  test:`knows the sixty-eight BIGINT columns of the worker, and that better-auth has none` says that
+  test:`knows the sixty-nine BIGINT columns of the worker, and that better-auth has none` says that
   better-auth reads no `BIGINT`, on a pool with no parser of ours. A `suspended_at` there breaks
   both, or is not a `BIGINT`. A row of the worker keeps the convention, cascades with the workspace,
   and makes « changed » one statement.
@@ -4654,6 +4655,52 @@ client map were refused together at boot.
   reads, does not read it, so no other answer carries it. A read gives back what was kept; the
   console reads each field again, and a field it no longer knows is its default.
 
+## The short name of a workspace (FRU-715)
+
+### The rules, in short
+
+- **A workspace has a short name**, the `acme` of `/w/acme` in the console: `organization.slug`,
+  which better-auth already holds unique. `workspace-slug.ts` holds its rule: `[a-z0-9-]`, 3 to 40
+  characters, a letter or a digit at each end (`readWorkspaceSlug`), and none of `RESERVED_SLUGS`.
+  An id always holds a `_` (`newId`), a short name never does: the console tells them apart.
+- **The short name is an address of the console only.** Every route names the workspace by its id,
+  and no route reads a short name. `GET /console/me` answers `slug` for each workspace, and
+  `formerSlugs` when it left some, newest first. The links that the worker writes (mails, the ways
+  back of OAuth) name the id: the console replaces it with the short name on arrival.
+- **A new workspace gets the short name read in its name** (`slugFromName`: no accent, one `-` for
+  anything else, 35 characters at most), alone when it is free and is no reserved word, else with
+  `-` and 4 random letters or digits (`freeSlugFor`, 5 tries, then 8 of them unasked). The three ways
+  to make one choose it so: the store, the route through the plugin, and the administrator.
+- **`POST /console/workspaces/<id>` takes `slug` beside `name`**, for an owner or an admin. The
+  short name is written first, by `setWorkspaceSlug` in one transaction: a name another workspace
+  holds is `409 slug-taken`, and the name of the call is not written either. Then the plugin writes
+  the name, and answers the workspace with its short name. A plugin that does not answer then is
+  `502`, with the new short name kept and the name of before: « Save » sent again writes the name
+  alone, the short name being already the one kept.
+- **A name a workspace leaves waits 30 days** (`FORMER_SLUG_DAYS`), a row of
+  `workspace_former_slugs` with the instant it is free (`until`): it still opens the workspace, no
+  other workspace takes it, and the workspace takes it back at once. 5 at most by workspace
+  (`MAX_FORMER_SLUGS`), the newest; a sixth one frees the oldest. A row past its `until` reads as
+  no row, and the next change of a short name, on any workspace, deletes it: no sweep of its own.
+- **Two changes at the same moment**: a check reads either the short name of before or its row in
+  `workspace_former_slugs`, as both are written in one transaction. Two workspaces that ask for one
+  free name both pass the checks, and the unique constraint refuses the second write: `taken`.
+- **Migration `0063_workspace_slugs`** makes the table and gives every workspace of before the short
+  name read in its name, the same reading in SQL (the accents of Latin-1 only): the oldest workspace
+  that reads a name gets it, the others, and a reserved word or less than 3 characters, get 8
+  characters of the md5 of their id after it. `workspace-slugs-migration.test.ts` holds the reserved
+  words of the SQL to `RESERVED_SLUGS`.
+
+### Why not a 301 of the server
+
+The ticket asks that `/w/<id>` redirects to the short name with a `301`. The console is static files
+that nginx serves (`console.md`): no server knows which short name an id has, and only a member may
+learn it. A `301` would need a route that maps an id to a short name for anybody, or nginx asking the
+worker with the cookie at each page. The console does the same for the person: it opens the
+workspace at the old address and replaces it in the history (`navigate(…, { replace: true })`),
+with the rest of the path, the query and the hash. The old address stays in no history, as after a
+`301`.
+
 ## A provider of another address, confirmed (FRU-415, step 1)
 
 ### The rules, in short
@@ -5553,7 +5600,8 @@ the rule of FRU-257 for an address; it waits for the explicit agreement of Mathi
   `agent_writes` (`task`, `status`), and one charge of the limit for the call.
 - **The tools of a task follow the module** (FRU-651): with `FRUITBACK_TASKS=off`, `task_choices`,
   `set_note_status` and `update_task` are not listed and `tools/call` refuses them. `set_note_status`
-  could only answer `statuses-not-taken` there. `TOOLS_VERSION` is `3` since `create_task`.
+  could only answer `statuses-not-taken` there. `TOOLS_VERSION` is `3` since `create_task`, and `4`
+  since FRU-708.
 - **`create_task` writes a task by hand (FRU-657) as the console does**: `readNewTask`, then
   `createTask` of the accounts, with the member of the key as its author. Before them, an argument it
   does not take is refused, not dropped: an agent that sends `due` for `dueOn` would read a task with
@@ -5565,8 +5613,38 @@ the rule of FRU-257 for an address; it waits for the explicit agreement of Mathi
 - **`update_task` and `set_note_status` take a task written by hand**: its page is `NO_PAGE`, so no
   store of the notes holds it; `setTaskFields` then `setNoteStatus` of the accounts write it, with
   the member of the key and `manages: true`, in the order and with the answers of a note.
-  `list_notes` still lists the notes of the pages only: a task in it would need a shape of its own
-  beside a note, which is a change of the contract of its own.
+  `list_notes` lists them since FRU-708 (below).
+
+## The tasks written by hand in `list_notes` (FRU-708)
+
+### The rules, in short
+
+- **`list_notes` lists the tasks written by hand with the notes of the pages**, in the order of the
+  index, newest first. The index already holds them (`page_url` is `NO_PAGE`), so its filters (the
+  stage, `since`, `q`, and the filters of a task of FRU-655) take them as they take a note, and
+  `limit` and `next` count them. Before FRU-708 the read of the pages left them out, and an agent
+  that went through its tasks with `list_notes` never saw the ones a person wrote: a page of the
+  index that held 50 tasks answered no entry, and a `next`.
+- **Each entry says its kind**: `kind: 'note'` for a note of a page, `kind: 'task'` for a task
+  written by hand. A task is the object `get_note` gives as `{ task }`: what was written in `task`
+  (`fruitback.task`), and its fields in `fields`. A note keeps its shape, with its fields in `task`.
+  The shape of `get_note` stays as it was, with `kind` added, so a reader reads the same object in
+  both tools.
+- **Considered: one shape for both**, a task with its fields in `task` and what was written in
+  `note`. Refused: `note` is a note of a page for every reader (a pin, a page, an element), and a
+  task has none of them. `kind` costs one field, and keeps the shape of `get_note`.
+- **The tasks of a page of the index are read at once**, by `readTasks` of the accounts: three
+  statements whatever their number (the rows of the index, the rows of the notes, and the newest
+  replies of each, through `repliesOf` of the store of the notes). `readTask` is `readTasks` of one
+  task, so `get_note` reads the same object. Measured on PGlite, a page of 50 tasks: 13 statements
+  and 8 to 27 ms for the call; one `readTask` for each task made 160 statements and 33 to 104 ms.
+  `notes_as_text` of a whole site reads its tasks the same way.
+- **`verifiedOnly` reads a task as a note**: by the `verified` of its `reporter`. The worker writes
+  it from the session, so every task it wrote passes; a row whose author is no longer the worker's
+  word does not, in `list_notes`, `get_note` and `notes_as_text`.
+- **`status` filters a task by its `status`**, `own:<key>`, after the page of the index, as for a
+  note.
+- **`TOOLS_VERSION` is `4`**: `list_notes` answers what it did not answer before.
 
 ## A task written by hand (FRU-657)
 
@@ -5576,8 +5654,7 @@ the rule of FRU-257 for an address; it waits for the explicit agreement of Mathi
   labels? }`, `201 { id, identifier, stage }`. `createTask` of the store of the accounts writes it in
   one transaction: the row of `notes`, its status, its fields, its labels and its row of the index.
   `readNewTask` of `task-fields.ts` reads the body; `/mcp` takes the same two (FRU-659).
-- **The site is required.** The index, the statuses, the rights of a guest and the removal of a site
-  are all by site: a task with no site needs them by workspace, which is a ticket of its own.
+- **The site was required here.** A task with no site came with FRU-672 (below).
 - **The task is kept by the worker, whatever the destination of its site**: place `fruitback`,
   reference `FB-<n>`. It never goes to a connector, so no `note.*` event of a REST address carries
   it. The routes of a task kept by the worker (status, fields, archive, deletion) take it as they
@@ -5592,6 +5669,39 @@ the rule of FRU-257 for an address; it waits for the explicit agreement of Mathi
   `get_note`, where a note of a page is `{ note }`.
 - **A task put in To do at its creation starts the agent of its site** (`moved-to-todo`), as a move
   of a person there does.
+
+## A task with no site (FRU-672)
+
+### The rules, in short
+
+- **A task written by hand may have no site: it belongs to its workspace.** `POST …/notes` with no
+  `site` (absent or `null`) writes it; `create_task` of `/mcp` still needs a site, since a key reads
+  the sites of its grant only.
+- **Its site is `NO_SITE`, the empty string**, in `notes` (`client_id`) and in the index (`site_id`),
+  as its page is `NO_PAGE`. No site has an empty id, so no route of a site, no share with a guest and
+  no grant of a key names it, and the id of the task (`noteIdOf('', note)`) goes through every route
+  of a task as it is. The primary key of the index stays `(site_id, note_id)`, and so do the keys of
+  `done_notices` and `note_versions` that point at it.
+- **Migration `0062_tasks_with_no_site`** (0063 in the plan of the wave, renumbered as the others
+  merge): the foreign key of the index to `sites` moves from `site_id` to `site_ref`, a column that
+  PostgreSQL computes as `NULLIF(site_id, '')`, with its index for the removal of a site. A row of a
+  site still goes with its site; a row with no site goes with its workspace
+  (`note_index_workspace_id_fkey`). `dropWorkspace` deletes its rows of `notes`, which have no key.
+  No row of before changes. Considered: `site_id` NULL. Refused: it is in the primary key and in two
+  foreign keys of other tables, and every comparison of a cursor (`(created_at, site_id, note_id) <`)
+  would need a `COALESCE`.
+- **Its statuses are the built-in ones only** (the decision asked in the ticket): no row of `statuses`
+  has the site `''`, so `ownStatusOf` takes `own:new` to `own:closed` and refuses any other
+  (`status-changed`), and the list gives them for the site `''`. Statuses of the workspace would be a
+  screen and a table of their own, for no need seen yet.
+- **A member reads and writes it, a guest never** (the decision of the orchestrator): a guest reaches
+  the sites shared with them, which never hold `''`, so every route of a task answers `404` to her, as
+  for a site she does not reach, and the list, the counts of the bar and the search leave it out. The
+  rights of a change are those of a task of a site: its author, or a role that manages the sites.
+- **What a site gives, it does not have**: no trigger of an agent, no event to an address, no notice
+  when it is done, no destination. The list joins `sites` by `site_ref` and keeps it with no address;
+  the list of the notes of the instance too.
+- **It stays when a site goes**, and goes with its workspace.
 
 ## The views of a person (FRU-723)
 

@@ -3,7 +3,8 @@ import { NOTE_STAGES, type NoteStage } from '@fruitback/shared';
 import { type SQL, and, asc, count, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { connectorOf, newId, roleOf } from './account-rows.ts';
-import { dropWorkspace, holdMembers, insertWorkspaceWithOwner } from './accounts-postgres.ts';
+import { dropWorkspace, holdMembers, insertWorkspaceWithOwner, slugTakenIn } from './accounts-postgres.ts';
+import { freeSlugFor } from './workspace-slug.ts';
 import { CONNECTOR_TROUBLES, can } from './accounts.ts';
 import { invitation, member, organization, session, user } from './auth-schema.ts';
 import type {
@@ -648,7 +649,7 @@ export function createPostgresInstanceAdmin(database: Database): InstanceAdminRe
               connector: { id: connectors.id, kind: connectors.kind, label: connectors.label },
             })
             .from(note_index)
-            .innerJoin(sites, eq(sites.id, note_index.site_id))
+            .leftJoin(sites, eq(sites.id, note_index.site_ref))
             .innerJoin(organization, eq(organization.id, note_index.workspace_id))
             .leftJoin(connectors, eq(connectors.id, note_index.connector_id))
             .where(after)
@@ -664,7 +665,7 @@ export function createPostgresInstanceAdmin(database: Database): InstanceAdminRe
             : db
                 .select({ notes: count() })
                 .from(note_index)
-                .innerJoin(sites, eq(sites.id, note_index.site_id))
+                .leftJoin(sites, eq(sites.id, note_index.site_ref))
                 .innerJoin(organization, eq(organization.id, note_index.workspace_id))
                 .where(filtered)
                 .then(([row]) => number(row?.notes)),
@@ -682,7 +683,8 @@ export function createPostgresInstanceAdmin(database: Database): InstanceAdminRe
 
             return {
               workspace: { id: row.workspace_id, name: workspaceName },
-              site: { id: row.site_id, origin },
+              // FRU-672: a task of the workspace itself has no site, and so no address.
+              site: { id: row.site_id, origin: origin ?? '' },
               note: row.note_id,
               pageUrl: row.page_url,
               excerpt: row.excerpt,
@@ -1144,7 +1146,11 @@ export function createPostgresInstanceAdmin(database: Database): InstanceAdminRe
         if (person === undefined) return { ok: false, refused: 'unknown-account' };
         if (person.suspended === true) return { ok: false, refused: 'suspended-account' };
         const owner = { id: String(person.id), email: String(person.email) };
-        const workspace = { id: newId('ws'), name };
+        const workspace = {
+          id: newId('ws'),
+          name,
+          slug: await freeSlugFor(name, (slug) => slugTakenIn(db, slug, now)),
+        };
         await insertWorkspaceWithOwner(db, workspace, owner.id, new Date(now));
         await db.insert(admin_actions).values({
           ...actionOf(actor, now, 'workspace-created', workspace.id),

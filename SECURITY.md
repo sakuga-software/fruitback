@@ -2294,6 +2294,13 @@ seen » is shown to owners and admins only.
   workspace: whoever reads the notes of that site writes there, as they could leave a note on its
   pages. A guest writes only in a site shared with them, and any other site is `404`, with nothing
   written. test:`lets a guest write in a site shared with them only`.
+- With no site, the task belongs to the workspace: a member writes and reads it, and a
+  guest neither writes nor reads it, nor changes, deletes or counts it: every route of a task answers
+  `404` to her, as for a site not shared with her. A key of `/mcp` reads the sites of its grant, never
+  the workspace itself. Its statuses are the built-in ones only. It goes with its workspace, its rows
+  of `notes` included. test:`is neither written nor seen by a guest, nor counted for her`,
+  test:`is never read by a key of /mcp, which reads the sites of its grant`,
+  test:`stays when a site goes, and goes with its workspace`.
 - The worker writes its author from the session: the account in the index, which gives the author
   the rights of the status, and the name the account has now, marked `verified`, in the task. A
   body cannot name another author. test:`takes a title alone, and the list shows it with the notes of its site, with no page`.
@@ -2307,7 +2314,12 @@ seen » is shown to owners and admins only.
   list of the extension leaves it out; and no tool of `/mcp` reads a page for it, or replies or sets
   a status there. `get_note` reads it from the store of the worker, with the rights of the key.
   test:`shows no pin: no read of a page and no list of the extension holds it`,
-  test:`is read by get_note of /mcp as a task, and left out of the notes that list_notes reads`.
+  test:`is read by get_note of /mcp as a task, and listed by list_notes with the notes, as a task`.
+- `list_notes` of `/mcp` lists it with the notes of its site, with `kind: 'task'`, for a key
+  that names the site, as `get_note` already gave it: it reads nothing that `get_note` did not. On a
+  site that everyone reads, a key with `verifiedOnly` reads only a task whose author the worker wrote
+  from the session (`verified`), as for a note.
+  test:`gives a task whose row names no known person to no key that reads the known people only`.
 - On a worker that keeps no task (`FRUITBACK_TASKS=off`) the route is `403 tasks-off`, and a
   suspended workspace writes nothing: the route is a write of the console, behind its one guard.
 
@@ -2599,7 +2611,8 @@ the console. Each one has a rule in `ORGANIZATION_PATHS` (`organization-paths.ts
   test:`deletes a workspace for its owner only: the tokens of Linear read first, then its sites, connectors, deliveries and extensions`.
 - A workspace is made by the plugin for somebody of the cookie: `POST /console/workspaces`
   reads the name, then calls it in the process. Its route stays closed to a request: it takes a
-  slug, a logo and metadata that nothing reads.
+  slug, a logo and metadata. The slug is the short name of the workspace, which the worker
+  chooses from the name and hands to the plugin: no body gives it.
 - A workspace is renamed by its owner or an admin, by `POST /console/workspaces/<id>`
   with a name, under the rule of the creation: one line, 1 to 80 characters. The role is read in
   the store of the worker at the call, a member and a guest get `403`, somebody who is not of the
@@ -2609,6 +2622,32 @@ the console. Each one has a rule in `ORGANIZATION_PATHS` (`organization-paths.ts
   (`/organization/update`, which also takes a slug, a logo and metadata) stays closed. The id, the
   sites, the members and the extensions that are paired do not move: they name the id.
   test:`moves nothing else: the id, the sites, the members, and the extensions that are paired`.
+- The short name of a workspace, the `acme` of `/w/acme` in the console, is
+  `organization.slug`, unique on the instance. It is changed with the name, by the same call and
+  under the same roles and `Origin`, with `slug`: `[a-z0-9-]`, 3 to 40 characters, a letter or a
+  digit at each end, and none of `RESERVED_SLUGS` (`api`, `w`, `login`, `setup`, the paths of the
+  console…), else `400 invalid-slug` or `400 reserved-slug`. A name that another workspace holds is
+  `409 slug-taken`, and the call writes neither the short name nor the name.
+  test:`refuses a name another workspace holds with its code, and keeps the name of the call as it was`,
+  test:`keeps the rule of the form and the reserved words, each with its code`,
+  test:`refuses a member and a guest, and changes nothing`.
+  - The short name is an address of the console, and no key: every call of the worker names the id,
+    and no route reads a short name. `GET /console/me` answers the short names of the workspaces of
+    the person, to the person alone: somebody outside a workspace never learns its short name, and
+    no route answers whether a short name exists. A refusal `409` says that some workspace holds the
+    name, to an owner or an admin who asked for it: it says neither which workspace nor whose.
+    test:`answers a workspace somebody is not of as one that does not exist`.
+  - A name that a workspace leaves stays its own `FORMER_SLUG_DAYS` (30) days
+    (`workspace_former_slugs`): the console still opens it there, and no other workspace takes it in
+    that time, so an old link never opens the workspace of somebody else. The workspace takes it
+    back at once. It keeps `MAX_FORMER_SLUGS` (5) at most, the newest: renaming in a loop holds no
+    more names than that. test:`keeps the name a workspace left 30 days its own, then frees it`,
+    test:`keeps 5 names a workspace left at most, the newest ones`. After 30 days, an address of
+    the old name opens whatever workspace took it since, for its members only: a link that leaves
+    the console (a copied link of a note, a mail, a tracker) names the id, which never changes.
+  - Two workspaces that ask for one free name at the same moment both pass the checks: the unique
+    constraint of `organization.slug` refuses the second write, which answers `409`. Not measured:
+    the two calls on two replicas at the same instant.
 - A connector is named by an owner or an admin of its workspace, by
   `POST /console/workspaces/<id>/connectors/<connector>` with `{ name }`, under the rule of the name of
   a workspace; `null` or an empty name takes it away. A member and a guest get `403`, and a connector
