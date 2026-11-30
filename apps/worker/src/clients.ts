@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isExtensionOrigin } from './cors.ts';
 import type { VisitorRight } from './accounts.ts';
 import type { IssueText } from '@fruitback/shared';
+import type { PlaceSetting, PlaceSettings } from './destination-settings.ts';
 import { CLIENT_MAP_EMPTY, CLIENT_MAP_NOT_JSON, READ_CHOSEN_IN_CONSOLE_NOTICE, publicReadNotice } from './messages.ts';
 
 /**
@@ -313,6 +314,13 @@ export type ClientPolicy = {
    * `withSettings` (`connectors.ts`) gives. Absent: today's title and description.
    */
   issueText?: IssueText;
+  /**
+   * FRU-745: the settings of the places of the connector the note goes to, by `placeKey`, and what
+   * the store calls when the tracker refused one: the issue is created without it, and the destination
+   * says « Action required ». Both are given by `withSettings`; absent, today's issue.
+   */
+  places?: Readonly<Record<string, PlaceSettings>>;
+  settingRefused?: (place: string, setting: PlaceSetting, cause: string) => Promise<void>;
   /**
    * How a session token reaches this client (FRU-95): the worker key that signs it, and the workspace
    * it must name. Absent on a client that belongs to no workspace, and on a worker with no sessions.

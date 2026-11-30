@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   DETAIL_LINES,
   type DetailLine,
@@ -23,7 +23,8 @@ import {
 import { moment } from '../ago';
 import { msg, t } from '../i18n';
 import { writeProblemOf } from '../problems';
-import { Button, Callout, Checks, Drawer, Field, Problem, TextBox, Toggle } from '../ui';
+import { Button, Callout, Checks, Choice, Drawer, Field, Problem, TextBox, Toggle } from '../ui';
+import { STAGE_NAMES, type Stage } from '../stages';
 import { useLocale } from '../use-locale';
 import { KINDS, sourceLine } from './connector-parts';
 
@@ -44,6 +45,9 @@ const DETAILS: Record<DetailLine, { label: string; detail: string }> = {
   browser: { label: msg('Browser'), detail: msg('Only when the site sends it (includeEnv)') },
   reporter: { label: msg('Reported by'), detail: msg('Who wrote the note') },
 };
+
+/** A state of a team of Linear, as `GET …/connectors/<id>/states` answers it (FRU-745). */
+type TeamState = { id: string; name: string; teamId: string; stage: Stage };
 
 /** The note of example of the preview: test data, as the board draws it. */
 const EXAMPLE = createNote({
@@ -131,6 +135,23 @@ export function DestinationSettings({
   const [description, setDescription] = useState(connector.settings.template?.description ?? '');
   const [boxes, setBoxes] = useState<DetailLine[]>(boxesOf(connector.settings.details));
   const [fieldProblem, setFieldProblem] = useState<FieldProblem | undefined>();
+  // FRU-745: the status of arrival, and the states of the team, read from Linear when the panel opens.
+  const own = connector.settings.places?.[key] ?? {};
+  const [state, setState] = useState(own.state ?? '');
+  const [states, setStates] = useState<TeamState[] | 'loading' | 'failed'>('loading');
+  const takesState = takes.includes('state');
+  useEffect(() => {
+    if (!takesState) return;
+    let current = true;
+    void call<{ states: TeamState[] }>('GET', `${base}/connectors/${connector.id}/states`).then((answer) => {
+      if (!current) return;
+      setStates(answer.ok ? answer.data.states.filter((each) => each.teamId === place.teamId) : 'failed');
+    });
+
+    return () => {
+      current = false;
+    };
+  }, [takesState, base, connector.id, place.teamId]);
   const details = Object.fromEntries(DETAIL_LINES.map((line) => [line, boxes.includes(line)])) as Record<
     DetailLine,
     boolean
@@ -147,6 +168,14 @@ export function DestinationSettings({
   };
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
+
+  /** The settings of this place to keep, or `null`: none, the default of the tool. */
+  function placeToKeep(): Record<string, unknown> | null {
+    const { state: _before, ...others } = own;
+    if (state === '') return Object.keys(others).length === 0 ? null : others;
+
+    return { ...others, state };
+  }
 
   /** The template to keep, or `null`: both fields empty, the issue of today. */
   function templateToKeep(): { title?: string; description?: string } | null {
@@ -186,6 +215,8 @@ export function DestinationSettings({
       ...(takes.includes('replies') ? { showComments } : {}),
       ...(takes.includes('template') ? { template: templateToKeep() } : {}),
       ...(takes.includes('details') ? { details: detailsToKeep() } : {}),
+      // A list of states that did not load keeps the state of before: nothing of it is sent.
+      ...(takesState && Array.isArray(states) ? { places: { [key]: placeToKeep() } } : {}),
     };
     // `call` answers a failure and does not reject: `UNREACHABLE` all the same if it ever does.
     const saved = await call<{ settings: ConnectorSettings }>(
@@ -209,7 +240,14 @@ export function DestinationSettings({
 
       return;
     }
-    setProblem(writeProblemOf(saved, msg('These settings did not change. Try again.')));
+    setProblem(
+      writeProblemOf(
+        saved,
+        saved.error === 'unknown-state'
+          ? msg('This status is no longer in the team. Choose another, then save.')
+          : msg('These settings did not change. Try again.'),
+      ),
+    );
   }
 
   return (
@@ -242,6 +280,37 @@ export function DestinationSettings({
             )}
           </p>
         </Callout>
+        {takesState ? (
+          <section className="flex flex-col gap-[8px]" data-settings-state>
+            <h3 className="text-small leading-auto font-semibold">{t('When an issue arrives')}</h3>
+            {states === 'failed' ? (
+              <Problem>
+                {t('The statuses of {tool} did not load. The status of arrival stays as it is.', { tool })}
+              </Problem>
+            ) : (
+              <Choice
+                label={t('Status of arrival')}
+                value={state}
+                onChange={setState}
+                disabled={states === 'loading'}
+                options={[
+                  { value: '', label: t('The default of {tool}', { tool }) },
+                  ...(Array.isArray(states) ? states : []).map((each) => ({
+                    value: each.id,
+                    label: `${each.name} → ${t(STAGE_NAMES[each.stage])}`,
+                  })),
+                  // The state kept and removed from the team since: said, to be changed.
+                  ...(Array.isArray(states) && state !== '' && !states.some((each) => each.id === state)
+                    ? [{ value: state, label: t('A status removed from the team') }]
+                    : []),
+                ]}
+                hint={t(
+                  'A status of another stage moves the note at once: a note that arrives in « Todo » is « To do », and leaves the new notes.',
+                )}
+              />
+            )}
+          </section>
+        ) : null}
         {takes.includes('replies') ? (
           <section className="flex flex-col gap-[8px]">
             <h3 className="text-small leading-auto font-semibold">{t('Replies')}</h3>

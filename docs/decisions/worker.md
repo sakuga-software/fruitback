@@ -5914,6 +5914,21 @@ type PlaceSettings = {
 - **A batch of notes** (one issue for several notes, FRU-124) keeps the words of today: a template is
   the words of one note.
 
+**What FRU-745 built:**
+
+- **`state` joins the list of a Linear.** The panel of a Linear place reads the states of its team
+  from `GET …/connectors/<id>/states` when it opens, each with the stage it maps to, and « The default
+  of Linear ». It keeps the id under `places["<team>[/<project>]"].state`.
+- **The worker checks the state on save**, against the states Linear lists for the team of the place
+  now (`400 unknown-state`): the list the console offers is the list the worker accepts.
+- **`issueCreate` takes `stateId`.** `withSettings` gives the store the places of its connector and a
+  way to say a refusal. When Linear refuses the input with the state, the same issue is created
+  without it: it arrives in the default state of the team, `noteSettingRefused` keeps the cause, and
+  the place says « Action required » until its panel saves. When that second issue is refused too,
+  the place itself is refused, and the answer is the `502` of before (FRU-640).
+- **The stage of the note is whatever Linear says at the next read**: a note that arrives in « Todo »
+  is « To do » at once, and leaves the new notes. The panel says so under the list.
+
 ### The decisions
 
 The orchestrator decided where the settings live, what a template touches, and that hiding a detail

@@ -1360,6 +1360,17 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'the labels': 'les labels',
   'the priority': 'la priorité',
   'the milestone': 'le jalon',
+  // FRU-745: the status of arrival of a Linear place.
+  'When an issue arrives': 'Quand un ticket arrive',
+  'Status of arrival': 'Statut d’arrivée',
+  'The default of {tool}': 'L’état par défaut de {tool}',
+  'A status removed from the team': 'Un statut retiré de l’équipe',
+  'A status of another stage moves the note at once: a note that arrives in « Todo » is « To do », and leaves the new notes.':
+    'Un statut d’une autre étape déplace la note tout de suite : une note qui arrive dans « Todo » est « À faire », et quitte les nouvelles notes.',
+  'The statuses of {tool} did not load. The status of arrival stays as it is.':
+    'Les statuts de {tool} ne se sont pas chargés. Le statut d’arrivée reste tel quel.',
+  'This status is no longer in the team. Choose another, then save.':
+    'Ce statut n’est plus dans l’équipe. Choisissez-en un autre, puis enregistrez.',
   // FRU-744: the template and the details of a place, in the words of `design/destination-settings/`.
   'The selector and the tag': 'Le sélecteur et la balise',
   'The component and its file, when the build gives them': 'Le composant et son fichier, quand le build les donne',

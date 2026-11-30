@@ -41,13 +41,18 @@ function wanted(filter: unknown): string[] {
  * another workspace would then find a team to write to, and the test would see the note there.
  */
 function linearOf(organisations: Record<string, string>) {
-  const issues = new Map<string, { teamId: string; description: string; title?: string }[]>(
+  const issues = new Map<string, { teamId: string; description: string; title?: string; stateId?: string }[]>(
     Object.values(organisations).map((name) => [name, []]),
   );
   mockMethod(globalThis, 'fetch', async (_url: unknown, init: { body: string; headers: Record<string, string> }) => {
     const organisation = organisations[init.headers.Authorization ?? ''];
     if (organisation === undefined) return Response.json({ errors: [{ message: 'no' }] }, { status: 401 });
-    const kept = issues.get(organisation) as { teamId: string; description: string; title?: string }[];
+    const kept = issues.get(organisation) as {
+      teamId: string;
+      description: string;
+      title?: string;
+      stateId?: string;
+    }[];
     const { query, variables } = JSON.parse(init.body) as { query: string; variables: Record<string, unknown> };
     const operation = /Fruitback\w+/.exec(query)?.[0];
 
@@ -93,8 +98,19 @@ function linearOf(organisations: Record<string, string>) {
       return Response.json({ data: { issueLabelCreate: { issueLabel: { id: `label_${name}`, name } } } });
     }
     if (operation === 'FruitbackCreateIssue') {
-      const input = variables.input as { teamId: string; description: string; title?: string };
-      kept.push({ teamId: input.teamId, description: input.description, title: input.title });
+      const input = variables.input as { teamId: string; description: string; title?: string; stateId?: string };
+      // FRU-745: a state the team does not have is refused as Linear refuses it, an INPUT_ERROR.
+      if (input.stateId !== undefined && !['state_todo', 'state_triage'].includes(input.stateId)) {
+        return Response.json({
+          errors: [{ message: 'Entity not found: WorkflowState', extensions: { code: 'INPUT_ERROR' } }],
+        });
+      }
+      kept.push({
+        teamId: input.teamId,
+        description: input.description,
+        title: input.title,
+        ...(input.stateId === undefined ? {} : { stateId: input.stateId }),
+      });
       const identifier = `${organisation.toUpperCase()}-${kept.length}`;
 
       return Response.json({
@@ -476,7 +492,7 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const path = (connector: string) => `${acme.base}/connectors/${connector}/settings`;
 
     for (const [connector, capabilities] of [
-      [acme.connector, ['replies', 'template', 'details']],
+      [acme.connector, ['replies', 'state', 'template', 'details']],
       [rest.id, []],
       [slack.id, ['template', 'details']],
     ] as const) {
@@ -488,7 +504,7 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const kinds = ((await listed.json()) as { connectors: { kind: string; capabilities: string[] }[] }).connectors;
     // Two connectors made in the same millisecond come in either order: compared by kind.
     assert.deepEqual(Object.fromEntries(kinds.map((each) => [each.kind, each.capabilities])), {
-      linear: ['replies', 'template', 'details'],
+      linear: ['replies', 'state', 'template', 'details'],
       rest: [],
       slack: ['template', 'details'],
     });
@@ -508,9 +524,10 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
       body: { details: { viewport: false } },
     });
     assert.deepEqual(await address.json(), { error: 'setting-not-taken', setting: 'details' });
-    const state = await call(env, 'POST', path(acme.connector), {
+    // Slack has no status to arrive in (FRU-745 gives one to Linear only).
+    const state = await call(env, 'POST', path(slack.id), {
       token: acme.token,
-      body: { places: { team_design: { state: 'state_todo' } } },
+      body: { places: { channel: { state: 'state_todo' } } },
     });
     assert.deepEqual(await state.json(), { error: 'setting-not-taken', setting: 'state' });
     assert.deepEqual((await acme.accounts.sealedKey(slack.id))?.settings, DEFAULT_CONNECTOR_SETTINGS);
@@ -624,6 +641,77 @@ describe('the template and the details of a destination (FRU-744)', () => {
       ['The price wraps.'],
       'the block is read back',
     );
+  });
+});
+
+describe('the status a note arrives in, at a Linear place (FRU-745)', () => {
+  it('keeps a state of the team of the place, and refuses one Linear does not list for it', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const save = (body: unknown) =>
+      call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, { token: acme.token, body });
+
+    // A state of another team, and one that does not exist: refused, and nothing is kept.
+    for (const state of ['state_other', 'state_gone']) {
+      const refused = await save({ place: 'team_design', places: { team_design: { state } } });
+      assert.equal(refused.status, 400, state);
+      assert.deepEqual(await refused.json(), { error: 'unknown-state', state });
+    }
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings, DEFAULT_CONNECTOR_SETTINGS);
+
+    const kept = await save({ place: 'team_design', places: { team_design: { state: 'state_triage' } } });
+    assert.equal(kept.status, 200, await kept.clone().text());
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings.places, {
+      team_design: { state: 'state_triage' },
+    });
+  });
+
+  it('creates the issue in the state chosen for its place', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const saved = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+      token: acme.token,
+      body: { place: 'team_design', places: { team_design: { state: 'state_triage' } } },
+    });
+    assert.equal(saved.status, 200);
+
+    assert.equal((await acme.write('Arrives in triage.')).status, 201);
+    assert.equal(linear.get('acme')?.at(-1)?.stateId, 'state_triage');
+  });
+
+  it('creates the issue in the default state when the state was removed, and says « Action required »', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    // The state was chosen while it existed, then removed from the team in Linear.
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector, {
+      places: { team_design: { state: 'state_removed' } },
+    });
+
+    assert.equal((await acme.write('One.')).status, 201, 'the note is not lost for a setting');
+    assert.equal((await acme.write('Two.')).status, 201);
+    const issues = linear.get('acme') ?? [];
+    assert.deepEqual(
+      issues.map((issue) => issue.stateId),
+      [undefined, undefined],
+      'both arrived in the default state of the team',
+    );
+    const refused = (await acme.accounts.sealedKey(acme.connector))?.settings.refused;
+    assert.deepEqual(
+      { ...refused?.team_design, since: undefined },
+      { setting: 'state', cause: 'Entity not found: WorkflowState', since: undefined, count: 2 },
+    );
+    assert.deepEqual((await acme.read()).map(([, text]) => text).sort(), ['One.', 'Two.']);
+
+    // A save from the panel of the place ends it.
+    const seen = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+      token: acme.token,
+      body: { place: 'team_design', places: { team_design: { state: 'state_todo' } } },
+    });
+    assert.equal(seen.status, 200);
+    assert.equal((await acme.accounts.sealedKey(acme.connector))?.settings.refused, undefined);
   });
 });
 

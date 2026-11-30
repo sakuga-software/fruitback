@@ -427,6 +427,21 @@ export async function handleConnectors(
 
     const read = readSettingsPatch(await readJsonObject(request), kept.kind);
     if ('error' in read) return json(400, read, headers);
+    // FRU-745: the state of a Linear place is one of the states of its team, read from Linear now: the
+    // list the console offers is the list the worker accepts.
+    const asked = Object.entries(read.patch.places ?? {}).flatMap(([place, settings]) =>
+      settings?.state === undefined ? [] : [{ team: place.split('/')[0] as string, state: settings.state }],
+    );
+    if (kept.kind === 'linear' && asked.length > 0) {
+      if (context.secretsKey === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+      const states = await askLinear(context, id, kept.sealed, (authorization) =>
+        listLinearStates(authorization, [...new Set(asked.map((each) => each.team))]),
+      );
+      const unknown = asked.find(
+        (each) => !states.some((state) => state.id === each.state && state.teamId === each.team),
+      );
+      if (unknown !== undefined) return json(400, { error: 'unknown-state', state: unknown.state }, headers);
+    }
     const set = await context.accounts.setConnectorSettings(workspaceId as string, id, read.patch);
     if (set === 'not-found') return json(404, { error: 'not-found' }, headers);
     if (set === 'too-many-places') return json(400, { error: 'too-many-places' }, headers);
