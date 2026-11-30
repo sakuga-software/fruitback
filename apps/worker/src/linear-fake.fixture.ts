@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * A fake Linear that keeps what it receives, for the bench of the extension (FRU-426).
  *
@@ -13,6 +14,11 @@ export const LINEAR_FAKE_GRAPHQL = 'https://api.linear.app/graphql';
 /** The address `fileUpload` gives for the bytes. It is https, because `linear.ts` refuses another scheme. */
 export const LINEAR_FAKE_STORAGE = 'https://storage.linear.fake';
 export const LINEAR_FAKE_TEAM = 'team_bench';
+/** The organization of the fake: the callback of an OAuth connection refuses a viewer with no id. */
+export const LINEAR_FAKE_ORGANIZATION = 'org_bench';
+/** The routes of the OAuth of Linear that the worker calls (FRU-752): `linear-oauth.ts`. */
+export const LINEAR_FAKE_TOKEN = 'https://api.linear.app/oauth/token';
+export const LINEAR_FAKE_REVOKE = 'https://api.linear.app/oauth/revoke';
 
 export type FakeFile = { uploadUrl: string; assetUrl: string; name: string; type: string; size: number };
 export type FakePut = { url: string; type: string; bytes: number; sha256: string };
@@ -46,6 +52,12 @@ export type LinearFake = {
   /** The answer of the fake, or `undefined` for a request that is not for Linear. */
   answer(url: string, init: RequestInit | undefined): Promise<Response> | undefined;
   received(): TrackerReceived;
+  /**
+   * A code of the consent (FRU-752), as Linear gives one after « Authorize »: bound to the PKCE
+   * `challenge` of the authorize address. The token route takes it once, with the verifier of that
+   * challenge only.
+   */
+  consent(challenge: string): string;
 };
 
 export function createLinearFake(): LinearFake {
@@ -54,6 +66,11 @@ export function createLinearFake(): LinearFake {
   const puts: FakePut[] = [];
   const attachments: FakeAttachment[] = [];
   const labels = new Map<string, string>();
+  let granted = 0;
+  /** The codes of the consent that wait for their exchange, with their PKCE challenge: each is good once. */
+  const codes = new Map<string, string>();
+  /** The refresh tokens that still work: each is good once, then replaced, as in Linear. */
+  const refreshTokens = new Set<string>();
 
   const graphql = (query: string, variables: Record<string, unknown>): unknown => {
     const operation = /Fruitback\w+/.exec(query)?.[0] ?? 'unknown';
@@ -139,7 +156,7 @@ export function createLinearFake(): LinearFake {
         return { attachmentCreate: { success: true } };
       }
       case 'FruitbackViewer':
-        return { viewer: { name: 'Bench' }, organization: { name: 'Bench' } };
+        return { viewer: { name: 'Bench' }, organization: { id: LINEAR_FAKE_ORGANIZATION, name: 'Bench' } };
       case 'FruitbackTeams':
       case 'FruitbackPlaces': {
         // A search, or the ids of the places of a site (FRU-501), as Linear filters them.
@@ -177,6 +194,38 @@ export function createLinearFake(): LinearFake {
 
         return Promise.resolve(Response.json(body));
       }
+      if (url === LINEAR_FAKE_TOKEN && init?.method === 'POST') {
+        // A code that the consent gave, once and with the verifier of its challenge, or a refresh token
+        // that the fake issued and nobody used, gives a new pair of tokens, as Linear answers.
+        const form = new URLSearchParams(String(init.body));
+        const grant = form.get('grant_type');
+        const code = form.get('code') ?? '';
+        const refresh = form.get('refresh_token') ?? '';
+        const proved =
+          codes.get(code) !== undefined &&
+          createHash('sha256')
+            .update(form.get('code_verifier') ?? '')
+            .digest('base64url') === codes.get(code);
+        const usable =
+          (grant === 'authorization_code' && proved) || (grant === 'refresh_token' && refreshTokens.has(refresh));
+        if (!usable) return Promise.resolve(Response.json({ error: 'invalid_grant' }, { status: 400 }));
+        codes.delete(code);
+        refreshTokens.delete(refresh);
+        granted += 1;
+        refreshTokens.add(`lin_refresh_fake_${granted}`);
+
+        return Promise.resolve(
+          Response.json({
+            access_token: `lin_oauth_fake_${granted}`,
+            refresh_token: `lin_refresh_fake_${granted}`,
+            token_type: 'Bearer',
+            expires_in: 86_399,
+            scope: 'read,write',
+          }),
+        );
+      }
+      if (url === LINEAR_FAKE_REVOKE && init?.method === 'POST')
+        return Promise.resolve(new Response(null, { status: 200 }));
       if (url.startsWith(`${LINEAR_FAKE_STORAGE}/put/`) && init?.method === 'PUT') {
         return (async () => {
           const bytes = new Uint8Array(await new Response(init.body).arrayBuffer());
@@ -191,6 +240,12 @@ export function createLinearFake(): LinearFake {
       return undefined;
     },
     received: () => ({ issues: [...issues], uploads: [...uploads], puts: [...puts], attachments: [...attachments] }),
+    consent: (challenge) => {
+      const code = `lin_code_fake_${codes.size + granted + 1}`;
+      codes.set(code, challenge);
+
+      return code;
+    },
   };
 }
 
