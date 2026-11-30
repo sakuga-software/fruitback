@@ -2099,6 +2099,14 @@ the rules; `docs/privacy.md` says what is sent.
   readers in the same moment count one (test:`answers the first date of a way and the first note of
   a site once, and nothing for a site gone (FRU-755)`). A visitor that sends the `Origin` of a site
   can make the step `widget_first_seen` of that site come early, once: it says nothing of anyone.
+- The banner of the cookies (FRU-758) shows only when the worker answers `GET /analytics`: test:`a
+  worker that answers no /analytics, as a self-hosted one, draws no banner and no « Cookie settings »`.
+  The console asks that route with no cookie (`credentials: 'omit'`), so its open CORS gives a page
+  nothing of a session. Its answer, `fruitback_consent`, is a cookie of the first party that holds a
+  word and a day, and no identifier: test:`refusing writes fruitback_consent=denied and nothing else,
+  and no request goes to PostHog`. A page of another site can neither read it nor write it; a page
+  of `.fruitback.com` can, and the answer is a preference, not a right. The landing and the console
+  write it in one format (`consent-landing.test.ts`).
 
 ### The other addresses of an account (FRU-450)
 

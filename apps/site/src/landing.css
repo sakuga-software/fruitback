@@ -1092,6 +1092,40 @@ h3 {
   @apply m-0;
 }
 
+/*
+  The banner of the cookies of Fruitback Cloud (FRU-758), drawn by docs/assets/consent.js. A region at
+  the foot of the window, not a dialog: the page stays usable. « Refuse » and « Accept » are the same
+  button (.button-outline), in two equal columns.
+*/
+.consent {
+  @apply fixed inset-x-4 bottom-4 z-50 grid gap-3 max-w-160 mx-auto p-4 border border-site-line rounded-[16px] bg-site-surface text-site-body text-[14px] shadow-landing-frame;
+}
+
+.consent h2 {
+  @apply m-0 text-site-ink text-[16px];
+}
+
+.consent p {
+  @apply m-0;
+}
+
+.consent a {
+  @apply text-site-ink underline;
+}
+
+.consent-choices {
+  @apply grid grid-cols-2 gap-2;
+}
+
+/* « Cookie settings » in the foot: a button, drawn as the links beside it. */
+.foot-cols .foot-link {
+  @apply p-0 border-0 bg-transparent text-site-body text-[14px] font-[inherit] cursor-pointer;
+}
+
+.foot-cols .foot-link:hover {
+  @apply text-site-ink underline;
+}
+
 @media (max-width: 560px) {
   .section {
     @apply py-18 px-0;

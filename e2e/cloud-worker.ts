@@ -18,6 +18,8 @@ export type Worker = {
   /** Each message the worker was asked to send, with its address, in order. */
   mail(): Promise<{ to: string; subject: string; text: string }[]>;
   received(): Promise<Received[]>;
+  /** Each event the PostHog of the process took (FRU-755), in order. Empty without `posthog`. */
+  posthog(): Promise<{ event: string; distinct_id: string; properties: Record<string, unknown> }[]>;
   /** What the worker writes in its log for its first administrator when it starts (FRU-221). */
   firstAdminLines(email: string): Promise<string[]>;
   /**
@@ -31,8 +33,15 @@ export type Worker = {
 
 type Started = { child: ChildProcess; port: string };
 
+/**
+ * `mail: false`: no e-mail. `index`: the index of the notes. `posthog` (FRU-758): the funnel of the
+ * Cloud is on, and sends to a PostHog of the process: `GET /analytics` answers, and the console draws
+ * its banner of the cookies. Without it, `/analytics` answers `404`, as on a self-hosted worker.
+ */
+type WorkerOptions = { mail?: boolean; index?: boolean; posthog?: boolean };
+
 /** Spawns the process of a worker of the Cloud, and answers when it listens. */
-function spawnWorker(options: { mail?: boolean; index?: boolean }): Promise<Started> {
+function spawnWorker(options: WorkerOptions): Promise<Started> {
   const child: ChildProcess = spawn(process.execPath, ['src/cloud-worker.fixture.ts'], {
     // Relative to the root of the repository, where Playwright runs: a spec has no `import.meta.url`.
     cwd: 'apps/worker',
@@ -68,7 +77,7 @@ function spawnWorker(options: { mail?: boolean; index?: boolean }): Promise<Star
  */
 const spares = new Map<string, Promise<Started>>();
 
-function spareOf(options: { mail?: boolean; index?: boolean }): Promise<Started> {
+function spareOf(options: WorkerOptions): Promise<Started> {
   const started = spawnWorker(options);
   // A spare that fails is reported to the test that takes it, not as an unhandled rejection.
   started.catch(() => {});
@@ -83,7 +92,7 @@ function spareOf(options: { mail?: boolean; index?: boolean }): Promise<Started>
  * The time the test waits for the process is added to its timeout: the timeout is for the steps of
  * the test, not for the start of its worker. With a spare that is ready, that time is about 0.
  */
-export async function cloudWorker(options: { mail?: boolean; index?: boolean } = {}): Promise<Worker> {
+export async function cloudWorker(options: WorkerOptions = {}): Promise<Worker> {
   const key = JSON.stringify(options);
   const spare = spares.get(key);
   spares.delete(key);
@@ -111,6 +120,7 @@ export async function cloudWorker(options: { mail?: boolean; index?: boolean } =
     sent: async () => (await read<{ text: string }[]>('/__test/sent')).map((each) => each.text),
     mail: () => read<{ to: string; subject: string; text: string }[]>('/__test/sent'),
     received: () => read<Received[]>('/__test/received'),
+    posthog: () => read('/__test/posthog'),
     firstAdminLines: (email) => read<string[]>(`/__test/first-admin?email=${encodeURIComponent(email)}`),
     crowd: async (workspace, members, invitations) => {
       const asked = new URLSearchParams({ workspace, members: String(members), invitations: String(invitations) });

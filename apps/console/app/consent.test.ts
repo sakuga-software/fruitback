@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  CONSENT_DAYS,
+  analyticsTarget,
+  consentCookie,
+  cookieDomainOf,
+  followConsent,
+  forgetAnalyticsTarget,
+  readConsent,
+} from './consent.ts';
+
+/** The answer of the console to the banner of the funnel of the Cloud (FRU-758). */
+
+const NOW = new Date('2026-11-30T10:00:00.000Z');
+const CLOUD = { hostname: 'app.fruitback.com', protocol: 'https:' };
+
+describe('the cookie of the answer (FRU-758)', () => {
+  it('holds the answer and the day, for 180 days, on .fruitback.com on the Cloud', () => {
+    assert.equal(
+      consentCookie('denied', NOW, CLOUD),
+      `fruitback_consent=denied.2026-11-30; Max-Age=${CONSENT_DAYS * 86_400}; Path=/; SameSite=Lax; Domain=.fruitback.com; Secure`,
+    );
+    assert.equal(CONSENT_DAYS * 86_400, 15_552_000);
+  });
+
+  it('is shared by the landing, the setup and the console, and by no other site', () => {
+    for (const host of ['fruitback.com', 'app.fruitback.com', 'www.fruitback.com']) {
+      assert.equal(cookieDomainOf(host), '.fruitback.com', host);
+    }
+    for (const host of ['localhost', 'console.acme.dev', 'fruitback.com.acme.dev', 'notfruitback.com']) {
+      assert.equal(cookieDomainOf(host), undefined, host);
+    }
+    assert.equal(
+      consentCookie('granted', NOW, { hostname: 'localhost', protocol: 'http:' }),
+      `fruitback_consent=granted.2026-11-30; Max-Age=15552000; Path=/; SameSite=Lax`,
+    );
+  });
+
+  it('reads the answer among other cookies, and nothing from a value it does not know', () => {
+    assert.deepEqual(readConsent('a=1; fruitback_consent=granted.2026-11-30; b=2'), {
+      consent: 'granted',
+      day: '2026-11-30',
+    });
+    assert.deepEqual(readConsent('fruitback_consent=denied.2026-01-02'), { consent: 'denied', day: '2026-01-02' });
+    for (const cookies of [
+      '',
+      'fruitback_consent=yes.2026-11-30',
+      'fruitback_consent=granted',
+      'fruitback_consent=granted.30-11-2026',
+      'other_fruitback_consent=granted.2026-11-30',
+    ]) {
+      assert.equal(readConsent(cookies), undefined, cookies);
+    }
+  });
+});
+
+describe('whether the console asks (FRU-758)', () => {
+  it('asks when /analytics answers its target, with no cookie, once per page', async () => {
+    forgetAnalyticsTarget();
+    const calls: [string, RequestInit | undefined][] = [];
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      calls.push([url, init]);
+
+      return new Response('{"key":"phc_test","host":"https://eu.i.posthog.com"}');
+    }) as typeof fetch;
+    assert.deepEqual(await analyticsTarget(fetcher), { key: 'phc_test', host: 'https://eu.i.posthog.com' });
+    assert.deepEqual(await analyticsTarget(fetcher), { key: 'phc_test', host: 'https://eu.i.posthog.com' });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0]?.[0] ?? '', /\/analytics$/);
+    assert.equal(calls[0]?.[1]?.credentials, 'omit');
+  });
+
+  it('does not ask on a 404, an error, no answer or a body it does not read', async () => {
+    for (const fetcher of [
+      async () => new Response('{"error":"not-found"}', { status: 404 }),
+      async () => new Response('{"key":1}'),
+      async () => new Response('not json'),
+      async () => {
+        throw new TypeError('fetch failed');
+      },
+    ]) {
+      forgetAnalyticsTarget();
+      assert.equal(await analyticsTarget(fetcher as typeof fetch), undefined);
+    }
+  });
+});
+
+describe('the answer written on the account (FRU-758)', () => {
+  it('sends the answer of this browser when the account holds another one, and nothing else', () => {
+    const sent: string[] = [];
+    const save = async (consent: string) => {
+      sent.push(consent);
+
+      return true;
+    };
+    const granted = { consent: 'granted', day: '2026-11-30' } as const;
+    followConsent({}, save, granted);
+    followConsent({ analyticsConsent: 'denied' }, save, granted);
+    followConsent({ analyticsConsent: 'granted' }, save, granted);
+    followConsent({ analyticsConsent: 'granted' }, save, undefined);
+    assert.deepEqual(sent, ['granted', 'granted']);
+  });
+});

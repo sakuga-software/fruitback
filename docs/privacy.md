@@ -639,6 +639,22 @@ What the worker sends, from its own address, after it answered the request:
 - The key of the project of PostHog is public: `GET /analytics` gives it to a browser of the Cloud,
   and answers `404` elsewhere. No build of the console or of the landing carries it.
 
+#### The banner, and the cookie of the answer (FRU-758)
+
+- The landing, the setup and the console of the Cloud ask first, in a banner: what is measured, by
+  whom (PostHog, EU region), and a link to this page. « Refuse » and « Accept » are two buttons of
+  the same size and weight, side by side. A self-hosted console shows no banner: its worker answers
+  `404` to `GET /analytics`.
+- The answer is kept in one cookie of Fruitback, `fruitback_consent`, on `.fruitback.com`, so that
+  the landing, the setup and the console share it. It holds `granted` or `denied` and the day of the
+  answer (`granted.2026-11-30`), and no identifier. It lasts 180 days; the banner then asks again.
+  It is the one cookie written before an answer, and it is written by the answer itself.
+- A person signed in to the console also has their answer written on their account (above), so that
+  the worker knows it. The cookie of the browser wins: when it holds another answer than the account,
+  the console writes it on the account.
+- « Cookie settings », in the foot of the landing and in « My account », opens the banner again.
+- Nothing of PostHog runs in the browser before « Accept »: no script, no cookie, no event.
+
 ### What the extension declares to Firefox (FRU-333)
 
 Firefox asks a new extension to declare what it sends out of the browser, and shows that list when
