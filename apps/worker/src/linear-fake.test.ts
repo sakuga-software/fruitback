@@ -90,7 +90,7 @@ describe('the fake Linear of the bench (FRU-426)', () => {
       { grant_type: 'authorization_code', code: 'a-code', code_verifier: 'a-verifier' },
       { grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_1' },
       { grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_9' },
-    ]) {
+    ] as Record<string, string>[]) {
       assert.equal((await token(again))?.status, 400, JSON.stringify(again));
     }
     const rotated = await token({ grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_2' });
