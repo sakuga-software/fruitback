@@ -109,6 +109,8 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
   /** The account said to PostHog, once its `$identify` left; and the one on its way. */
   let identified: string | undefined;
   let identifying: string | undefined;
+  /** Bumped by `forget`: the answer of a send that began before it is of an id that is gone (#cc17c3). */
+  let generation = 0;
 
   /** The id of this browser, made at the first step after « Accept ». */
   const idOfBrowser = (): string => {
@@ -151,16 +153,19 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
       if (identified === account || identifying === account || !seams.granted()) return Promise.resolve();
       const anonymous = idOfBrowser();
       identifying = account;
+      const asked = generation;
 
       // Known only once `$identify` left (#7de365): a send that did not happen is tried at the next
       // `/console/me` or « Accept ».
       return post('$identify', () => account, { $anon_distinct_id: anonymous }).then((sent) => {
+        if (asked !== generation) return;
         if (identifying === account) identifying = undefined;
         if (sent) identified = account;
       });
     },
     /** « Refuse », now or later: the id goes, and nothing more is sent. */
     forget(): void {
+      generation += 1;
       identified = undefined;
       identifying = undefined;
       if (readFunnelId(seams.cookies.read()) !== undefined)
