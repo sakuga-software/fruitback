@@ -662,8 +662,9 @@ What the worker sends, from its own address, after it answered the request:
   answer (`granted.2026-11-30`), and no identifier. It lasts 180 days; the banner then asks again.
   It is the one cookie written before an answer, and it is written by the answer itself.
 - A person signed in to the console also has their answer written on their account (above), so that
-  the worker knows it. The cookie of the browser wins: when it holds another answer than the account,
-  the console writes it on the account.
+  the worker knows it. A click on the banner writes the account; an
+  answer given on the landing before the sign-in fills an account that holds none, and never writes
+  over an answer the account holds, which may be newer (a refusal given in another browser).
 - « Cookie settings », in the foot of the landing and in « My account », opens the banner again.
 - Nothing of PostHog runs in the browser before « Accept »: no script, no cookie, no event.
 

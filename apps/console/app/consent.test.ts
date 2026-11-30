@@ -71,6 +71,18 @@ describe('whether the console asks (FRU-758)', () => {
     assert.equal(calls[0]?.[1]?.credentials, 'omit');
   });
 
+  it('cancels the body of a refusal, so that the request does not stay open in the browser', async () => {
+    forgetAnalyticsTarget();
+    let cancelled = false;
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+    });
+    assert.equal(await analyticsTarget((async () => new Response(body, { status: 404 })) as typeof fetch), undefined);
+    assert.equal(cancelled, true, 'the body of the 404 was left open');
+  });
+
   it('does not ask on a 404, an error, no answer or a body it does not read', async () => {
     for (const fetcher of [
       async () => new Response('{"error":"not-found"}', { status: 404 }),
@@ -87,7 +99,7 @@ describe('whether the console asks (FRU-758)', () => {
 });
 
 describe('the answer written on the account (FRU-758)', () => {
-  it('sends the answer of this browser when the account holds another one, and nothing else', () => {
+  it('sends the answer of this browser to an account that holds none, and never over an answer of the account', () => {
     const sent: string[] = [];
     const save = async (consent: string) => {
       sent.push(consent);
@@ -99,6 +111,7 @@ describe('the answer written on the account (FRU-758)', () => {
     followConsent({ analyticsConsent: 'denied' }, save, granted);
     followConsent({ analyticsConsent: 'granted' }, save, granted);
     followConsent({ analyticsConsent: 'granted' }, save, undefined);
-    assert.deepEqual(sent, ['granted', 'granted']);
+    // A refusal given in another browser is newer than this cookie: it stays (#e91c8d).
+    assert.deepEqual(sent, ['granted']);
   });
 });

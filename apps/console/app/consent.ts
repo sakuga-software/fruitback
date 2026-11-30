@@ -12,7 +12,7 @@ import { API } from './transport.ts';
  *   180 days: the banner then asks again. It is the one cookie written before the consent, and it
  *   holds no identifier.
  * - **A signed-in person's answer is written on their account too** (`POST /console/me/analytics-consent`,
- *   FRU-755), so that the worker knows it. The cookie of this browser wins over the account.
+ *   FRU-755), so that the worker knows it. A click writes it; the cookie fills an account with no answer.
  * - Nothing of PostHog runs before « Accept »: no script, no cookie, no event (FRU-756 loads it).
  *
  * `docs/assets/consent.js` writes the same cookie on the landing: `consent-landing.test.ts` holds the
@@ -107,7 +107,13 @@ let asked: Promise<Target | undefined> | undefined;
 export function analyticsTarget(fetcher: typeof fetch = fetch): Promise<Target | undefined> {
   asked ??= fetcher(`${API}/analytics`, { credentials: 'omit' })
     .then(async (answer) => {
-      if (!answer.ok) return undefined;
+      // A body that is not read keeps the request open in Chromium: a page never reaches « network
+      // idle », and the warm-up of the e2e waited 90 s for it (#1028). The body of a refusal is cancelled.
+      if (!answer.ok) {
+        await answer.body?.cancel();
+
+        return undefined;
+      }
       const body = (await answer.json()) as { key?: unknown; host?: unknown };
 
       return typeof body.key === 'string' && typeof body.host === 'string'
@@ -125,15 +131,16 @@ export function forgetAnalyticsTarget(): void {
 }
 
 /**
- * The answer of this browser, written on the account of `GET /console/me` when it holds another one
- * (FRU-758): an answer given on the landing, before the sign-in, or in another tab. With no answer in
- * this browser, nothing is written: the banner asks.
+ * The answer of this browser, written on the account of `GET /console/me` when the account holds none
+ * yet (FRU-758): an answer given on the landing, before the sign-in. An account that holds an answer
+ * keeps it: it may be newer than this cookie (a refusal given in another browser), and only a click on
+ * the banner writes over it. With no answer in this browser, nothing is written: the banner asks.
  */
 export function followConsent(
   account: { analyticsConsent?: unknown },
   save: (consent: Consent) => Promise<boolean>,
   answer: Answer | undefined = consentOfBrowser(),
 ): void {
-  if (answer === undefined || account.analyticsConsent === answer.consent) return;
+  if (answer === undefined || account.analyticsConsent !== undefined) return;
   void save(answer.consent);
 }
