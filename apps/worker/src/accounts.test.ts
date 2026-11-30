@@ -81,6 +81,7 @@ describe('the words people paste', () => {
       holdVisitorNotes: false,
       keepNoteVersions: false,
       deletedNotesKeepDays: 30 as const,
+      visitorOthers: { edit: 'never' as const, delete: 'never' as const, status: 'never' as const },
       visitorIdentity: 'browser' as const,
     };
     assert.deepEqual(clientOf({ ...site, visibility: 'members', writers: 'anyone' }), {
@@ -109,6 +110,7 @@ describe('the words people paste', () => {
       holdVisitorNotes: false,
       keepNoteVersions: false,
       deletedNotesKeepDays: 30 as const,
+      visitorOthers: { edit: 'never' as const, delete: 'never' as const, status: 'never' as const },
       visitorIdentity: 'browser' as const,
     };
     const table = (['members', 'everyone'] as const).flatMap((visibility) =>
@@ -140,6 +142,7 @@ describe('the words people paste', () => {
       holdVisitorNotes: false,
       keepNoteVersions: false,
       deletedNotesKeepDays: 30 as const,
+      visitorOthers: { edit: 'never' as const, delete: 'never' as const, status: 'never' as const },
       visitorIdentity: 'browser' as const,
     };
     const open = clientOf({ ...site, writers: 'anyone', visitorEdit: 'while-open', visitorDelete: 'never' });
@@ -163,6 +166,7 @@ describe('the words people paste', () => {
       holdVisitorNotes: false,
       keepNoteVersions: false,
       deletedNotesKeepDays: 30 as const,
+      visitorOthers: { edit: 'never' as const, delete: 'never' as const, status: 'never' as const },
       visitorIdentity: 'browser' as const,
     };
     assert.equal(clientOf({ ...site, writers: 'anyone', visitorNotesPerHour: 10 }).visitorNotesPerHour, 10);
@@ -185,6 +189,7 @@ describe('the words people paste', () => {
       visitorNotesPerHour: 10 as const,
       keepNoteVersions: false,
       deletedNotesKeepDays: 30 as const,
+      visitorOthers: { edit: 'never' as const, delete: 'never' as const, status: 'never' as const },
       visitorIdentity: 'browser' as const,
     };
     assert.equal(clientOf({ ...site, writers: 'anyone', holdVisitorNotes: true }).holdVisitorNotes, true);
@@ -206,6 +211,7 @@ describe('the words people paste', () => {
       holdVisitorNotes: false,
       keepNoteVersions: false,
       deletedNotesKeepDays: 30 as const,
+      visitorOthers: { edit: 'never' as const, delete: 'never' as const, status: 'never' as const },
       identityKey: 'v1.sealed',
     };
     const signed = clientOf({ ...site, writers: 'anyone', visitorIdentity: 'signed' });
@@ -234,6 +240,7 @@ describe('the words people paste', () => {
       visitorNotesPerHour: 10 as const,
       holdVisitorNotes: false,
       deletedNotesKeepDays: 30 as const,
+      visitorOthers: { edit: 'never' as const, delete: 'never' as const, status: 'never' as const },
       visitorIdentity: 'browser' as const,
     };
     assert.equal(clientOf({ ...site, writers: 'anyone', keepNoteVersions: true }).keepNoteVersions, true);

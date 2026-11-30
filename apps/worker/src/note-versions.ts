@@ -7,6 +7,13 @@
  *   the text **before** the edit. The text after it is the note's, or the next version's.
  * - `delete`: the author withdraws their note, or deletes it as a visitor (`POST
  *   /feedback/<id>/withdraw`). The version holds the text the note had then.
+ * - `status` (FRU-707): a visitor puts the note of another visitor in another status (`POST
+ *   /feedback/<id>/status`). The version holds the text the note had then, and `status`, the status of
+ *   before as `own:<key>`.
+ *
+ * FRU-707: an action of a visitor on the note of **another** visitor writes its version on every site,
+ * whatever `keepNoteVersions` says: it is how a member sees it and undoes it (« Put this text back »,
+ * the status of before, « Restore » of a deleted note).
  *
  * - **Who reads them**: a role that sees the tracker (member, admin, owner), on the page of the note in
  *   the console (`GET …/notes/<note>`). A guest reads none, and a visitor none: the widget only tells a
@@ -19,13 +26,15 @@
  *   the change does not happen (`forget`). A store of versions that does not answer is a store that
  *   does not answer: `502`, and nothing changes.
  */
-export type NoteVersionKind = 'edit' | 'delete';
+export type NoteVersionKind = 'edit' | 'delete' | 'status';
 
 export type NoteVersion = {
   id: string;
   kind: NoteVersionKind;
-  /** An edit: the text before it. A deletion: the text the note had then. */
+  /** An edit: the text before it. A deletion, a status: the text the note had then. */
   text: string;
+  /** A status (FRU-707): the status of before, as `own:<key>`. Absent for the other kinds. */
+  status?: string;
   /**
    * Who did it. A member by their account, and the name and the role it has now while it is still a
    * member of the workspace, as `ListedNote.author` names one. A visitor by nothing more.
