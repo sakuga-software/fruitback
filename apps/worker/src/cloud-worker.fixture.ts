@@ -24,7 +24,8 @@ import { createPostgresConnectStore, createPostgresSessionStore } from './sessio
  * is ES modules. The spec starts this file, and hands it each request the console sends to the
  * address of the worker. `/__test/sent` and `/__test/received` answer what a test reads: the mail,
  * and the requests. `/__test/crowd` fills a workspace with members and invitations (FRU-496).
- * `/__test/tracker` answers what the fake Linear received, with the option `linear` (FRU-752). It
+ * `/__test/tracker` answers what the fake Linear received, with the option `linear` (FRU-752), and
+ * `/__test/linear-consent?challenge=` the code that its consent gives for that PKCE challenge. It
  * imports nothing of vitest.
  */
 export async function cloudWorker(options: {
@@ -96,6 +97,8 @@ export async function cloudWorker(options: {
     received,
     /** What the fake Linear received: the issues above all. Empty without the option `linear`. */
     tracker: () => linear?.received() ?? { issues: [], uploads: [], puts: [], attachments: [] },
+    /** The code of a consent at the fake Linear, for the PKCE `challenge` of the authorize address. */
+    consent: (challenge: string): string | undefined => linear?.consent(challenge),
     handle(request: Request): Promise<Response> {
       received.push({
         method: request.method,
@@ -182,6 +185,15 @@ if (process.argv[1] === import.meta.filename) {
         Number(asked.get('invitations') ?? 0),
       );
       outgoing.writeHead(204).end();
+
+      return;
+    }
+    if (path.startsWith('/__test/linear-consent?')) {
+      const challenge = new URL(path, 'http://test.invalid').searchParams.get('challenge') ?? '';
+      const code = worker.consent(challenge);
+      outgoing
+        .writeHead(code === undefined ? 404 : 200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ code }));
 
       return;
     }

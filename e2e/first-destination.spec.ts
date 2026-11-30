@@ -159,8 +159,15 @@ async function consentOfLinear(context: BrowserContext, worker: Worker): Promise
     async (route) => {
       const asked = new URL(route.request().url());
       if (asked.origin !== 'https://linear.app' || asked.pathname !== '/oauth/authorize') return route.abort();
+      // The code that Linear gives after « Authorize », bound to the PKCE challenge of this address: the
+      // fake Linear takes it once, with the verifier of the worker only.
+      const challenge = asked.searchParams.get('code_challenge') ?? '';
+      const consented = await fetch(
+        `${worker.origin}/__test/linear-consent?challenge=${encodeURIComponent(challenge)}`,
+      );
+      const { code } = (await consented.json()) as { code: string };
       const back = new URL(asked.searchParams.get('redirect_uri') ?? '');
-      back.searchParams.set('code', 'a-code-of-the-test');
+      back.searchParams.set('code', code);
       back.searchParams.set('state', asked.searchParams.get('state') ?? '');
       await route.fulfill({
         contentType: 'text/html',

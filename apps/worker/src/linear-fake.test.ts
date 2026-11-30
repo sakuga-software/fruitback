@@ -67,7 +67,19 @@ describe('the fake Linear of the bench (FRU-426)', () => {
     const token = (form: Record<string, string>) =>
       fake.answer(LINEAR_FAKE_TOKEN, { method: 'POST', body: new URLSearchParams(form).toString() });
 
-    const granted = await token({ grant_type: 'authorization_code', code: 'a-code', code_verifier: 'a-verifier' });
+    const challenge = createHash('sha256').update('a-verifier').digest('base64url');
+    const code = fake.consent(challenge);
+    // The control: a code the consent never gave, and the code with another verifier.
+    for (const wrong of [
+      { grant_type: 'authorization_code', code: 'a-code-of-nobody', code_verifier: 'a-verifier' },
+      { grant_type: 'authorization_code', code, code_verifier: 'another-verifier' },
+      { grant_type: 'authorization_code', code },
+    ] as Record<string, string>[]) {
+      const refused = await token(wrong);
+      assert.equal(refused?.status, 400, JSON.stringify(wrong));
+      assert.deepEqual(await refused?.json(), { error: 'invalid_grant' });
+    }
+    const granted = await token({ grant_type: 'authorization_code', code, code_verifier: 'a-verifier' });
     assert.equal(granted?.status, 200);
     assert.deepEqual(await granted?.json(), {
       access_token: 'lin_oauth_fake_1',
@@ -81,13 +93,10 @@ describe('the fake Linear of the bench (FRU-426)', () => {
       ((await refreshed?.json()) as { access_token?: string } | undefined)?.access_token,
       'lin_oauth_fake_2',
     );
-    // The control: a code with no verifier of PKCE, as Linear answers it.
-    const refused = await token({ grant_type: 'authorization_code', code: 'a-code' });
-    assert.equal(refused?.status, 400);
-    assert.deepEqual(await refused?.json(), { error: 'invalid_grant' });
+    assert.equal((await fake.answer(LINEAR_FAKE_REVOKE, { method: 'POST', body: '' }))?.status, 200);
     // A code, and a refresh token, work once; a refresh token the fake never issued works never.
     for (const again of [
-      { grant_type: 'authorization_code', code: 'a-code', code_verifier: 'a-verifier' },
+      { grant_type: 'authorization_code', code, code_verifier: 'a-verifier' },
       { grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_1' },
       { grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_9' },
     ] as Record<string, string>[]) {
@@ -98,7 +107,6 @@ describe('the fake Linear of the bench (FRU-426)', () => {
       ((await rotated?.json()) as { refresh_token?: string } | undefined)?.refresh_token,
       'lin_refresh_fake_3',
     );
-    assert.equal((await fake.answer(LINEAR_FAKE_REVOKE, { method: 'POST', body: '' }))?.status, 200);
 
     const viewer = await fake.answer(LINEAR_FAKE_GRAPHQL, {
       method: 'POST',
