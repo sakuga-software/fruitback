@@ -616,6 +616,45 @@ describe('what Cursor answers (FRU-596)', () => {
     );
   });
 
+  it('drops the keys of a call given up after its last attempt, and logs a drop that fails, never the key (review)', async () => {
+    const { world, fake, panel, write, runKeyOf } = await acme();
+    await write('sd_last');
+    // The last attempt of the list: nothing is tried after it.
+    await rowsOf(world.database, `UPDATE deliveries SET attempts = ${RETRY_AFTER_SECONDS.length}`);
+    fake.next.status = 503;
+    fake.next.body = JSON.stringify({ error: { code: 'upstream_error', message: 'Maybe' } });
+    const at = soon();
+    await deliverPending(world.env, fake.send, () => at, world.accounts);
+    assert.equal((await panel()).deliveries[0]?.nextAt, undefined, 'the call is given up');
+    assert.deepEqual(await rowsOf(world.database, 'SELECT id FROM agent_run_keys'), [], 'its key goes');
+
+    // The same, with a store that refuses the drop: the call is still given up, the log says it, and
+    // the key ends at its hour, when the pass drops it.
+    await write('sd_last_unkept');
+    await rowsOf(
+      world.database,
+      `UPDATE deliveries SET attempts = ${RETRY_AFTER_SECONDS.length} WHERE next_at IS NOT NULL`,
+    );
+    const failing = new Proxy(world.accounts, {
+      get: (target, key) =>
+        key === 'dropRunKeysOf' ? () => Promise.reject(new Error('the database is gone')) : Reflect.get(target, key),
+    });
+    const said: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => void said.push(args.map(String).join(' ')));
+    await deliverPending(world.env, fake.send, () => at, failing);
+    vi.restoreAllMocks();
+    const given = (await panel()).deliveries.find((each) => each.lastStatus === 503);
+    assert.equal(given?.nextAt, undefined);
+    assert.ok(
+      said.some((line) => line.includes('the keys of a Cursor call were not dropped')),
+      said.join('\n'),
+    );
+    assert.ok(!said.join('\n').includes(runKeyOf(1)), 'the log holds the key');
+    assert.equal((await rowsOf(world.database, 'SELECT id FROM agent_run_keys')).length, 1);
+    await deliverPending(world.env, fake.send, () => at + RUN_KEY_MS + 1, world.accounts);
+    assert.deepEqual(await rowsOf(world.database, 'SELECT id FROM agent_run_keys'), [], 'the pass drops it at its end');
+  });
+
   it('keeps the key of a 503, which may have started the run, until its end', async () => {
     const { world, deliver, panel, write, fake } = await acme();
     fake.next.status = 503;

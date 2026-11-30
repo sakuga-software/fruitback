@@ -380,6 +380,13 @@ export async function deliverDue({
    * in an error kept on the delivery, not in the log. Only its digest is written.
    */
   const attemptCursor = async (delivery: DueDelivery, sealed: string, workspace: string): Promise<boolean> => {
+    // A key that cannot be dropped still ends at its hour, and the pass drops it then (`dropRunKeys`):
+    // the log says it, with the call and never the key (review of #1037).
+    const unkept = (): number => {
+      console.error('[fruitback] the keys of a Cursor call were not dropped: they end at their hour', delivery.id);
+
+      return 0;
+    };
     const target = openCursor(sealed, secretsKey);
     const call = routineCallOf(delivery.body);
     const mcp = publicUrl === undefined ? undefined : `${publicUrl.replace(/\/+$/, '')}/mcp`;
@@ -428,7 +435,7 @@ export async function deliverDue({
         error = 'The key of this run could not be kept';
       } else if ((await resolveRunKey(accounts, runKey, now())) === undefined) {
         // The key would open nothing: its member left the workspace, or no longer reads the site.
-        await accounts.dropRunKey(id).catch(() => false);
+        await accounts.dropRunKey(id).catch(unkept);
         error = 'The person who connected Cursor no longer reads this site: connect Cursor again';
         final = true;
       } else {
@@ -454,9 +461,7 @@ export async function deliverDue({
     const conflict = status === 409;
     if (status !== undefined && ((status >= 200 && status < 300) || conflict)) {
       if (runKeyId !== undefined) {
-        await (conflict ? accounts.dropRunKey(runKeyId) : accounts.dropRunKeysOf(delivery.id, runKeyId)).catch(
-          () => false,
-        );
+        await (conflict ? accounts.dropRunKey(runKeyId) : accounts.dropRunKeysOf(delivery.id, runKeyId)).catch(unkept);
       }
       const url = conflict ? agentPageOf(agentId) : agentUrlOf(answer);
       // WARNING: the agent started. As for a routine, a page that cannot be kept is said in the log
@@ -486,7 +491,7 @@ export async function deliverDue({
     // attempt left, and 400 sends the same body each time: the call is given up. 429 and 5xx are tried
     // again, and keep the key until its end: a 503 may have started the run (the documentation says so).
     if (runKeyId !== undefined && status !== undefined && status >= 400 && status < 500) {
-      await accounts.dropRunKey(runKeyId).catch(() => false);
+      await accounts.dropRunKey(runKeyId).catch(unkept);
     }
     const refused = status === 401 || status === 403 || status === 400;
     if (status === 401) {
@@ -501,7 +506,7 @@ export async function deliverDue({
     const wait = refused || final ? undefined : RETRY_AFTER_SECONDS[delivery.attempts];
     // A call given up started no agent for Fruitback: the keys of all its attempts go now, those of
     // the attempts that had no answer included (review of #1037).
-    if (wait === undefined) await accounts.dropRunKeysOf(delivery.id).catch(() => 0);
+    if (wait === undefined) await accounts.dropRunKeysOf(delivery.id).catch(unkept);
     await accounts.settleDelivery(delivery.id, {
       delivered: false,
       attempts: delivery.attempts,

@@ -3616,7 +3616,9 @@ Cursor offers no OAuth for its API: the key is held as the token of a routine is
 - Each key names the call that made it. The attempt that starts the agent drops the keys of the
   attempts before it (none of them started it, or Cursor would answer `409`), and a call given up
   drops the keys of all its attempts. After a `409` the keys of the attempts with no answer stay to
-  their end: the worker cannot tell which one the run holds. test:`drops the keys of the attempts before one that started the agent, and of every attempt of a call given up (review)`.
+  their end: the worker cannot tell which one the run holds. A drop that fails is said in the log (the
+  call, never the key), and the key ends at its hour. test:`drops the keys of the attempts before one that started the agent, and of every attempt of a call given up (review)`,
+  test:`drops the keys of a call given up after its last attempt, and logs a drop that fails, never the key (review)`.
 - A worker with no public address calls nothing: no agent could reach `/mcp`.
   test:`calls nothing from a worker with no public address: no agent could reach /mcp`.
 - The answer is read up to 16 KiB, and only `agent.url` is kept, if it is an `https` address of
