@@ -534,10 +534,14 @@ describe('the GitLab connector against a fake GitLab (FRU-623)', async () => {
     );
     assert.equal(JSON.parse(unsent?.body ?? '{}').assignee_ids, undefined);
     assert.deepEqual(refusals.at(-1), ['42', 'assignee', 'not-a-number is not the id of a GitLab user']);
+    // Past 2^53 a JSON number is another number: such an id is not sent either.
+    await store.create(note, client('42'), placed('9007199254740993'));
+    assert.equal(posts(), before + 2);
+    assert.deepEqual(refusals.at(-1), ['42', 'assignee', '9007199254740993 is not the id of a GitLab user']);
 
     // An input GitLab refuses: the same issue again without the assignee.
     await store.create(note, client('42'), placed('404404'));
-    assert.equal(gitlab.issues.get(42)?.length, count + 3, 'one more issue, unassigned');
+    assert.equal(gitlab.issues.get(42)?.length, count + 4, 'one more issue, unassigned');
     assert.deepEqual(refusals.at(-1), ['42', 'assignee', 'GitLab responded 400']);
   });
 
@@ -902,5 +906,36 @@ describe('a GitLab connector through the routes of the console (FRU-623)', async
     gitlab.refuse(undefined);
     assert.equal(revoked.status, 502);
     assert.equal(await attention(), 'key-refused');
+  });
+
+  it('lists the members of a project a site sends to, keeps one, and answers 502 for a project it lost (review of #1030)', async () => {
+    const world = await setup();
+    const made = await connect(world, { url: INSTANCE, token: TOKEN });
+    const { id } = (await made.json()) as { id: string };
+    await world.env.accounts.setDestinations(world.workspace.id, world.site.id, [
+      { connector: id, teamId: '42' },
+      { connector: id, teamId: '77' },
+    ]);
+    const people = (place: string) =>
+      callOn(world.env, 'GET', `${world.base}/connectors/${id}/people?place=${place}`, { token: world.token });
+    const save = (place: string, assignee: string) =>
+      callOn(world.env, 'POST', `${world.base}/connectors/${id}/settings`, {
+        token: world.token,
+        body: { place, places: { [place]: { assignee } } },
+      });
+
+    const listed = await people('42');
+    assert.equal(listed.status, 200, await listed.clone().text());
+    assert.deepEqual(
+      ((await listed.json()) as { people: { id: string }[] }).people.map((each) => each.id),
+      ['7', '8'],
+    );
+    assert.deepEqual(await (await save('42', '9')).json(), { error: 'unknown-assignee', assignee: '9' });
+    assert.equal((await save('42', '8')).status, 200);
+
+    // Project 77: the token does not reach it, GitLab answers 404.
+    assert.equal((await people('77')).status, 502);
+    assert.equal((await save('77', '7')).status, 502);
+    assert.deepEqual((await world.env.accounts.sealedKey(id))?.settings.places, { '42': { assignee: '8' } });
   });
 });
