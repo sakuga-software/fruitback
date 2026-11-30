@@ -119,6 +119,31 @@ describe('the answer written on the account (FRU-758)', () => {
     assert.deepEqual(sent, ['granted']);
   });
 
+  it('keeps a click pending while its write is on its way, so a /console/me in between sends it again (#a3c77e)', async () => {
+    const sent: string[] = [];
+    let answer = (_saved: boolean) => {};
+    const save = (consent: string) => {
+      sent.push(consent);
+
+      return new Promise<boolean>((resolve) => {
+        answer = resolve;
+      });
+    };
+    keepUnsavedClick('denied');
+    followConsent({ analyticsConsent: 'granted' }, save, { consent: 'denied', day: '2026-11-30' });
+    // A second /console/me while the first write is on its way: the click, not the cookie branch.
+    followConsent({ analyticsConsent: 'granted' }, save, { consent: 'denied', day: '2026-11-30' });
+    answer(false);
+    await new Promise((resolve) => setImmediate(resolve));
+    followConsent({ analyticsConsent: 'granted' }, save, { consent: 'denied', day: '2026-11-30' });
+    answer(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    // Once written, nothing more is sent.
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'denied', day: '2026-11-30' });
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'denied', day: '2026-11-30' });
+    assert.deepEqual(sent, ['denied', 'denied', 'denied']);
+  });
+
   it('keeps a click whose write failed for the next /console/me (#4f6c4b)', async () => {
     const sent: string[] = [];
     let up = false;

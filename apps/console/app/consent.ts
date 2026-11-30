@@ -162,15 +162,18 @@ export function followConsent(
 ): void {
   // A click of this page that no account heard yet is newer than any answer the account holds (finding 8e26a4 of Kentō).
   const click = unsaved;
-  unsaved = undefined;
   if (click !== undefined) {
-    // A write that fails keeps the click for the next `/console/me`, unless a newer click came since
-    // (finding 4f6c4b of Kentō).
-    if (account.analyticsConsent !== click) {
-      void save(click).then((saved) => {
-        if (!saved && unsaved === undefined) unsaved = click;
-      });
+    // The click stays pending until a write of it succeeds, or the account holds it: a write that
+    // fails, or a `/console/me` that comes during the write, sends it again (findings 4f6c4b and
+    // a3c77e of Kentō). A newer click replaces it.
+    if (account.analyticsConsent === click) {
+      unsaved = undefined;
+
+      return;
     }
+    void save(click).then((saved) => {
+      if (saved && unsaved === click) unsaved = undefined;
+    });
 
     return;
   }
