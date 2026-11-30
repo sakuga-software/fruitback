@@ -79,6 +79,11 @@ function boxesOf(details: ConnectorSettings['details']): DetailLine[] {
   return DETAIL_LINES.filter((line) => detailShown(details, line));
 }
 
+/** Whether two settings are the same, absent and `null` alike: the panel sends a change only. */
+function same(one: unknown, other: unknown): boolean {
+  return JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
+}
+
 /**
  * Why a field of the template is refused: the sentence in English, translated where it is shown, so
  * that it follows a change of language.
@@ -181,11 +186,15 @@ export function DestinationSettings({
       }
     }
     setSaving(true);
+    // Only what the person changed, with the place: a setting of the connector is shared, and a value
+    // read when the panel opened must not take back a change made elsewhere since (review of 1019).
+    const template = templateToKeep();
+    const kept = detailsToKeep();
     const body = {
       place: key,
-      ...(takes.includes('replies') ? { showComments } : {}),
-      ...(takes.includes('template') ? { template: templateToKeep() } : {}),
-      ...(takes.includes('details') ? { details: detailsToKeep() } : {}),
+      ...(takes.includes('replies') && showComments !== connector.settings.showComments ? { showComments } : {}),
+      ...(takes.includes('template') && !same(template, connector.settings.template) ? { template } : {}),
+      ...(takes.includes('details') && !same(kept, connector.settings.details) ? { details: kept } : {}),
     };
     // `call` answers a failure and does not reject: `UNREACHABLE` all the same if it ever does.
     const saved = await call<{ settings: ConnectorSettings }>(

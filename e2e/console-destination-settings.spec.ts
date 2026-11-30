@@ -185,6 +185,13 @@ test('an owner opens the settings of a Linear place, sees only what it takes, an
   await expect(drawer(page)).toBeHidden();
   expect(worker.saves).toEqual([]);
 
+  // A save that changes nothing sends the place alone: the shared switch is not written back.
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves).toEqual([{ place: 't1' }]);
+  worker.saves.length = 0;
+
   await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
   await expect(replies).toBeChecked();
   await toggleReplies(page);
@@ -295,7 +302,6 @@ test('an owner writes the template of the title and the description, sees the pr
   expect(worker.saves).toEqual([
     {
       place: 't1',
-      showComments: true,
       template: {
         title: '[{{site}}] {{note.first_line}}',
         description: '{{note}}\n\nComponent · {{component}}\nBy {{reporter}}',
