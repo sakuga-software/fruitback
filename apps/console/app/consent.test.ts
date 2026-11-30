@@ -8,8 +8,8 @@ import {
   cookieDomainOf,
   followConsent,
   forgetAnalyticsTarget,
-  keepUnsavedClick,
   readConsent,
+  sendClick,
 } from './consent.ts';
 
 /** The answer of the console to the banner of the funnel of the Cloud (FRU-758). */
@@ -109,12 +109,12 @@ describe('the answer written on the account (FRU-758)', () => {
       return true;
     };
     // The person clicked « Accept » on the setup, then signed in to an account that had refused.
-    keepUnsavedClick('granted');
+    sendClick('granted', false, save);
     followConsent({ analyticsConsent: 'denied' }, save, { consent: 'granted', day: '2026-11-30' });
     // Written once: the next /console/me finds the account as the click left it.
     followConsent({ analyticsConsent: 'granted' }, save, { consent: 'granted', day: '2026-11-30' });
     // A click that matches the account writes nothing.
-    keepUnsavedClick('denied');
+    sendClick('denied', false, save);
     followConsent({ analyticsConsent: 'denied' }, save, { consent: 'denied', day: '2026-11-30' });
     assert.deepEqual(sent, ['granted']);
   });
@@ -129,7 +129,7 @@ describe('the answer written on the account (FRU-758)', () => {
         answer = resolve;
       });
     };
-    keepUnsavedClick('denied');
+    sendClick('denied', false, save);
     followConsent({ analyticsConsent: 'granted' }, save, { consent: 'denied', day: '2026-11-30' });
     // A second /console/me while the first write is on its way: the click, not the cookie branch.
     followConsent({ analyticsConsent: 'granted' }, save, { consent: 'denied', day: '2026-11-30' });
@@ -152,7 +152,7 @@ describe('the answer written on the account (FRU-758)', () => {
 
       return up;
     };
-    keepUnsavedClick('granted');
+    sendClick('granted', false, save);
     followConsent({ analyticsConsent: 'denied' }, save, { consent: 'granted', day: '2026-11-30' });
     await new Promise((resolve) => setImmediate(resolve));
     up = true;
@@ -160,6 +160,45 @@ describe('the answer written on the account (FRU-758)', () => {
     await new Promise((resolve) => setImmediate(resolve));
     followConsent({ analyticsConsent: 'granted' }, save, { consent: 'granted', day: '2026-11-30' });
     assert.deepEqual(sent, ['granted', 'granted']);
+  });
+
+  it('lets a newer click of a signed-in person replace a pending click whose write failed (#7c8ad3)', async () => {
+    const sent: string[] = [];
+    let up = false;
+    const save = async (consent: string) => {
+      sent.push(consent);
+
+      return up;
+    };
+    // « Accept » before /console/me answered, and its write fails.
+    sendClick('granted', false, save);
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'granted', day: '2026-11-30' });
+    await new Promise((resolve) => setImmediate(resolve));
+    // Signed in now, the person opens the banner again and refuses.
+    up = true;
+    sendClick('denied', true, save);
+    await new Promise((resolve) => setImmediate(resolve));
+    // The next /console/me finds the refusal: the older « Accept » is not sent again.
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'denied', day: '2026-11-30' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(sent, ['granted', 'denied']);
+  });
+
+  it('keeps a click of a signed-in person whose write failed for the next /console/me', async () => {
+    const sent: string[] = [];
+    let up = false;
+    const save = async (consent: string) => {
+      sent.push(consent);
+
+      return up;
+    };
+    sendClick('denied', true, save);
+    await new Promise((resolve) => setImmediate(resolve));
+    up = true;
+    followConsent({ analyticsConsent: 'granted' }, save, { consent: 'denied', day: '2026-11-30' });
+    await new Promise((resolve) => setImmediate(resolve));
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'denied', day: '2026-11-30' });
+    assert.deepEqual(sent, ['denied', 'denied']);
   });
 
   it('writes one answer at a time, in the order asked, so the newer one is kept (#b382b6)', async () => {

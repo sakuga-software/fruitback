@@ -185,9 +185,15 @@ export function followConsent(
 let unsaved: Consent | undefined;
 
 /**
- * A click on the banner that no account heard: the person is not signed in yet, or `/console/me` did not
- * answer yet. The next `followConsent` writes it, even over an answer the account holds.
+ * A click on the banner. It stays pending until a write of it succeeds: the next `followConsent` writes
+ * it, even over an answer the account holds. With a signed-in person, it is also written now. A click
+ * always replaces an older pending click, so a stale click never writes over a newer answer (finding
+ * 7c8ad3 of Kentō).
  */
-export function keepUnsavedClick(consent: Consent): void {
+export function sendClick(consent: Consent, signedIn: boolean, save: (consent: Consent) => Promise<boolean>): void {
   unsaved = consent;
+  if (!signedIn) return;
+  void save(consent).then((saved) => {
+    if (saved && unsaved === consent) unsaved = undefined;
+  });
 }
