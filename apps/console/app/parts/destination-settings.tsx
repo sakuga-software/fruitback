@@ -61,7 +61,12 @@ export function DestinationSettings({
   async function save() {
     setSaving(true);
     setProblem(undefined);
-    const body = { place: key, ...(takes.includes('replies') ? { showComments } : {}) };
+    // Only what the person changed, with the place: a setting of the connector is shared, and a value
+    // read when the panel opened must not take back a change made elsewhere since (review of 1019).
+    const body = {
+      place: key,
+      ...(takes.includes('replies') && showComments !== connector.settings.showComments ? { showComments } : {}),
+    };
     // `call` answers a failure and does not reject: `UNREACHABLE` all the same if it ever does.
     const saved = await call<{ settings: ConnectorSettings }>(
       'POST',
