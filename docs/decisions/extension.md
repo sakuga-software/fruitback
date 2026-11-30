@@ -931,8 +931,18 @@ holds `http://127.0.0.1/*`; a page of `http://127.0.0.1` with no rule, the panel
   before the page acts (an `evaluate` carries a gesture, and spoiled a first measure): `sidePanel.open`
   from a message of a content script opens the panel after a click on the page, and is refused after
   a timer of the page. Google Chrome and Firefox are not measured here.
-- A site that embeds its own widget (team mode, not mounted by the extension) is not covered: its
-  widget does not know the extension, and `FruitbackExtensionApi` offers no way to the panel.
+- **A site that embeds its own widget gets the same button (FRU-757).** In team mode,
+  `FruitbackExtensionApi` carries `openSidebar`, the same function the extension gives the widget it
+  mounts, and the site passes it to `init` beside the transport (`docs/install.md`). The widget still
+  knows no extension: `openSidebar` is the seam. It is an optional field, as `captureVisible` is, so
+  `EXTENSION_API_VERSION` stays at 1, and a site that reads an older extension passes nothing and
+  keeps the list of the page.
+- **Same request, same guards, nothing new to the page.** The function posts `open-panel-request`,
+  so the gesture read in the isolated world, the gate of 2 s per tab and the 3 s after which the
+  widget opens its own list hold as they are. A script of the site could post that request before:
+  the global names it, and gives no more. `e2e/extension-site-panel.spec.ts` holds the three cases:
+  the panel opens in a click, the list opens when the browser refuses the panel or says nothing, and
+  a call from a timer of the page after the activation expired opens nothing.
 
 ## « All pages » of the widget it mounts (FRU-470)
 
