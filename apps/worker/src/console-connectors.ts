@@ -587,11 +587,15 @@ export async function handleConnectors(
     if (isPluginKind(kept.kind) && asked.length > 0) {
       if (context.secretsKey === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
       const places = await placesOf(context, workspaceId as string, id);
+      // Each team is read once, whatever the number of keys that name it (review of #1031, #9140cc).
+      const statesOfTeam = new Map<string, ReturnType<typeof arrivalStates>>();
       for (const [key, settings] of Object.entries(read.patch.places ?? {})) {
         if (settings?.state === undefined) continue;
         const team = places.get(key);
-        const states =
-          team === undefined ? [] : await arrivalStates(context, { id, kind: kept.kind, sealed: kept.sealed }, team);
+        if (team !== undefined && !statesOfTeam.has(team)) {
+          statesOfTeam.set(team, arrivalStates(context, { id, kind: kept.kind, sealed: kept.sealed }, team));
+        }
+        const states = team === undefined ? [] : await statesOfTeam.get(team);
         if (!states?.some((state) => state.id === settings.state)) {
           return json(400, { error: 'unknown-state', state: settings.state }, headers);
         }
