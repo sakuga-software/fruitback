@@ -1422,6 +1422,8 @@ export const FRENCH: Readonly<Record<string, string>> = {
   '{tool} has no label to offer.': '{tool} n’a aucun label à proposer.',
   Tags: 'Tags',
   'A label removed from the tool': 'Un label retiré de l’outil',
+  'A tag removed from the tool': 'Un tag retiré de l’outil',
+  'the tags': 'les tags',
   'Fruitback’s own tags stay beside them. {count} at most.': 'Les tags de Fruitback restent à côté. {count} au plus.',
   'Fruitback’s own labels stay beside them. {count} at most.':
     'Les labels de Fruitback restent à côté. {count} au plus.',

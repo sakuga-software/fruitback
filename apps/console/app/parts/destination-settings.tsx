@@ -107,6 +107,16 @@ const UNKNOWN_OPTION: Record<string, string> = {
   'unknown-milestone': msg('This milestone is no longer open. Choose another, then save.'),
 };
 
+/** What the setting a tool refused is called, in the words of that tool. */
+function refusedWords(setting: SettingRefusal['setting'], kind: Connector['kind']): string {
+  // Asana ranks a task in a section: what it refused is the section of arrival (FRU-746).
+  if (setting === 'state' && kind === 'asana') return msg('the section of arrival');
+  // FRU-749: ClickUp and Asana call their labels tags.
+  if (setting === 'labels' && TAGS.includes(kind)) return msg('the tags');
+
+  return REFUSED_SETTING[setting];
+}
+
 /** The settings of a place with no empty field: what the worker keeps. */
 function placeOf(settings: PlaceSettings): PlaceSettings {
   return Object.fromEntries(
@@ -380,12 +390,7 @@ export function DestinationSettings({
               <strong className="block">
                 {t('{tool} refused {setting}', {
                   tool,
-                  // Asana ranks a task in a section: what it refused is the section of arrival (FRU-746).
-                  setting: t(
-                    refusal.setting === 'state' && connector.kind === 'asana'
-                      ? msg('the section of arrival')
-                      : REFUSED_SETTING[refusal.setting],
-                  ),
+                  setting: t(refusedWords(refusal.setting, connector.kind)),
                 })}
               </strong>
               {refusal.cause}
@@ -481,7 +486,10 @@ export function DestinationSettings({
                             // A label kept and gone from the tool since: said, to be unticked.
                             ...labels
                               .filter((id) => loaded && !(options.labels ?? []).some((each) => each.id === id))
-                              .map((id) => ({ value: id, label: t('A label removed from the tool') })),
+                              .map((id) => ({
+                                value: id,
+                                label: tags ? t('A tag removed from the tool') : t('A label removed from the tool'),
+                              })),
                           ]}
                           hint={
                             tags
