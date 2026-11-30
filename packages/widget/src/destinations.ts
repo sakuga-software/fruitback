@@ -16,7 +16,7 @@ export type Destination = {
   label?: string;
   /** Whether a note to this place takes files (FRU-332), when the worker says it to this reader. */
   canAttach?: boolean;
-  /** FRU-750: the capture the composer joins by default for this place. Absent: the element. */
+  /** FRU-750: the capture the composer joins by default for this place; the element when absent. */
   capture?: CaptureDefault;
 };
 

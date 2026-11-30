@@ -2099,7 +2099,7 @@ type ReaderIdentity = {
   canWrite: boolean;
   /** FRU-332: `true` the worker takes files of this reader, `false` the note has no tracker. */
   canAttach?: boolean | undefined;
-  /** FRU-750: the capture the composer joins by default for the first place. Absent: the element. */
+  /** FRU-750: the capture the composer joins by default for the first place; the element when absent. */
   capture?: CaptureDefault | undefined;
 };
 
