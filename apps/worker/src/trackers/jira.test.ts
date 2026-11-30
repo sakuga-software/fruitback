@@ -686,3 +686,62 @@ describe('the status a Jira issue arrives in, set on its project (FRU-746)', () 
     assert.deepEqual(refused, []);
   });
 });
+
+describe('the labels and the priority of a Jira project (FRU-749)', () => {
+  function policyWith(settings: { labels?: string[]; priority?: string }) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { [PLACE]: settings },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('offers the labels of the site, less the labels of the read, and the priorities of the project', async () => {
+    const jira = fakeJira();
+    assert.deepEqual(await plugin.options?.(accessTo(jira), PLACE), {
+      labels: [
+        { id: 'bug', name: 'bug' },
+        { id: 'web', name: 'web' },
+      ],
+      priorities: [
+        { id: '1', name: 'Highest' },
+        { id: '3', name: 'Medium' },
+      ],
+    });
+  });
+
+  it('creates the issue with the labels of the place beside the labels of the read, and its priority', async () => {
+    const jira = fakeJira();
+    const { policy, refused } = policyWith({ labels: ['bug'], priority: '3' });
+    await plugin.store(accessTo(jira), { connector: 'con_1' }).create(note(), { teamId: PLACE }, policy);
+
+    const [issue] = jira.state.issues;
+    assert.deepEqual(issue?.labels, ['fruitback', 'fruitback:site_1', pageLabel(PAGE), 'bug']);
+    assert.deepEqual(issue?.fields.priority, { id: '3' });
+    assert.deepEqual(refused, []);
+  });
+
+  it('creates the issue again without a priority Jira refuses, keeps the labels, and says why', async () => {
+    const jira = fakeJira();
+    const { policy, refused } = policyWith({ labels: ['bug'], priority: '9' });
+    const created = await plugin
+      .store(accessTo(jira), { connector: 'con_1' })
+      .create(note(), { teamId: PLACE }, policy);
+
+    assert.equal(created.identifier, 'DES-1', 'one issue: the refused create made none');
+    assert.equal(jira.state.issues[0]?.fields.priority, undefined);
+    assert.deepEqual(jira.state.issues[0]?.labels, ['fruitback', 'fruitback:site_1', pageLabel(PAGE), 'bug']);
+    assert.deepEqual(refused, [
+      {
+        place: PLACE,
+        setting: 'priority',
+        cause: 'Jira responded 400: Specify the Priority (id or name) in the string format',
+      },
+    ]);
+  });
+});

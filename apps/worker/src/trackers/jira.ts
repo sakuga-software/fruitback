@@ -12,10 +12,15 @@ import {
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
 import {
-  type PlaceDefaults,
-  type TrackerPerson,
-  createWithSettings,
+  MAX_OPTIONS,
   MAX_PEOPLE,
+  type PlaceDefaults,
+  type PlaceOptions,
+  type TrackerOption,
+  type TrackerPerson,
+  askedSettings,
+  createWithSettings,
+  isReadLabel,
   placeDefaultsOf,
 } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
@@ -398,12 +403,16 @@ function createJiraStore(
         pageLabel(note.page.url),
       ];
       // FRU-748: the assignee of the place, an `accountId`. A person Jira refuses (`400`, its words in
-      // `errors.assignee`) leaves the issue unassigned, and the destination says so.
+      // `errors.assignee`) leaves the issue unassigned, and the destination says so. FRU-749: the labels
+      // and the priority of the place, the labels of the read beside them; a field Jira refuses creates
+      // the issue again without the last setting.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
-      const assignee = place?.settings.assignee;
+      const settings = place?.settings ?? {};
+      const assignee = settings.assignee;
+      const own = (settings.labels ?? []).filter((name) => !labels.includes(name));
       const created = z.object({ id: z.string(), key: z.string() }).safeParse(
         await createWithSettings(
-          assignee === undefined ? [] : ['assignee'],
+          askedSettings({ ...settings, labels: own }, ['assignee', 'labels', 'priority']),
           (kept) =>
             jira(access, `/ex/jira/${site.id}/rest/api/3/issue`, {
               method: 'POST',
@@ -414,9 +423,10 @@ function createJiraStore(
                   issuetype: { id: issueType },
                   summary: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
                   description: buildAdfDescription(note, policy.locale, policy.issueText),
-                  labels,
+                  labels: kept.includes('labels') ? [...labels, ...own] : labels,
                   // « Create issue » of the REST API v3 names the person by `id`, the `accountId`.
                   ...(kept.includes('assignee') ? { assignee: { id: assignee } } : {}),
+                  ...(kept.includes('priority') ? { priority: { id: settings.priority } } : {}),
                 },
               }),
             }),
@@ -534,6 +544,56 @@ function createJiraStore(
 
       return [...seen.values()];
     },
+  };
+}
+
+const labelPageSchema = z.object({ values: z.array(z.string()), isLast: z.boolean().optional() });
+const priorityPageSchema = z.object({
+  values: z.array(z.object({ id: z.string(), name: z.string() })),
+  isLast: z.boolean().optional(),
+});
+
+/** The most labels or priorities a page of Jira gives. */
+const OPTIONS_PAGE_SIZE = 1_000;
+
+/**
+ * What a Jira project offers (FRU-749): the labels of its site (Jira keeps them for the whole site, as
+ * strings) less the labels of the read, and the priorities of the project by id, as `priority` of an
+ * issue takes them (`GET /label`, `GET /priority/search?projectId=`, read on 2026-11-30).
+ */
+async function optionsOf(access: TrackerAccess, place: string): Promise<PlaceOptions> {
+  const { site, project } = await placeOf(access, place);
+  async function pages<T extends z.ZodTypeAny>(
+    path: string,
+    schema: T,
+    read: (page: z.infer<T>) => TrackerOption[],
+  ): Promise<TrackerOption[]> {
+    const options: TrackerOption[] = [];
+    for (let at = 0; options.length < MAX_OPTIONS;) {
+      const joiner = path.includes('?') ? '&' : '?';
+      const answer = schema.safeParse(
+        await jira(
+          access,
+          `/ex/jira/${site.id}/rest/api/3/${path}${joiner}startAt=${at}&maxResults=${OPTIONS_PAGE_SIZE}`,
+        ),
+      );
+      if (!answer.success) throw new StoreError('Jira returned no list');
+      const page = answer.data as { values: unknown[]; isLast?: boolean };
+      options.push(...read(answer.data));
+      at += page.values.length;
+      if (page.isLast !== false || page.values.length === 0) break;
+    }
+
+    return options.slice(0, MAX_OPTIONS);
+  }
+
+  return {
+    labels: await pages('label', labelPageSchema, (page) =>
+      page.values.filter((name) => !isReadLabel(name)).map((name) => ({ id: name, name })),
+    ),
+    priorities: await pages(`priority/search?projectId=${project}`, priorityPageSchema, (page) =>
+      page.values.map(({ id, name }) => ({ id, name })),
+    ),
   };
 }
 
@@ -684,6 +744,8 @@ export const plugin: TrackerPlugin = {
     return { places, ...(next === undefined ? {} : { next }) };
   },
   readPlace: (value) => (typeof value === 'string' && PLACE.test(value) ? value : undefined),
+  // FRU-749: the labels of the site and the priorities of the project.
+  options: (access, place) => optionsOf(access, place),
   async placeName(access, place) {
     let answer: unknown;
     try {

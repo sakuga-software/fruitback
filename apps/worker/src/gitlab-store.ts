@@ -24,7 +24,7 @@ import {
   type Http,
   gitlabCall,
 } from './gitlab-api.ts';
-import { createWithSettings, placeDefaultsOf } from './destination-settings.ts';
+import { askedSettings, createWithSettings, placeDefaultsOf } from './destination-settings.ts';
 import { type CreatedWithFiles, type NoteIssueQuery, type NoteStore, StoreError, type TrackerState } from './store.ts';
 
 /**
@@ -74,6 +74,9 @@ const createdSchema = z.object({
   id: z.number(),
   iid: z.number(),
   web_url: z.string().min(1),
+  // FRU-749: the labels and the milestone GitLab set. It can leave out one it does not take, and answer `201`.
+  labels: z.array(z.string()).optional(),
+  milestone: z.object({ id: z.number() }).nullable().optional(),
   // FRU-747: who GitLab assigned. It can leave out a user it does not take, and answer `201`.
   assignees: z
     .array(z.object({ id: z.number() }))
@@ -269,10 +272,13 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
       const uploaded = await upload(project, files);
       const labels = buildIssueLabels(note).map(githubLabelName);
       const description = buildIssueDescription(note, { ...policy.issueText, locale: policy.locale });
-      // FRU-747: the assignee of the place, the id of a GitLab user. An input GitLab refuses (`400`,
-      // `422`) creates the issue again without it, and the destination says so.
+      // FRU-747: the assignee of the place, the id of a GitLab user. FRU-749: its labels, beside the
+      // labels of the read, and its milestone. An input GitLab refuses creates the issue again without
+      // the last setting, and the destination says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
-      const kept = place?.settings.assignee;
+      const settings = place?.settings ?? {};
+      const own = (settings.labels ?? []).filter((name) => !labels.includes(name));
+      const kept = settings.assignee;
       // The id of a GitLab user is a number. Any other value is no person GitLab knows: it is not sent,
       // and the place says so (review of #1030).
       const assignee = kept !== undefined && isGitlabUserId(kept) ? kept : undefined;
@@ -280,10 +286,12 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
         await place?.refused('assignee', `${kept} is not the id of a GitLab user`);
       }
       let sent = false;
+      let asked: readonly string[] = [];
       const created = createdSchema.safeParse(
         await createWithSettings(
-          assignee === undefined ? [] : ['assignee'],
+          askedSettings({ ...settings, assignee, labels: own }, ['assignee', 'labels', 'milestone']),
           (kept) => {
+            asked = kept;
             sent = kept.includes('assignee');
 
             return call(project, '/issues', {
@@ -294,15 +302,19 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
                   uploaded.length === 0
                     ? description
                     : `${description}\n\n${FILES_HEADING}\n\n${uploaded.join('\n\n')}\n`,
-                labels: labels.join(','),
+                labels: (kept.includes('labels') ? [...labels, ...own] : labels).join(','),
                 ...(sent ? { assignee_ids: [Number(assignee)] } : {}),
+                ...(kept.includes('milestone') ? { milestone_id: Number(settings.milestone) } : {}),
               },
             });
           },
+          // A milestone GitLab does not find can be a `404`, which reads as the project's. The same issue
+          // with no setting tells them apart: a project that is gone refuses it too.
           (error) =>
-            error instanceof GitlabResponseError &&
-            !error.rateLimited &&
-            (error.status === 400 || error.status === 422),
+            error instanceof GitlabProjectRefused ||
+            (error instanceof GitlabResponseError &&
+              !error.rateLimited &&
+              (error.status === 400 || error.status === 422)),
           place?.refused,
         ),
       );
@@ -313,6 +325,17 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
         await place?.refused('assignee', `GitLab did not assign the user ${assignee}`);
       }
       if (!created.success) throw new StoreError('GitLab returned no issue');
+      // GitLab leaves out a milestone it does not take, and a label a Guest sets: the place says it. A
+      // milestone in the answer is set, whatever id it carries (a group milestone): only `null` is a drop
+      // (review of #1034, #ea83f4).
+      if (asked.includes('milestone') && created.data.milestone === null) {
+        await place?.refused('milestone', `GitLab did not set the milestone ${settings.milestone}`);
+      }
+      const set = (created.data.labels ?? []).map((name) => name.toLowerCase());
+      const dropped = asked.includes('labels') ? own.filter((name) => !set.includes(name.toLowerCase())) : [];
+      if (created.data.labels !== undefined && dropped.length > 0) {
+        await place?.refused('labels', `GitLab did not set ${dropped.join(', ')}`);
+      }
       const answer: CreatedWithFiles = {
         id: String(created.data.id),
         identifier: `#${created.data.iid}`,

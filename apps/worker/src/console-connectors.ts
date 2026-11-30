@@ -14,6 +14,7 @@ import {
 import {
   CAPABILITIES,
   type DestinationSetting,
+  type PlaceOptions,
   type TrackerPerson,
   placeKey,
   readSettingsPatch,
@@ -24,6 +25,7 @@ import {
   GithubInstallationGone,
   type ListedRepositories,
   listGithubAssignees,
+  listGithubOptions,
   openInstallation,
   readGithubRepository,
 } from './github-connector.ts';
@@ -33,6 +35,7 @@ import {
   LinearKeyRefused,
   MAX_TEAM_SEARCH,
   listLinearMembers,
+  listLinearOptions,
   listLinearStates,
   readLinearTeams,
   readLinearViewer,
@@ -240,12 +243,73 @@ async function sentPlace(
   workspace: string,
   connector: string,
   key: string,
-): Promise<{ teamId: string } | undefined> {
+): Promise<{ teamId: string; projectId?: string } | undefined> {
   for (const site of await accounts.sites(workspace)) {
     for (const place of site.destinations) {
       if (place.connector !== connector || place.teamId === undefined) continue;
-      if (placeKey(place.teamId, place.projectId) === key) return { teamId: place.teamId };
+      if (placeKey(place.teamId, place.projectId) !== key) continue;
+      // FRU-749: the project too, for the milestones of a Linear place.
+      return { teamId: place.teamId, ...(place.projectId === undefined ? {} : { projectId: place.projectId }) };
     }
+  }
+
+  return undefined;
+}
+
+/**
+ * What a place offers for its labels, its priority and its milestone, read from the tracker now
+ * (FRU-749): Linear (the labels of its team, the priorities, the milestones of its project), GitHub
+ * (the labels and the open milestones of the repository), and what the plugin of another kind lists.
+ * `undefined`: this worker cannot ask.
+ */
+async function optionsOf(
+  context: ConsoleApiContext,
+  connector: string,
+  kept: { kind: Connector['kind']; sealed: string },
+  place: { teamId: string; projectId?: string },
+): Promise<PlaceOptions | undefined> {
+  if (context.secretsKey === undefined) return undefined;
+  if (kept.kind === 'linear') {
+    return askLinear(context, connector, kept.sealed, (authorization) =>
+      listLinearOptions(authorization, place.teamId, place.projectId),
+    );
+  }
+  if (kept.kind === 'github') {
+    if (context.githubApp === undefined) return undefined;
+    try {
+      return await listGithubOptions(
+        context.githubApp,
+        openInstallation(kept.sealed, context.secretsKey),
+        place.teamId,
+      );
+    } catch (error) {
+      // A repository the installation no longer covers makes the connector need attention, as a note does.
+      const moment = context.now;
+      await noteConnectorCall(context.accounts, connector, error, moment === undefined ? undefined : () => moment);
+      throw error;
+    }
+  }
+  const plugin = pluginOf(kept.kind);
+  const options = plugin?.options;
+  if (plugin === undefined || options === undefined) return undefined;
+  const access = accessOf(context, plugin, connector, kept.sealed);
+
+  return askPlugin(context, connector, () => readOf(plugin, () => options.call(plugin, access, place.teamId)));
+}
+
+/** FRU-749: the first label, priority or milestone of `settings` that `options` does not list, as a refusal. */
+function unknownOption(
+  settings: { labels?: readonly string[]; priority?: string; milestone?: string },
+  options: PlaceOptions,
+): { error: string; [field: string]: string } | undefined {
+  const has = (list: PlaceOptions['labels'], id: string) => (list ?? []).some((each) => each.id === id);
+  const label = settings.labels?.find((id) => !has(options.labels, id));
+  if (label !== undefined) return { error: 'unknown-label', label };
+  if (settings.priority !== undefined && !has(options.priorities, settings.priority)) {
+    return { error: 'unknown-priority', priority: settings.priority };
+  }
+  if (settings.milestone !== undefined && !has(options.milestones, settings.milestone)) {
+    return { error: 'unknown-milestone', milestone: settings.milestone };
   }
 
   return undefined;
@@ -605,6 +669,19 @@ export async function handleConnectors(
         return json(400, { error: 'unknown-assignee', assignee }, headers);
       }
     }
+    // FRU-749: the labels, the priority and the milestone of a place are among what the tracker lists
+    // for it now, as the panel offers them. A place no site of the workspace sends to offers nothing.
+    for (const [key, settings] of Object.entries(read.patch.places ?? {})) {
+      if (settings === null) continue;
+      if ((settings.labels?.length ?? 0) === 0 && settings.priority === undefined && settings.milestone === undefined) {
+        continue;
+      }
+      const sent = await sentPlace(context.accounts, workspaceId as string, id, key);
+      const options = sent === undefined ? {} : await optionsOf(context, id, kept, sent);
+      if (options === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+      const unknown = unknownOption(settings, options);
+      if (unknown !== undefined) return json(400, unknown, headers);
+    }
     const set = await context.accounts.setConnectorSettings(workspaceId as string, id, read.patch);
     if (set === 'not-found') return json(404, { error: 'not-found' }, headers);
     if (set === 'too-many-places') return json(400, { error: 'too-many-places' }, headers);
@@ -632,6 +709,42 @@ export async function handleConnectors(
     if (people === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
 
     return json(200, { people }, headers);
+  }
+
+  // FRU-749: the labels, the priorities and the milestones of one place of a connector: the lists the
+  // panel offers are the lists the worker accepts on save.
+  const optionsPath = /^\/connectors\/([A-Za-z0-9_-]+)\/options$/.exec(rest);
+  if (optionsPath !== null) {
+    const id = optionsPath[1] as string;
+    if (request.method !== 'GET') return json(405, { error: 'method-not-allowed' }, headers);
+    if (!allowed('manage-workspace')) return forbidden();
+    const kept = await context.accounts.sealedKey(id);
+    // A connector of another workspace answers like one that does not exist, and so does one whose
+    // kind takes none of the three.
+    const takes = kept === undefined ? [] : CAPABILITIES[kept.kind];
+    if (
+      kept === undefined ||
+      kept.workspaceId !== workspaceId ||
+      !takes.some((setting) => setting === 'labels' || setting === 'priority' || setting === 'milestone')
+    ) {
+      return json(404, { error: 'not-found' }, headers);
+    }
+    const key = new URL(request.url).searchParams.get('place') ?? '';
+    const sent = key === '' ? undefined : await sentPlace(context.accounts, workspaceId as string, id, key);
+    if (sent === undefined) return json(404, { error: 'not-found' }, headers);
+    const options = await optionsOf(context, id, kept, sent);
+    if (options === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+
+    // Only the lists of what the kind takes: a Linear place with no project has no milestone to offer.
+    return json(
+      200,
+      {
+        ...(takes.includes('labels') ? { labels: options.labels ?? [] } : {}),
+        ...(takes.includes('priority') ? { priorities: options.priorities ?? [] } : {}),
+        ...(takes.includes('milestone') ? { milestones: options.milestones ?? [] } : {}),
+      },
+      headers,
+    );
   }
 
   const tuned = /^\/connectors\/([A-Za-z0-9_-]+)\/states$/.exec(rest);
