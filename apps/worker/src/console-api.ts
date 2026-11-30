@@ -21,6 +21,7 @@ import type { TrackerApps } from './trackers/oauth.ts';
 import type { Http } from './trackers/plugin.ts';
 import { accessOf, askPlugin, readOf } from './trackers/routes.ts';
 import { readJsonObject } from './bounded-body.ts';
+import { type TaskDefaults, readTaskDefaultsBody } from './task-fields.ts';
 import { readAppearanceChoice } from './appearance.ts';
 import { type Funnel, readAnalyticsConsent } from './analytics.ts';
 import {
@@ -265,6 +266,13 @@ function identityKeyState(site: Site, keeps: boolean): IdentityKeyState {
   if (!keeps) return 'unavailable';
 
   return site.identityKey === undefined ? 'none' : 'set';
+}
+
+/** The defaults of a task as the console reads them and sends them back: the status `own:<key>`. */
+function taskDefaultsView(defaults: TaskDefaults): Record<string, unknown> {
+  const { status, ...rest } = defaults;
+
+  return status === undefined ? rest : { status: `own:${status}`, ...rest };
 }
 
 /** A key of a site (FRU-706): 32 random bytes in base64url, 43 characters, as a secret of HS256 takes it. */
@@ -1203,6 +1211,45 @@ export async function handleConsoleApi(
     const removed = await context.accounts.removeSite(workspaceId as string, removal[1] as string);
 
     return removed ? new Response(null, { status: 204, headers }) : json(404, { error: 'not-found' }, headers);
+  }
+
+  // FRU-751: what a task arrives with when a note of the site stays in Fruitback: its status, its
+  // assignee, its priority and its labels. A setting of the site, since Fruitback is not a connector.
+  // `gone`: the saved defaults that no longer exist, which a note then arrives without.
+  const taskDefaults = /^\/sites\/([A-Za-z0-9_-]+)\/task-defaults$/.exec(rest);
+  if (taskDefaults !== null) {
+    if (request.method !== 'GET' && request.method !== 'POST')
+      return json(405, { error: 'method-not-allowed' }, headers);
+    if (!allowed('manage-sites')) return forbidden();
+    const site = taskDefaults[1] as string;
+    if (request.method === 'POST') {
+      // FRU-651: a worker that keeps no task has no task to give defaults to.
+      if (context.tasks === 'off') return json(403, { error: 'tasks-off' }, headers);
+      const asked = readTaskDefaultsBody(await readJsonObject(request));
+      if ('invalid' in asked) return json(400, { error: 'invalid-task-defaults', field: asked.invalid }, headers);
+      const written = await context.accounts.setSiteTaskDefaults(workspaceId as string, site, asked);
+      if (!written.set) {
+        switch (written.reason) {
+          case 'not-found':
+            return json(404, { error: 'not-found' }, headers);
+          case 'unknown-status':
+            return json(409, { error: 'status-changed' }, headers);
+          case 'status-hidden':
+          case 'not-member':
+          case 'unknown-label':
+            return json(409, { error: written.reason }, headers);
+        }
+      }
+    }
+    const kept = await context.accounts.siteTaskDefaults(workspaceId as string, site);
+    if (kept === undefined) return json(404, { error: 'not-found' }, headers);
+
+    // `tasks`: whether this worker keeps tasks at all (FRU-651), so the console offers no setting that does nothing.
+    return json(
+      200,
+      { defaults: taskDefaultsView(kept.defaults), gone: kept.gone, tasks: context.tasks !== 'off' },
+      headers,
+    );
   }
 
   // FRU-706: the key the backend of a site signs its visitors with. A new one replaces the one before,

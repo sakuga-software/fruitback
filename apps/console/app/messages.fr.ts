@@ -1363,6 +1363,37 @@ export const FRENCH: Readonly<Record<string, string>> = {
   '{count} settings': '{count} réglages',
   'Settings of {place}': 'Réglages de {place}',
   'Action required': 'Action requise',
+  // FRU-751: the row « Fruitback » of a site with no destination, and its panel « Settings ».
+  'The settings did not load.': 'Les réglages n’ont pas été lus.',
+  'Where the notes of {site} stay': 'Où restent les notes de {site}',
+  'Read again the settings of Fruitback': 'Relire les réglages de Fruitback',
+  'Read again': 'Relire',
+  'The notes of this site stay in Fruitback, as tasks of this workspace.':
+    'Les notes de ce site restent dans Fruitback, comme tâches de cet espace.',
+  'The status was removed from the site, or hidden: new notes arrive in New.':
+    'Le statut a été retiré du site, ou masqué : les nouvelles notes arrivent dans Nouveau.',
+  'The person left the workspace: new tasks arrive with nobody.':
+    'La personne a quitté l’espace : les nouvelles tâches arrivent sans assigné.',
+  'A label was removed: new tasks arrive without it.':
+    'Un label a été supprimé : les nouvelles tâches arrivent sans lui.',
+  'This status was removed from the site. Choose another, then save.':
+    'Ce statut a été retiré du site. Choisissez-en un autre, puis enregistrez.',
+  'This status is hidden on the site. Choose another, then save.':
+    'Ce statut est masqué sur le site. Choisissez-en un autre, puis enregistrez.',
+  'This person is no longer a member of the workspace. Choose another, then save.':
+    'Cette personne n’est plus membre de l’espace. Choisissez-en une autre, puis enregistrez.',
+  'A label was removed since the list was read. Close the panel, then open it again.':
+    'Un label a été supprimé depuis la lecture de la liste. Fermez le panneau, puis rouvrez-le.',
+  'This server keeps no task: a note of this site has nowhere to go.':
+    'Ce serveur ne garde aucune tâche : une note de ce site n’a nulle part où aller.',
+  'The statuses, the members or the labels did not load. The settings stay as they are.':
+    'Les statuts, les membres ou les labels n’ont pas été lus. Les réglages restent tels quels.',
+  'When a task arrives': 'Quand une tâche arrive',
+  'New, the default': 'Nouveau, par défaut',
+  'A status removed from the site': 'Un statut retiré du site',
+  'A person who left the workspace': 'Une personne qui a quitté l’espace',
+  'A change applies to the notes that come after it. The tasks already kept do not change.':
+    'Un changement vaut pour les notes qui viennent après. Les tâches déjà gardées ne changent pas.',
   'Shared by every site that sends to {place}. A site that wants other settings sends to another team or project.':
     'Partagés par tous les sites qui envoient à {place}. Un site qui veut d’autres réglages envoie à une autre équipe ou un autre projet.',
   'A change applies to the notes that come after it. The issues already sent do not change.':
