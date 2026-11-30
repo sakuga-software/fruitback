@@ -87,12 +87,37 @@ describe('the parts of the E2E suite', () => {
   });
 
   it('names each spec file that durations.json does not measure', () => {
-    // The control of the guard above: a planted file with no seconds is named, and only it.
-    assert.deepEqual(unmeasured(['b.spec.ts', 'a.spec.ts', 'c.spec.ts'], { 'a.spec.ts': 12, 'c.spec.ts': 0 }), [
+    // The control of the guard above: a planted file with no seconds is named, and only it. A file
+    // written as 0, below 0 or not a number is not measured either: it would count as free (#1018).
+    assert.deepEqual(unmeasured(['b.spec.ts', 'a.spec.ts', 'c.spec.ts'], { 'a.spec.ts': 12, 'c.spec.ts': 0.1 }), [
       'b.spec.ts',
     ]);
+    assert.deepEqual(
+      unmeasured(['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts'], {
+        'a.spec.ts': 0,
+        'b.spec.ts': -3,
+        'c.spec.ts': Number.NaN,
+        'd.spec.ts': 4,
+      }),
+      ['a.spec.ts', 'b.spec.ts', 'c.spec.ts'],
+    );
     assert.deepEqual(unmeasured(['z.spec.ts', 'y.spec.ts'], {}), ['y.spec.ts', 'z.spec.ts']);
     assert.deepEqual(unmeasured([], { 'a.spec.ts': 1 }), []);
+  });
+
+  it('counts a file written as 0, below 0 or not a number as the mean, as the guard names it', () => {
+    const seconds = modelSeconds(['a.spec.ts', 'b.spec.ts', 'z.spec.ts', 'n.spec.ts', 'm.spec.ts'], {
+      'a.spec.ts': 30,
+      'b.spec.ts': 10,
+      'z.spec.ts': 0,
+      'n.spec.ts': -2,
+      'm.spec.ts': Number.NaN,
+    });
+    // The mean of the files that a run measured, 20, never 0 and never a mean pulled down by them.
+    assert.deepEqual(
+      ['a.spec.ts', 'b.spec.ts', 'z.spec.ts', 'n.spec.ts', 'm.spec.ts', 'new.spec.ts'].map(seconds),
+      [30, 10, 20, 20, 20, 20],
+    );
   });
 
   it('places a new spec file, that no run measured, as the mean of the others', () => {
