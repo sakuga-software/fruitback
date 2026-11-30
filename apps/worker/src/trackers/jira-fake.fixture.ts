@@ -11,7 +11,10 @@ import type { Http } from './plugin.ts';
  * - the OpenAPI of the REST API v3 (`swagger-v3.v3.json`, version 1001.0.0): `CreatedIssue`,
  *   `PageOfCreateMetaIssueTypes`, `PageBeanProject`, `SearchAndReconcileResults`,
  *   `IssueTypeWithStatus`, and `Attachment` for `POST /issue/{key}/attachments`, which wants
- *   `X-Atlassian-Token: no-check` and a multipart field named `file`.
+ *   `X-Atlassian-Token: no-check` and a multipart field named `file`;
+ * - FRU-746: `GET /issue/{key}?expand=transitions` (`IssueBean` with `Transitions`, the moves that
+ *   the workflow offers from the status of the issue) and `POST /issue/{key}/transitions` with
+ *   `{ transition: { id } }`, `204` when it moves, `400` for a transition it does not offer.
  *
  * It refuses what Jira refuses: a call with no bearer, an upload without its header, a JQL that is
  * not bounded by a project.
@@ -73,6 +76,17 @@ export function fakeJira() {
       { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate' } },
       { id: '10001', name: 'Done', statusCategory: { key: 'done' } },
     ],
+    /**
+     * The transitions of the workflow (FRU-746): from a status, or from any (`from: '*'`, a global
+     * transition), to a status. An issue opens in the first status of `statuses`.
+     */
+    workflow: [
+      { id: '21', name: 'Start', from: '10000', to: '3' },
+      { id: '31', name: 'Finish', from: '3', to: '10001' },
+      { id: '11', name: 'Reopen', from: '10001', to: '10000' },
+    ] as { id: string; name: string; from: string; to: string }[],
+    /** The transitions whose screen Jira refuses to pass: a field it requires, `400` with its words. */
+    refusedTransitions: new Set<string>(),
     issues: [] as Issue[],
     /**
      * FRU-748: the users of the site, as « Find users assignable to issues » gives them. Jira filters a
@@ -239,6 +253,49 @@ export function fakeJira() {
       return json(
         added.map((each, index) => ({ ...each, id: String(20_000 + index), created: '2026-11-08T10:00:00.000+0000' })),
       );
+    }
+    const issue = /^\/rest\/api\/3\/issue\/([A-Z]+-[0-9]+)$/.exec(path);
+    if (method === 'GET' && issue !== null) {
+      const found = state.issues.find((each) => each.key === issue[1]);
+      if (found === undefined) return errorOf(404, 'Issue does not exist or you do not have permission to see it.');
+      const offered = state.workflow.filter((each) => each.from === '*' || each.from === found.status.id);
+
+      return json({
+        id: found.id,
+        key: found.key,
+        fields: { status: found.status },
+        ...(url.searchParams.get('expand')?.split(',').includes('transitions')
+          ? {
+              transitions: offered.map((each) => ({
+                id: each.id,
+                name: each.name,
+                to: state.statuses.find((status) => status.id === each.to),
+                hasScreen: false,
+                isGlobal: each.from === '*',
+                isInitial: false,
+                isAvailable: true,
+                isConditional: false,
+                isLooped: false,
+              })),
+            }
+          : {}),
+      });
+    }
+    const move = /^\/rest\/api\/3\/issue\/([A-Z]+-[0-9]+)\/transitions$/.exec(path);
+    if (method === 'POST' && move !== null) {
+      const found = state.issues.find((each) => each.key === move[1]);
+      if (found === undefined) return errorOf(404, 'Issue does not exist or you do not have permission to see it.');
+      const id = (JSON.parse(String(init?.body)) as { transition?: { id?: string } }).transition?.id ?? '';
+      const transition = state.workflow.find(
+        (each) => each.id === id && (each.from === '*' || each.from === found.status.id),
+      );
+      if (transition === undefined) return errorOf(400, `Transition id '${id}' is not valid for this issue.`);
+      if (state.refusedTransitions.has(id)) {
+        return json({ errorMessages: [], errors: { resolution: 'Resolution is required.' } }, 400);
+      }
+      found.status = state.statuses.find((each) => each.id === transition.to) as Issue['status'];
+
+      return new Response(null, { status: 204 });
     }
     if (method === 'GET' && path === '/rest/api/3/search/jql') {
       const jql = url.searchParams.get('jql') ?? '';
