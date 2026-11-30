@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { parseTargetUrl } from './rest-connector.ts';
-import { MAX_PEOPLE, type TrackerPerson } from './destination-settings.ts';
+import {
+  type PlaceOptions,
+  type TrackerOption,
+  type TrackerPerson,
+  isReadLabel,
+  MAX_OPTIONS,
+  MAX_PEOPLE,
+} from './destination-settings.ts';
 import { StoreError } from './store.ts';
 import { TrackerKeyForbidden, TrackerKeyRefused } from './trackers/plugin.ts';
 
@@ -231,6 +238,62 @@ export async function readGitlabProject(
     }
     throw error;
   }
+}
+
+/** The most labels or milestones a page of GitLab gives. */
+const OPTIONS_PAGE = 100;
+
+/** Every page of a list of `project`, `MAX_OPTIONS` at most, each row read by `read`. */
+async function listOfProject(
+  http: Http,
+  target: GitlabTarget,
+  path: string,
+  read: (row: unknown) => TrackerOption | undefined,
+): Promise<TrackerOption[]> {
+  const options: TrackerOption[] = [];
+  for (let page = 1; options.length < MAX_OPTIONS; page += 1) {
+    let following: string | null = null;
+    const joiner = path.includes('?') ? '&' : '?';
+    const params = new URLSearchParams({ per_page: String(OPTIONS_PAGE), page: String(page) });
+    const answer = await gitlabCall(http, target, `${path}${joiner}${params}`, {}, (headers) => {
+      following = headers.get('x-next-page');
+    });
+    if (!Array.isArray(answer)) throw new StoreError('GitLab returned no list');
+    for (const row of answer) {
+      const option = read(row);
+      if (option !== undefined) options.push(option);
+    }
+    // As for the projects: `x-next-page`, and the size of the page when a proxy drops it.
+    const more = following === null ? answer.length >= OPTIONS_PAGE : (following as string).trim() !== '';
+    if (!more) break;
+  }
+
+  return options.slice(0, MAX_OPTIONS);
+}
+
+const labelSchema = z.object({ name: z.string().min(1) });
+const milestoneSchema = z.object({ id: z.number().int().positive(), title: z.string() });
+
+/**
+ * What a GitLab project offers (FRU-749): its labels by name, as `labels` of an issue takes them, less
+ * the labels of the read, and its active milestones by id, as `milestone_id` takes them (« Labels API »,
+ * « Project milestones API », read on 2026-11-30). A project the token does not reach throws
+ * `GitlabResponseError` (`403`, `404`).
+ */
+export async function listGitlabOptions(http: Http, target: GitlabTarget, project: string): Promise<PlaceOptions> {
+  if (!GITLAB_PROJECT_ID.test(project)) throw new StoreError('Not a GitLab project');
+  const labels = await listOfProject(http, target, `/projects/${project}/labels`, (row) => {
+    const label = labelSchema.safeParse(row);
+
+    return label.success && !isReadLabel(label.data.name) ? { id: label.data.name, name: label.data.name } : undefined;
+  });
+  const milestones = await listOfProject(http, target, `/projects/${project}/milestones?state=active`, (row) => {
+    const milestone = milestoneSchema.safeParse(row);
+
+    return milestone.success ? { id: String(milestone.data.id), name: milestone.data.title } : undefined;
+  });
+
+  return { labels, milestones };
 }
 
 const memberSchema = z.object({

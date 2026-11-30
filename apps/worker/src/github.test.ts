@@ -4,7 +4,7 @@ import { afterEach, describe, it, vi } from 'vitest';
 import { mockMethod } from './mock.fixture.ts';
 import { DEFAULT_NOTE_STAGE, NOTE_STAGES, buildIssueDescription } from '@fruitback/shared';
 import { noteFixture } from '@fruitback/shared/note.fixture';
-import { type ClientPolicy, readClientMap } from './clients.ts';
+import { type ClientConfig, type ClientPolicy, readClientMap } from './clients.ts';
 import {
   GITHUB_STAGES,
   createGithubStore,
@@ -1286,5 +1286,95 @@ describe('createGithubStoreSpec', () => {
         missing: ['FRUITBACK_GITHUB_REPOSITORY'],
       });
     }
+  });
+});
+
+describe('the labels and the milestone of a repository (FRU-749)', () => {
+  const PLACE = { teamId: 'acme/site', repository: 'acme/site' } as ClientConfig;
+  /** The policy of a repository with `settings`, and the refusals the store said. */
+  function policyWith(settings: { labels?: string[]; milestone?: string }) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { 'acme/site': settings },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+  const issueBodies = (calls: Call[]) =>
+    apiCalls(calls)
+      .filter((call) => call.method === 'POST' && call.path === '/repos/acme/site/issues')
+      .map((call) => call.body as { labels: string[]; milestone?: number });
+
+  it('creates the issue with the labels of the place beside the labels of the read, and its milestone', async () => {
+    const calls = fakeGithub({
+      ...installation(),
+      'POST /repos/acme/site/labels': () => json(201, {}),
+      'POST /repos/acme/site/issues': (call) =>
+        json(201, {
+          id: 9001,
+          number: 12,
+          html_url: 'https://github.com/acme/site/issues/12',
+          labels: (call.body as { labels: string[] }).labels.map((name) => ({ name })),
+        }),
+    });
+    const { policy, refused } = policyWith({ labels: ['bug', 'web'], milestone: '3' });
+    await createGithubStore(CONFIG, { now: () => NOW }).create(noteFixture(), PLACE, policy);
+
+    assert.deepEqual(
+      issueBodies(calls).map(({ labels, milestone }) => ({ labels, milestone })),
+      [{ labels: ['fruitback', 'fruitback:acme', 'bug', 'web'], milestone: 3 }],
+    );
+    assert.deepEqual(refused, []);
+  });
+
+  it('creates the issue again without a milestone GitHub refuses, with the labels, and says why', async () => {
+    const calls = fakeGithub({
+      ...installation(),
+      'POST /repos/acme/site/labels': () => json(201, {}),
+      'POST /repos/acme/site/issues': (call) =>
+        (call.body as { milestone?: number }).milestone === undefined
+          ? json(201, { id: 9001, number: 12, html_url: 'https://github.com/acme/site/issues/12' })
+          : json(422, {
+              message: 'Validation Failed',
+              errors: [{ resource: 'Issue', field: 'milestone', code: 'invalid' }],
+            }),
+    });
+    const { policy, refused } = policyWith({ labels: ['bug'], milestone: '99' });
+    const created = await createGithubStore(CONFIG, { now: () => NOW }).create(noteFixture(), PLACE, policy);
+
+    assert.equal(created.identifier, '#12', 'the note is not lost for a setting');
+    assert.deepEqual(
+      issueBodies(calls).map(({ labels, milestone }) => ({ labels, milestone })),
+      [
+        { labels: ['fruitback', 'fruitback:acme', 'bug'], milestone: 99 },
+        { labels: ['fruitback', 'fruitback:acme', 'bug'], milestone: undefined },
+      ],
+    );
+    assert.deepEqual(refused, [
+      { place: 'acme/site', setting: 'milestone', cause: 'Validation Failed: milestone invalid' },
+    ]);
+  });
+
+  it('says a label GitHub dropped, and keeps the labels of the read', async () => {
+    fakeGithub({
+      ...installation(),
+      'POST /repos/acme/site/labels': () => json(201, {}),
+      // An App that may not set labels: GitHub drops the one of the place, with no error.
+      'POST /repos/acme/site/issues': () =>
+        json(201, {
+          id: 9001,
+          number: 12,
+          html_url: 'https://github.com/acme/site/issues/12',
+          labels: [{ name: 'fruitback' }, { name: 'fruitback:acme' }],
+        }),
+    });
+    const { policy, refused } = policyWith({ labels: ['bug'] });
+    await createGithubStore(CONFIG, { now: () => NOW }).create(noteFixture(), PLACE, policy);
+
+    assert.deepEqual(refused, [{ place: 'acme/site', setting: 'labels', cause: 'GitHub did not set bug' }]);
   });
 });

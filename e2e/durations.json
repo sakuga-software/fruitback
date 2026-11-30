@@ -30,7 +30,7 @@
   "console-connectors-table.spec.ts": 35.0,
   "console-consent.spec.ts": 11.8,
   "console-cookie-session.spec.ts": 45,
-  "console-destination-settings.spec.ts": 12.4,
+  "console-destination-settings.spec.ts": 14.6,
   "console-domains.spec.ts": 3.7,
   "console-extension-connected.spec.ts": 32.1,
   "console-extension-here.spec.ts": 11.1,

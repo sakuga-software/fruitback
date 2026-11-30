@@ -788,6 +788,8 @@ const READ_ONLY_RESTS = [
   '/connectors/con_1/repositories',
   // FRU-621: the places of a connector of a plugin.
   '/connectors/con_1/places',
+  // FRU-749: the labels, the priorities and the milestones of a place.
+  '/connectors/con_1/options',
   // FRU-747: the people of a place, for its assignee.
   '/connectors/con_1/people',
 ];
