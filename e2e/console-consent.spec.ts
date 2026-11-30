@@ -58,6 +58,18 @@ async function signIn(page: Page, email: string): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Current step: Your site' })).toBeVisible();
 }
 
+/**
+ * The screen « Sites » of the workspace the setup made: `/` would lead back to the setup, which has a
+ * step left. As `console-account.spec.ts` reaches it.
+ */
+async function toTheWorkspace(page: Page): Promise<void> {
+  const read = (await worker.received())
+    .map((each) => /^\/console\/workspaces\/(ws_[0-9a-f]{20})\/sites$/.exec(each.path)?.[1])
+    .filter((id) => id !== undefined);
+  await page.goto(`${CONSOLE}/w/${read.at(-1) as string}/sites`);
+  await expect(page.getByRole('heading', { name: 'No site yet' })).toBeVisible();
+}
+
 /** The answer the account of the cookie holds, as `GET /console/me` gives it to the worker. */
 async function consentOfAccount(context: BrowserContext): Promise<unknown> {
   const cookie = (await context.cookies(`${worker.origin}/console/me`)).find((each) => each.name === SESSION_COOKIE);
@@ -127,7 +139,7 @@ test.describe('the banner of the cookies of the Cloud (FRU-758)', () => {
     await signIn(page, 'alice@acme.dev');
     await banner(page).getByRole('button', { name: 'Refuse' }).click();
     await expect.poll(() => consentOfAccount(context)).toBe('denied');
-    await page.goto(`${CONSOLE}/`);
+    await toTheWorkspace(page);
     await openMyAccount(page);
 
     const card = page.getByRole('region', { name: 'Cookie settings' });
@@ -149,7 +161,7 @@ test.describe('the banner of the cookies of the Cloud (FRU-758)', () => {
     expect((await analytics).status()).toBe(404);
     await signIn(page, 'alice@acme.dev');
     await expect(banner(page)).toHaveCount(0);
-    await page.goto(`${CONSOLE}/`);
+    await toTheWorkspace(page);
     await openMyAccount(page);
     await expect(page.locator('main h1')).toHaveText('Profile');
     await expect(page.getByRole('region', { name: 'Cookie settings' })).toHaveCount(0);
@@ -170,7 +182,8 @@ test.describe('the banner of the cookies of the Cloud (FRU-758)', () => {
 test.describe('the banner of the cookies on the landing (FRU-758)', () => {
   const LANDING = 'https://landing.test';
   const API = 'https://api.landing.test';
-  const SCRIPT = readFileSync(new URL('../docs/assets/consent.js', import.meta.url), 'utf8');
+  // From the root of the repository, where Playwright runs: a spec is compiled with no `import.meta`.
+  const SCRIPT = readFileSync('docs/assets/consent.js', 'utf8');
 
   /** A page with the foot of the landing and its script, against a worker that answers `analytics`. */
   async function landing(page: Page, analytics: number): Promise<void> {
