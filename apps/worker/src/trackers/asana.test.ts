@@ -9,6 +9,8 @@ import type { WorkerEnv } from '../env.ts';
 import { createPostgresNoteStore } from '../notes-postgres.ts';
 import { open } from '../secrets.ts';
 import { StoreError } from '../store.ts';
+import { createPairing, redeemPairing } from '../session.ts';
+import { createMemoryAttachmentStore } from '../attachments-memory.fixture.ts';
 import { ASANA_CLIENT, PERSONAL, WORKSPACE, fakeAsana } from './asana-fake.fixture.ts';
 import { COMPLETED, pageTag, plugin } from './asana.ts';
 import { pluginOf } from './index.ts';
@@ -407,7 +409,7 @@ describe('a workspace connects Asana (FRU-626)', () => {
     const workspace = await env.accounts.createWorkspace('Acme', id);
     const site = await env.accounts.addSite(workspace.id, { origin: SITE, visibility: 'everyone' });
 
-    return { token, workspace, site, base: `/console/workspaces/${workspace.id}` };
+    return { id, token, workspace, site, base: `/console/workspaces/${workspace.id}` };
   }
 
   it('by consent at Asana, then a site writes its notes there and reads their pins, and the consent is revoked when it goes', async () => {
@@ -448,6 +450,42 @@ describe('a workspace connects Asana (FRU-626)', () => {
     const gone = await callOn(env, 'DELETE', `${base}/connectors/${connector?.id}`, { token });
     assert.equal(gone.status, 204);
     assert.deepEqual(asana.state.revoked, ['asana-refresh-1']);
+  });
+
+  it('says the capture saved on the connector to the read of a member, as a tracker of the worker does (FRU-750)', async () => {
+    const { env } = await envWith({ FRUITBACK_ASANA_OAUTH: undefined } as Partial<WorkerEnv>);
+    const { id: owner, token, workspace, site, base } = await acme(env);
+    const made = await callOn(env, 'POST', `${base}/connectors`, { token, body: { kind: 'asana', token: PERSONAL } });
+    const { id } = (await made.json()) as { id: string };
+    const set = await callOn(env, 'POST', `${base}/sites/${site.id}/destination`, {
+      token,
+      body: { connector: id, teamId: PROJECT },
+    });
+    assert.equal(set.status, 200, await set.clone().text());
+    const { code } = await createPairing(env.sessions, { subject: owner, workspace: workspace.id });
+    const redeemed = await redeemPairing(env.sessions, code, env.env.FRUITBACK_IDENTITY_SECRET as string);
+    assert.ok(redeemed.ok);
+    const read = async () =>
+      (await (
+        await callOn(
+          env,
+          'GET',
+          `/feedback?url=${encodeURIComponent(PAGE)}&client=${site.id}`,
+          { origin: SITE, headers: { Authorization: `Bearer ${redeemed.session.accessToken}` } },
+          { attachments: createMemoryAttachmentStore() },
+        )
+      ).json()) as { canAttach?: boolean; capture?: unknown };
+
+    // The control: nothing saved, nothing said.
+    const before = await read();
+    assert.equal(before.canAttach, true);
+    assert.equal('capture' in before, false);
+    const saved = await callOn(env, 'POST', `${base}/connectors/${id}/settings`, {
+      token,
+      body: { capture: { join: true, area: 'window' } },
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+    assert.deepEqual((await read()).capture, { join: true, area: 'window' });
   });
 
   it('by a personal access token, on a server with no Asana app, kept sealed and never answered', async () => {
