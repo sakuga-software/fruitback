@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { type Access, NO_OTHERS, accessBody, accessOf, draftAfter, sameAccess, sameOthers } from '../access-policy';
-import { type Site, type VisitorOthers, call } from '../api';
+import { type Site, call } from '../api';
 import { msg, t } from '../i18n';
 import { problemOf } from '../problems';
 import { siteName } from '../site-address';
@@ -104,9 +104,9 @@ export default function SiteAccessPage() {
       data?.id !== site.id ||
       data.visitorEdit !== body.visitorEdit ||
       data.visitorDelete !== body.visitorDelete ||
-      // FRU-707: a worker that did not keep « On notes of others » did not take this access.
-      // FRU-707: a worker of before keeps no right on the notes of others: every one closed.
-      !sameOthers(data.visitorOthers ?? NO_OTHERS, body.visitorOthers as VisitorOthers) ||
+      // FRU-707: a worker that did not keep « On notes of others » did not take this access. A worker
+      // of before sends none: every right closed.
+      !sameOthers(data.visitorOthers ?? NO_OTHERS, body.visitorOthers) ||
       (body.visitorNotesPerHour !== undefined && data.visitorNotesPerHour !== body.visitorNotesPerHour) ||
       (body.holdVisitorNotes !== undefined && data.holdVisitorNotes !== body.holdVisitorNotes) ||
       (body.keepNoteVersions !== undefined && data.keepNoteVersions !== body.keepNoteVersions) ||

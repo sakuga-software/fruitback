@@ -224,7 +224,23 @@ export function draftAfter(draft: Access, before: Site, site: Site): Access {
  * opened again later does not bring back rights nobody sees. The e-mail is sent where anybody writes
  * only, as FRU-604 did: the worker keeps it, and it does nothing elsewhere.
  */
-export function accessBody(origin: string, access: Access): Record<string, unknown> {
+/** What `accessBody` sends to `POST …/sites`, typed so that the save check of the tab needs no cast. */
+export type AccessBody = {
+  url: string;
+  visibility: Access['visibility'];
+  writers: Access['writers'];
+  visitorEdit: Access['visitorEdit'];
+  visitorDelete: Access['visitorDelete'];
+  visitorOthers: VisitorOthers;
+  notifyDone?: Access['notifyDone'];
+  visitorNotesPerHour?: Access['visitorNotesPerHour'];
+  holdVisitorNotes?: Access['holdVisitorNotes'];
+  keepNoteVersions?: Access['keepNoteVersions'];
+  deletedNotesKeepDays?: Access['deletedNotesKeepDays'];
+  visitorIdentity?: Access['visitorIdentity'];
+};
+
+export function accessBody(origin: string, access: Access): AccessBody {
   const writes = access.writers === 'anyone';
 
   return {
