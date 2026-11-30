@@ -47,11 +47,11 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
  */
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
-  // FRU-745: the status of arrival of a Linear place.
+  // FRU-745: the status of arrival of a Linear place. FRU-747: the assignee of Linear, GitHub and GitLab.
   // FRU-750: the capture by default, for every tool that takes the files of a note: not GitHub.
-  linear: ['replies', 'state', 'template', 'details', 'capture'],
-  github: ['template', 'details'],
-  gitlab: ['template', 'details', 'capture'],
+  linear: ['replies', 'state', 'assignee', 'template', 'details', 'capture'],
+  github: ['assignee', 'template', 'details'],
+  gitlab: ['assignee', 'template', 'details', 'capture'],
   jira: ['template', 'details', 'capture'],
   clickup: ['template', 'details', 'capture'],
   asana: ['template', 'details', 'capture'],
@@ -101,6 +101,89 @@ export type DestinationSettings = {
   places?: Readonly<Record<string, PlaceSettings>>;
   refused?: Readonly<Record<string, SettingRefusal>>;
 };
+
+/**
+ * A person of a place, as the tracker lists the people an issue can be assigned to (FRU-747). `id` is
+ * what the tracker takes to assign: the id of a Linear user, the login of GitHub, the id of a GitLab
+ * user. `detail` tells two people of one name apart (`@login`).
+ */
+export type TrackerPerson = { id: string; name: string; detail?: string };
+
+/** The most people a list of a place answers: past it, a person is not offered. */
+export const MAX_PEOPLE = 1_000;
+
+/**
+ * The settings of the place of one creation, and how to say that the tracker refused one of them
+ * (FRU-745, FRU-747). A store reads them from its policy with `placeDefaultsOf`.
+ */
+export type PlaceDefaults = {
+  settings: PlaceSettings;
+  refused: (setting: PlaceSetting, cause: string) => Promise<void>;
+};
+
+/**
+ * The settings of the place `<team>[/<project>]` on the policy of a creation, or `undefined`: the
+ * place has none, and the issue is today's. A refusal that cannot be kept is said in the log, and
+ * costs the note nothing.
+ */
+export function placeDefaultsOf(
+  policy: {
+    places?: Readonly<Record<string, PlaceSettings>>;
+    settingRefused?: (place: string, setting: PlaceSetting, cause: string) => Promise<void>;
+  },
+  teamId: string | undefined,
+  projectId: string | undefined,
+): PlaceDefaults | undefined {
+  const key = placeKey(teamId, projectId);
+  const settings = key === undefined ? undefined : policy.places?.[key];
+  if (key === undefined || settings === undefined) return undefined;
+  const told = policy.settingRefused;
+
+  return {
+    settings,
+    refused: async (setting, cause) => {
+      await told?.(key, setting, cause).catch((failure: unknown) => {
+        console.error('[fruitback] the refusal of a setting was not kept', failure);
+      });
+    },
+  };
+}
+
+/**
+ * Creates an issue with the settings `asked`, in their order. When the tracker refuses the input
+ * (`isRefusal`), it creates it again without the last setting, then without the one before, and so
+ * on. The first creation that goes through blames the setting it left out last, with the words of the
+ * refusal before it: the note is never lost for a setting. When the creation with no setting is
+ * refused too, the place is refused: that error is thrown, and no setting is blamed.
+ *
+ * Two settings refused at once: the one left out first goes through unblamed, and is blamed at a
+ * later note, once the other is changed. A refusal costs one more call to the tracker, which creates
+ * nothing.
+ */
+export async function createWithSettings<T>(
+  asked: readonly PlaceSetting[],
+  create: (kept: readonly PlaceSetting[]) => Promise<T>,
+  isRefusal: (error: unknown) => boolean,
+  refused: PlaceDefaults['refused'] | undefined,
+  /** The words of a refusal the destination shows. Absent: the message of the error. */
+  causeOf: (error: unknown) => string = (error) => (error instanceof Error ? error.message : String(error)),
+): Promise<T> {
+  const kept = [...asked];
+  let before: unknown;
+  for (;;) {
+    try {
+      const created = await create(kept);
+      const left = asked[kept.length];
+      if (left !== undefined) await refused?.(left, causeOf(before));
+
+      return created;
+    } catch (error) {
+      if (!isRefusal(error) || kept.length === 0) throw error;
+      before = error;
+      kept.pop();
+    }
+  }
+}
 
 /** The places that one connector keeps settings for. A request cannot grow the column past it. */
 export const MAX_PLACES = 200;

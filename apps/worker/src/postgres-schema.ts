@@ -126,7 +126,7 @@ export const sites = pgTable(
     script_seen_at: instant('script_seen_at'),
     extension_seen_at: instant('extension_seen_at'),
     // FRU-755: when the index took the first note of the site, written once (`markFirstNote`), so the
-    // funnel counts its step `first_note` once. `0067` writes it for the sites of before from the index.
+    // funnel counts its step `first_note` once. `0066` writes it for the sites of before from the index.
     first_note_at: instant('first_note_at'),
     // FRU-704: the notes a visitor with no account leaves in an hour, `0` for no limit. `0056` adds it
     // with 10, the value of the mockup, for every site, those of before included.
@@ -146,6 +146,10 @@ export const sites = pgTable(
     // FRU-706: the key the backend of the site signs with, sealed with `FRUITBACK_SECRETS_KEY`
     // (`secrets.ts`, AES-256-GCM). Empty until an admin makes one. Never the key in clear.
     identity_key: text('identity_key'),
+    // FRU-751: what a task arrives with when a note of the site stays in Fruitback (its status, its
+    // assignee, its priority and its labels), as JSON: `readTaskDefaults` of `task-fields.ts` reads
+    // it. NULL: none, a note arrives as before (`new`, nobody, no priority, no label).
+    task_defaults: text('task_defaults'),
   },
   (table) => [
     foreignKey({

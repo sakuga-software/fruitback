@@ -107,6 +107,8 @@ says who can read each store. On a public GitHub repository, that is everyone.
 
 The description of an issue has two parts. The lines at the top are written for your team: the text, the page, the element, the component, the size of the window, who reported it. The block at the end holds the whole note as JSON, because that block is how Fruitback finds the note again and draws its pin: the anchor, the DOM path, the component, the viewport and, when the integrator turned it on, the browser environment are all in it. A setting of a destination that leaves a detail out of the lines at the top, or that changes their wording with a template, never changes the block. A detail that must not reach your tracker has to stay out of the note itself: a production build that exposes no component, and `includeEnv` left off.
 
+A place of a destination can name the person its issues are assigned to (Linear, GitHub, GitLab). Fruitback keeps the identifier the tracker gives that person in the settings of the connector, in your database: the id of a Linear user, the login of GitHub, the number of a GitLab user. It keeps no name and no address of them. To offer the list, the console asks the tracker for the people of the place when an owner or an admin opens the panel « Settings », and keeps nothing of that list. Choosing « Nobody » takes the identifier away. Fruitback sends that person nothing: whatever the tracker sends them about an issue assigned to them follows the settings of the tracker.
+
 ### An AI agent of your team (FRU-461 to FRU-464)
 
 A workspace can make **agent keys** (see [Connect an AI agent](agents.md)). An agent with a key reads
@@ -454,6 +456,13 @@ The table `done_notices` keeps one row for each note that waits:
   the labels of each task in `note_labels`. Every member who reads the site of a task reads its
   fields, and so does an agent key of that site. The assignee is cleared when the account goes. A label goes with its workspace, or when
   a person removes it. The fields go with their note.
+
+- The defaults of a task of a site, in `sites.task_defaults`, as JSON: the status, the
+  account, the priority and the labels that a note which stays in Fruitback arrives with. An owner or
+  an admin sets them, and reads them back. The account is an id, never a name or an address: the
+  name is read from the members when the console shows it. A person who leaves the workspace is no
+  longer given the tasks that arrive after, and the id stays in the column until an owner or an admin
+  saves the defaults again. The column goes with its site, and is empty for a site that sets none.
 
 - A task written by hand in the console, or by an agent key that writes (`create_task` of `/mcp`), in
   the table `notes` with the notes of its site: its title and its text as the person or the agent

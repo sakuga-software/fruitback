@@ -707,6 +707,13 @@ const CONSOLE_WRITES: readonly Write[] = [
   { method: 'POST', rest: (fx) => `/sites/${fx.site.id}/destination`, body: () => ({ connector: null }), status: 200 },
   // FRU-706: the key a site signs its visitors with.
   { method: 'POST', rest: (fx) => `/sites/${fx.site.id}/identity-key`, status: 201 },
+  // FRU-751: the defaults of a task of the site.
+  {
+    method: 'POST',
+    rest: (fx) => `/sites/${fx.site.id}/task-defaults`,
+    body: () => ({ priority: 'high' }),
+    status: 200,
+  },
   {
     method: 'POST',
     rest: (fx) => `/sites/${fx.site.id}/destinations`,
@@ -781,6 +788,8 @@ const READ_ONLY_RESTS = [
   '/connectors/con_1/repositories',
   // FRU-621: the places of a connector of a plugin.
   '/connectors/con_1/places',
+  // FRU-747: the people of a place, for its assignee.
+  '/connectors/con_1/people',
 ];
 
 /** The paths that a route of the console API matches `rest` with, as the source writes them. */
