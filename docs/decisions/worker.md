@@ -1954,6 +1954,12 @@ site opened to anyone, a site closed again when a caller names no `writers`, and
   (`note_versions.status`, `0068`). `POST …/notes/<note>/versions/<version>/restore` puts back the text
   (`putTextBack`, the way of an edit, by the member) or the status (with the rights of `POST
   …/notes/<note>/status`), for `see-tracker`; a deletion is undone by `…/restore` of the note.
+  The status goes back with the rights of that route on purpose: the author of the note or a role
+  that manages the sites. A plain member who may not move the status of a visitor's note gets `403
+  not-allowed` from the history too, so the history never opens more than the status route does.
+- **A version that did not happen is taken back**: when a member closes the note between the read
+  and the write of a visitor's status, the store answers `status-changed`, `withVersion` forgets the
+  version it kept, and the history shows nothing the visitor did not do.
 - **The read** offers `editable`, `withdrawable` and `canSetStatus` on the open notes of other visitors
   to a visitor the worker knows (`others` of `notesOfReader`), with `versionsKept`. No new field: the
   widget offers the menu on a note that is not `mine` where the read says so.

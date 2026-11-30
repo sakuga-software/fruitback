@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import { mutatedModule } from './conformance.fixture.ts';
-import { callOn } from './console-world.fixture.ts';
+import { type World, callOn, memberOf, signInTo } from './console-world.fixture.ts';
 import { noteIdOf } from './console-notes.ts';
+import { createPostgresNoteStore } from './notes-postgres.ts';
 import { rowsOf } from './postgres.fixture.ts';
+import type { NoteStore } from './store.ts';
 import { visitorMay } from './visitor-key.ts';
 import { type Handle, KEY_A, KEY_B, ORIGIN, PAGE, aVisitorSite } from './visitor-site.fixture.ts';
 
@@ -26,8 +28,12 @@ async function aCollaborateSite(
   rights: Record<string, string> = EVERY_RIGHT,
   keepNoteVersions = false,
   handle?: Handle,
+  storeOf?: (world: World) => NoteStore,
 ) {
-  const site = await aVisitorSite(handle === undefined ? {} : { handle });
+  const site = await aVisitorSite({
+    ...(handle === undefined ? {} : { handle }),
+    ...(storeOf === undefined ? {} : { storeOf }),
+  });
   const issue = await site.send(site.noteOf('vc_1', 'The button is too small.', 'Camille'), { key: KEY_A });
   const member = await site.send(site.noteOf('vc_m', 'The team wrote this one.'), { token: site.bobToken });
   const set = await settings(site, { holdVisitorNotes: true, keepNoteVersions, visitorOthers: rights });
@@ -286,6 +292,45 @@ describe('a visitor changes the status of the open note of another visitor (FRU-
     const put = await putBack(site, 'vc_1', String(version?.id));
     assert.equal(put.status, 200, JSON.stringify(put.body));
     assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'new');
+  });
+
+  it('keeps no version when a member closes the note between the read and the write', async () => {
+    // The store closes the note first, as a member in the console would a moment before the write.
+    const site = await aCollaborateSite(EVERY_RIGHT, false, undefined, (world) => {
+      const store = createPostgresNoteStore(world.database);
+      const setStatus = store.setStatus as NonNullable<NoteStore['setStatus']>;
+
+      return {
+        ...store,
+        setStatus: async (target, status, client, whileOpen) => {
+          await rowsOf(world.database, `UPDATE notes SET stage = 'closed' WHERE stage = 'new'`);
+
+          return setStatus(target, status, client, whileOpen);
+        },
+      };
+    });
+
+    const set = await statusOf(site, site.issue, 'own:progress', { key: KEY_B });
+
+    assert.deepEqual([set.status, set.body.error], [409, 'status-changed']);
+    assert.deepEqual(await versionsOf(site, 'vc_1'), []);
+  });
+
+  it('puts the status back with the rights of the status route: a plain member who may not move it is refused', async () => {
+    const site = await aCollaborateSite();
+    assert.equal((await statusOf(site, site.issue, 'own:progress', { key: KEY_B })).status, 200);
+    const [version] = await versionsOf(site, 'vc_1');
+
+    // Dana is a plain member of the workspace: she sees the tracker, she does not manage the sites.
+    const dana = await signInTo(site.world, 'dana@acme.dev');
+    await memberOf(site.world, site.workspace, dana.id, 'member');
+
+    const byDana = await putBack(site, 'vc_1', String(version?.id), dana.token);
+
+    assert.deepEqual([byDana.status, byDana.body.error], [403, 'not-allowed']);
+    assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'progress');
+    // The owner manages the sites: the status of before comes back.
+    assert.equal((await putBack(site, 'vc_1', String(version?.id))).status, 200);
   });
 
   it('closes it, and then it is the team’s: no visitor moves it again', async () => {
