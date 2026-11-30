@@ -51,15 +51,16 @@ export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSe
   // FRU-745: the status of arrival of a Linear place. FRU-746: of a Jira project (a transition after
   // the create), a ClickUp list (a status) and an Asana project (a section). FRU-747: the assignee of
   // Linear, GitHub and GitLab. FRU-748: the assignee of Jira, ClickUp and Asana. FRU-749: the labels,
-  // the priority and the milestone that each tool takes (« What each tool takes »).
-  linear: ['replies', 'state', 'assignee', 'template', 'details', 'labels', 'priority', 'milestone'],
+  // the priority and the milestone that each tool takes (« What each tool takes »). FRU-750: the
+  // capture by default, for every tool that takes the files of a note: not GitHub.
+  linear: ['replies', 'state', 'assignee', 'template', 'details', 'labels', 'priority', 'milestone', 'capture'],
   github: ['assignee', 'template', 'details', 'labels', 'milestone'],
-  gitlab: ['assignee', 'template', 'details', 'labels', 'milestone'],
-  jira: ['state', 'assignee', 'template', 'details', 'labels', 'priority'],
-  clickup: ['state', 'assignee', 'template', 'details', 'labels', 'priority'],
-  asana: ['state', 'assignee', 'template', 'details', 'labels'],
-  slack: ['template', 'details'],
-  rest: [],
+  gitlab: ['assignee', 'template', 'details', 'labels', 'milestone', 'capture'],
+  jira: ['state', 'assignee', 'template', 'details', 'labels', 'priority', 'capture'],
+  clickup: ['state', 'assignee', 'template', 'details', 'labels', 'priority', 'capture'],
+  asana: ['state', 'assignee', 'template', 'details', 'labels', 'capture'],
+  slack: ['template', 'details', 'capture'],
+  rest: ['capture'],
   'claude-routine': [],
 };
 

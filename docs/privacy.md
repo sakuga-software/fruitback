@@ -46,10 +46,13 @@ If your staging site shows real customer records, keep that in mind before you i
   off: the reporter turns it on. The picture goes to your storage, and the note holds only its
   URL: whether that URL is public is your decision. A file that a person joins to a note through
   the worker goes to the ticket of the tracker, never into the note: see below.
-- In the extension, the composer joins a capture of the element to a note by default, where the
-  note takes files: it is shown in the field as a thumbnail, with a cross that removes it. It is
-  taken in the browser and stays there until the person sends the note: removed, or never sent, it
-  leaves nothing. Sent, it is a file of the note like any other, below.
+- In the extension, the composer joins a capture to a note by default, where the note takes files:
+  of the element and some page around it, unless an owner or an admin of the workspace set the
+  destination of the note to join the whole visible window of the tab, or no capture at all. It is
+  shown in the field as a thumbnail, with a cross that removes it. It is taken in the browser and
+  stays there until the person sends the note: removed, or never sent, it leaves nothing. Sent, it is
+  a file of the note like any other, below. The visible window shows whatever the tab showed then,
+  other parts of the page included, so a team that does not want them sends the element, or none.
 - The identity token never enters the note. It travels in an `Authorization` header and is
   verified, not stored. The note is kept verbatim for as long as the issue exists, and a credential
   in it would outlive its expiry by months.
