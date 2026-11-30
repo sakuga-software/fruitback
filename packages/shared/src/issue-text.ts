@@ -89,18 +89,45 @@ export function checkTemplate(template: string, maxLength: number): TemplateProb
  * issue.
  */
 export function renderTemplate(template: string, values: Readonly<Partial<Record<TemplateVariable, string>>>): string {
-  const lines: string[] = [];
-  for (const line of template.replace(/\r\n?/g, '\n').split('\n')) {
-    const names = [...line.matchAll(VARIABLE)].map((match) => (match[1] as string).trim());
-    const value = (name: string): string =>
-      (TEMPLATE_VARIABLES as readonly string[]).includes(name) ? (values[name as TemplateVariable] ?? '') : '';
-    if (names.length > 0 && names.every((name) => value(name).trim() === '')) continue;
-    lines.push(line.replace(VARIABLE, (_, name: string) => value(name.trim())));
-  }
+  const lines = renderTemplateLines(template, values).map((parts) => parts.map((part) => part.text).join(''));
 
   // A line that went can leave two blank lines side by side: one is enough.
   return lines
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/**
+ * A part of a line of a rendered template: words of the template, or the value of a variable. A writer
+ * that reads marks (the ADF of Jira) reads them in the words of the team, never in a value, which
+ * can be the text of a visitor.
+ */
+export type TemplatePart = { text: string; variable?: TemplateVariable };
+
+/** The lines of the template that stay, each as its parts, by the rules of `renderTemplate`. */
+export function renderTemplateLines(
+  template: string,
+  values: Readonly<Partial<Record<TemplateVariable, string>>>,
+): TemplatePart[][] {
+  const known = (name: string): name is TemplateVariable => (TEMPLATE_VARIABLES as readonly string[]).includes(name);
+  const value = (name: string): string => (known(name) ? (values[name] ?? '') : '');
+  const lines: TemplatePart[][] = [];
+  for (const line of template.replace(/\r\n?/g, '\n').split('\n')) {
+    const names = [...line.matchAll(VARIABLE)].map((match) => (match[1] as string).trim());
+    if (names.length > 0 && names.every((name) => value(name).trim() === '')) continue;
+    const parts: TemplatePart[] = [];
+    let at = 0;
+    for (const match of line.matchAll(VARIABLE)) {
+      const index = match.index as number;
+      if (index > at) parts.push({ text: line.slice(at, index) });
+      const name = (match[1] as string).trim();
+      parts.push(known(name) ? { text: value(name), variable: name } : { text: '' });
+      at = index + match[0].length;
+    }
+    if (at < line.length || parts.length === 0) parts.push({ text: line.slice(at) });
+    lines.push(parts);
+  }
+
+  return lines;
 }

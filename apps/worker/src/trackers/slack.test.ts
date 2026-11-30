@@ -199,6 +199,18 @@ describe('the message of a note in Slack (FRU-624)', () => {
     assert.equal(text.includes('CheckoutCta'), false, text);
     // Absent, the message of today.
     assert.deepEqual(slackMessage(delivery, {}), slackMessage(delivery));
+    // A title template that comes out empty keeps the page in the link, as today (#1022, #1eeb43).
+    const emptyTitle = slackMessage(delivery, { template: { title: '{{component}}' }, details: { component: false } });
+    assert.deepEqual(emptyTitle.blocks[0], slackMessage(delivery).blocks[0]);
+
+    // The first line of a visitor in the label of the link pings nobody and does not end the link (#b82f22).
+    const sly = slackMessage(
+      { ...delivery, note: { ...note, text: '<!channel> click >|x\nmore' } },
+      { template: { title: '{{note.first_line}}' } },
+    );
+    const label = (sly.blocks[0] as { text: { text: string } }).text.text.split('\n')[0] as string;
+    assert.equal(label, `*<${noteLink(note)}|FB-12 · &lt;!channel&gt; click &gt;¦x>*`);
+    assert.equal(JSON.stringify(sly).includes('<!channel>'), false);
     // A template that comes out empty is today's words and lines, never an empty section (#1022).
     const empty = { template: { description: '{{component}}' }, details: { component: false } };
     assert.deepEqual(slackMessage(delivery, empty), slackMessage(delivery, { details: { component: false } }));

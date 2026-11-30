@@ -1,4 +1,12 @@
-import { type IssueText, type Note, buildIssueTitle, detailShown, templatedDescription } from '@fruitback/shared';
+import {
+  type IssueText,
+  type Note,
+  buildIssueTitle,
+  detailShown,
+  renderTemplate,
+  templateValues,
+  templatedDescription,
+} from '@fruitback/shared';
 import { StoreError } from '../store.ts';
 import {
   type Http,
@@ -102,7 +110,13 @@ export function slackMessage(
 ): { text: string; blocks: unknown[] } {
   const { note, identifier } = delivery;
   const { details } = issueText;
-  const titled = issueText.template?.title === undefined ? '' : buildIssueTitle(note, { ...issueText, maxLength: 150 });
+  // A title template that comes out empty leaves the link as today: the page, not the first line of
+  // the note (review of #1022). `link` escapes the label: no mention, no end of the link from it.
+  const rendered =
+    issueText.template?.title === undefined
+      ? ''
+      : renderTemplate(issueText.template.title, templateValues(note, issueText)).replace(/\s+/g, ' ').trim();
+  const titled = rendered === '' ? '' : buildIssueTitle(note, { ...issueText, maxLength: 150 });
   const page = titled || note.page.title?.trim() || note.page.path || note.page.url;
   // A template that comes out empty is today's words and lines (review of #1022).
   const described = templatedDescription(note, issueText);
