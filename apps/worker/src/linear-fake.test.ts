@@ -85,6 +85,19 @@ describe('the fake Linear of the bench (FRU-426)', () => {
     const refused = await token({ grant_type: 'authorization_code', code: 'a-code' });
     assert.equal(refused?.status, 400);
     assert.deepEqual(await refused?.json(), { error: 'invalid_grant' });
+    // A code, and a refresh token, work once; a refresh token the fake never issued works never.
+    for (const again of [
+      { grant_type: 'authorization_code', code: 'a-code', code_verifier: 'a-verifier' },
+      { grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_1' },
+      { grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_9' },
+    ]) {
+      assert.equal((await token(again))?.status, 400, JSON.stringify(again));
+    }
+    const rotated = await token({ grant_type: 'refresh_token', refresh_token: 'lin_refresh_fake_2' });
+    assert.equal(
+      ((await rotated?.json()) as { refresh_token?: string } | undefined)?.refresh_token,
+      'lin_refresh_fake_3',
+    );
     assert.equal((await fake.answer(LINEAR_FAKE_REVOKE, { method: 'POST', body: '' }))?.status, 200);
 
     const viewer = await fake.answer(LINEAR_FAKE_GRAPHQL, {

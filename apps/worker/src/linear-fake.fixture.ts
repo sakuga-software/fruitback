@@ -60,6 +60,9 @@ export function createLinearFake(): LinearFake {
   const attachments: FakeAttachment[] = [];
   const labels = new Map<string, string>();
   let granted = 0;
+  /** The codes already spent, and the refresh tokens that still work: each is good once, as in Linear. */
+  const spentCodes = new Set<string>();
+  const refreshTokens = new Set<string>();
 
   const graphql = (query: string, variables: Record<string, unknown>): unknown => {
     const operation = /Fruitback\w+/.exec(query)?.[0] ?? 'unknown';
@@ -184,15 +187,20 @@ export function createLinearFake(): LinearFake {
         return Promise.resolve(Response.json(body));
       }
       if (url === LINEAR_FAKE_TOKEN && init?.method === 'POST') {
-        // A code of the consent, or a refresh, gives a new pair of tokens; the code is not checked
-        // further, since the consent page of a test is the test's own.
+        // A code of the consent, once, or a refresh token that the fake issued and nobody used, gives a
+        // new pair of tokens. The code is not checked further: the consent page of a test is its own.
         const form = new URLSearchParams(String(init.body));
         const grant = form.get('grant_type');
+        const code = form.get('code') ?? '';
+        const refresh = form.get('refresh_token') ?? '';
         const usable =
-          (grant === 'authorization_code' && form.get('code') && form.get('code_verifier')) ||
-          (grant === 'refresh_token' && form.get('refresh_token'));
+          (grant === 'authorization_code' && code !== '' && form.get('code_verifier') && !spentCodes.has(code)) ||
+          (grant === 'refresh_token' && refreshTokens.has(refresh));
         if (!usable) return Promise.resolve(Response.json({ error: 'invalid_grant' }, { status: 400 }));
+        if (grant === 'authorization_code') spentCodes.add(code);
+        refreshTokens.delete(refresh);
         granted += 1;
+        refreshTokens.add(`lin_refresh_fake_${granted}`);
 
         return Promise.resolve(
           Response.json({
