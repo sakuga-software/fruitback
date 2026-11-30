@@ -231,8 +231,8 @@ tickets.
 
 - **The team side is measured before anything is cut.** `first-note.spec.ts` stops at a note kept by
   Fruitback. A second walk, `e2e/first-destination.spec.ts`, counts the actions from a signed-in owner
-  to a note that arrives in a tracker, against the stub of Linear of the tests. It writes its table here,
-  as the first walk does. The count below is read from the code, and the spec replaces it.
+  to a note that arrives in a tracker, against the fake Linear of the tests. It writes its list here,
+  as the first walk does: « The team side, measured ».
 - **No account is created by a connection of a tracker.** The token of Linear is an application
   (`actor=app`), and the user token of the GitHub App is used once and kept nowhere. Neither names a
   person, and neither says that an address is verified. An account still comes only from the e-mail
@@ -287,27 +287,50 @@ Measured on `main` at `581d4f86`, read from the code.
   « modes » ([modes.md](../modes.md)). « A default source and destination » of the ticket is one thing:
   where the notes of the first site go.
 
-### The team side, counted from the code
+### The team side, measured
 
-From an owner signed in, with a site and no destination, to a note in Linear. A list and not a table:
+From an owner signed in, with a site whose notes stay in Fruitback and its first note, to a note in
+Linear, in the order `e2e/first-destination.spec.ts` does it (FRU-752). The spec reads this list
+and fails when a click is added or taken away without it. A list and not a table:
 `first-note.spec.ts` reads every row of a table of this page that starts with a number as a row of
-the path above.
+the path above. The place is where the action happens: `console`, `linear` (the consent of Linear),
+`tab` (going back to a tab that is already open), `site`.
 
-1. In `console`: « Connect Linear or GitHub » at the end of the setup.
-2. In `console`: « Connect » on the tile of Linear, in « Connectors ».
-3. In `linear`: choose the workspace of Linear, then « Authorize ».
-4. In `console`: open the site, then the tab « Destinations ».
-5. In `console`: « Add a destination… ».
-6. In `console`: choose the team.
-7. In `console`: choose « Whole team » or a project.
-8. In `site`: the element, the note, « Send »: 3 actions.
+1. In `console`: « Connect Linear or GitHub » at the end of the setup
+2. In `console`: « Connect » on the tile of Linear, in « Connectors »
+3. In `linear`: « Authorize » in the consent of Linear
+4. In `console`: « Open the sites » in the panel of Linear
+5. In `console`: the site, in « Sites »
+6. In `console`: « Destinations » in the tabs of the site
+7. In `console`: « Add a destination… »
+8. In `console`: the team
+9. In `console`: « Add a project of Bench… »
+10. In `console`: « Bench, no project », the whole team
+11. In `tab`: go back to the tab of the site
+12. In `site`: click « Leave a note »
+13. In `site`: click the element of the page
+14. In `site`: type the note
+15. In `site`: click « Send »
 
-**About 10 actions after the first note, and two of the screens are found by the person.** With the
-rules above: « Send to Linear » at step 3 of the setup, the consent of Linear, and the team chosen in
-one list when there are several: **3 actions, or 2 with one team**, and the next note goes to Linear.
-The extension path counts **18 actions** today ([The path](#the-path)). Making the workspace on the
-page « Connect » takes the detour through the setup away for a person who starts from the extension.
-It saves the setup's own steps for them, and the spec counts how many.
+**15 actions after the first note: 10 to choose the destination, 1 in Linear, and 4 for the note.**
+The count read from the code said about 10. It missed three clicks: the way from « Connectors » to the
+site goes through the panel of the new connector and the list of the sites, and a team is chosen in
+two lists, the team then « The whole team » or a project. It also missed « Leave a note »: on a
+later visit, nothing opens the choice of an element for the person.
+
+What the spec does not count: the first walk (the sign-in, the site and its first note, which the
+end of the setup waits for), and the choice of a Linear workspace in the consent, which a person of
+one Linear workspace does not see. The consent is a page of the test; the token, the teams and the
+issue come from the fake Linear of the bench, in the process of the worker of the test. The
+extension carries the notes of a site of members; the spec gives the widget of the script the same
+session by its `transport`, so it needs no build of the extension. The note is in the fake Linear
+when the widget closes its composer: the worker answers once the issue is made.
+
+With the rules above: « Send to Linear » at step 3 of the setup, the consent of Linear, and the team
+chosen in one list when there are several: **3 actions, or 2 with one team**, before the note, in
+place of 11. The extension path counts **18 actions** today ([The path](#the-path)). Making the
+workspace on the page « Connect » takes the detour through the setup away for a person who starts
+from the extension. It saves the setup's own steps for them, and the spec counts how many.
 
 ### The decisions
 
