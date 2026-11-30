@@ -42,6 +42,8 @@ type Worker = {
   saves: unknown[];
   /** The next save fails, as a worker that did not answer. */
   failNext: boolean;
+  /** FRU-745: how many reads of the states of Linear fail before one answers. */
+  statesFailures: number;
 };
 
 /**
@@ -55,7 +57,7 @@ async function workerWith(
   linear: Settings = DEFAULTS,
   takes: Takes = { linear: ['replies'] },
 ): Promise<Worker> {
-  const worker: Worker = { linear, saves: [], failNext: false };
+  const worker: Worker = { linear, saves: [], failNext: false, statesFailures: 0 };
   const connectors = () => [
     {
       id: 'c1',
@@ -139,6 +141,12 @@ async function workerWith(
     if (pathname.endsWith('/c1/teams')) return json({ teams: [] });
     // FRU-745: the states of the teams the sites send to, the team of the place and another one.
     if (pathname.endsWith('/connectors/c1/states')) {
+      if (worker.statesFailures > 0) {
+        worker.statesFailures -= 1;
+
+        return route.fulfill({ status: 502, json: { error: 'connector-failed' } });
+      }
+
       return json({
         states: [
           { id: 'st_triage', name: 'Triage', type: 'triage', teamId: 't1', team: 'Web', stage: 'new' },
@@ -340,9 +348,14 @@ test('an owner chooses the status a note arrives in, and a status removed says �
     },
     { linear: ['replies', 'state', 'template', 'details'] },
   );
+  // The first read of the states fails: the panel says so, and « Try again » reads them again.
+  worker.statesFailures = 1;
   await openDestinations(page);
   await expect(row(page, 'Linear · Web').locator('[data-place-refused]')).toHaveText('Action required');
   await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await expect(drawer(page).locator('[data-states-failed]')).toContainText('The statuses of Linear did not load.');
+  await drawer(page).locator('[data-states-failed]').getByRole('button', { name: 'Try again' }).click();
+  await expect(drawer(page).locator('[data-states-failed]')).toHaveCount(0);
   await expect(drawer(page).locator('[data-setting-refused="state"]')).toContainText(
     'Linear refused the status of arrival',
   );

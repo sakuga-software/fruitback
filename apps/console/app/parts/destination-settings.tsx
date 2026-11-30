@@ -139,10 +139,13 @@ export function DestinationSettings({
   const own = connector.settings.places?.[key] ?? {};
   const [state, setState] = useState(own.state ?? '');
   const [states, setStates] = useState<TeamState[] | 'loading' | 'failed'>('loading');
+  /** How many times the states were asked: « Try again » asks once more (review of #1023). */
+  const [reads, setReads] = useState(0);
   const takesState = takes.includes('state');
   useEffect(() => {
     if (!takesState) return;
     let current = true;
+    setStates('loading');
     void call<{ states: TeamState[] }>('GET', `${base}/connectors/${connector.id}/states`).then((answer) => {
       if (!current) return;
       setStates(answer.ok ? answer.data.states.filter((each) => each.teamId === place.teamId) : 'failed');
@@ -151,7 +154,7 @@ export function DestinationSettings({
     return () => {
       current = false;
     };
-  }, [takesState, base, connector.id, place.teamId]);
+  }, [takesState, base, connector.id, place.teamId, reads]);
   const details = Object.fromEntries(DETAIL_LINES.map((line) => [line, boxes.includes(line)])) as Record<
     DetailLine,
     boolean
@@ -286,9 +289,14 @@ export function DestinationSettings({
           <section className="flex flex-col gap-[8px]" data-settings-state>
             <h3 className="text-small leading-auto font-semibold">{t('When an issue arrives')}</h3>
             {states === 'failed' ? (
-              <Problem>
-                {t('The statuses of {tool} did not load. The status of arrival stays as it is.', { tool })}
-              </Problem>
+              <div className="flex flex-col items-start gap-[8px]" data-states-failed>
+                <Problem>
+                  {t('The statuses of {tool} did not load. The status of arrival stays as it is.', { tool })}
+                </Problem>
+                <Button tone="outline" onClick={() => setReads((count) => count + 1)}>
+                  {t('Try again')}
+                </Button>
+              </div>
             ) : (
               <Choice
                 label={t('Status of arrival')}
