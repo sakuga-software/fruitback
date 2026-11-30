@@ -114,7 +114,12 @@ async function workerWith(page: Page, linear: Settings = DEFAULTS): Promise<Work
 
 const places = (page: Page) => page.getByRole('list', { name: `Destinations of ${SITE}` });
 const row = (page: Page, name: string) => places(page).locator('[data-place]').filter({ hasText: name });
-const drawer = (page: Page) => page.getByRole('dialog', { name: 'Linear · Web' });
+/** The drawer of the panel: HeroUI gives it no name, so it is found by its title. */
+/** The switch of the replies: its input is hidden, and a person presses its words. */
+const toggleReplies = (page: Page) =>
+  drawer(page).getByText('Show Linear comments as replies', { exact: true }).click();
+const drawer = (page: Page) =>
+  page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Linear · Web', exact: true }) });
 
 async function openDestinations(page: Page): Promise<void> {
   await page.goto(`${CONSOLE}/w/w1/sites/s1/destinations`);
@@ -148,14 +153,14 @@ test('an owner opens the settings of a Linear place, sees only what it takes, an
   await expect(replies).toBeChecked();
 
   // « Cancel » sends nothing.
-  await replies.click();
+  await toggleReplies(page);
   await drawer(page).getByRole('button', { name: 'Cancel' }).click();
   await expect(drawer(page)).toBeHidden();
   expect(worker.saves).toEqual([]);
 
   await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
   await expect(replies).toBeChecked();
-  await replies.click();
+  await toggleReplies(page);
   await drawer(page).getByRole('button', { name: 'Save' }).click();
   await expect(drawer(page)).toBeHidden();
   // Only what the panel shows, with the place: the worker keeps every other field.
@@ -179,7 +184,7 @@ test('a setting the tracker refused says « Action required » until the panel o
   // A save that fails keeps the panel open, with what the person chose.
   worker.failNext = true;
   const replies = drawer(page).getByRole('switch', { name: 'Show Linear comments as replies' });
-  await replies.click();
+  await toggleReplies(page);
   await drawer(page).getByRole('button', { name: 'Save' }).click();
   await expect(
     drawer(page).getByRole('alert').filter({ hasText: 'These settings did not change. Try again.' }),
