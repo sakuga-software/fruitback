@@ -26,7 +26,7 @@ import { StoreError } from './store.ts';
 const ALICE = { provider: 'email', subject: 'alice@acme.dev', email: 'alice@acme.dev' } as const;
 const BOB = { provider: 'email', subject: 'bob@acme.dev', email: 'bob@acme.dev' } as const;
 
-async function world(store: AccountStore): Promise<{ alice: Account; workspace: Workspace }> {
+export async function world(store: AccountStore): Promise<{ alice: Account; workspace: Workspace }> {
   const alice = await store.signIn(ALICE);
 
   return { alice, workspace: await store.createWorkspace('Acme', alice.id) };
