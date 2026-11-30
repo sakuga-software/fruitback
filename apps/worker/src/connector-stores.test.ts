@@ -98,7 +98,19 @@ function linearOf(organisations: Record<string, string>) {
       return Response.json({ data: { issueLabelCreate: { issueLabel: { id: `label_${name}`, name } } } });
     }
     if (operation === 'FruitbackCreateIssue') {
-      const input = variables.input as { teamId: string; description: string; title?: string; stateId?: string };
+      const input = variables.input as {
+        teamId: string;
+        projectId?: string;
+        description: string;
+        title?: string;
+        stateId?: string;
+      };
+      // A project Linear no longer has is refused as Linear refuses it, whatever the state (FRU-640).
+      if (input.projectId === 'project_gone') {
+        return Response.json({
+          errors: [{ message: 'Entity not found: Project', extensions: { code: 'INPUT_ERROR' } }],
+        });
+      }
       // FRU-745: a state the team does not have is refused as Linear refuses it, an INPUT_ERROR.
       if (input.stateId !== undefined && !['state_todo', 'state_triage'].includes(input.stateId)) {
         return Response.json({
@@ -679,6 +691,31 @@ describe('the status a note arrives in, at a Linear place (FRU-745)', () => {
 
     assert.equal((await acme.write('Arrives in triage.')).status, 201);
     assert.equal(linear.get('acme')?.at(-1)?.stateId, 'state_triage');
+  });
+
+  it('answers a place Linear refuses as before, and blames no state for it (review of #1023)', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    // The project of the place is gone from Linear, and the state set for it is a state of the team.
+    assert.equal(
+      await acme.accounts.setDestinations(acme.workspace.id, acme.site.id, [
+        { connector: acme.connector, teamId: 'team_design', projectId: 'project_gone' },
+      ]),
+      true,
+    );
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector, {
+      places: { 'team_design/project_gone': { state: 'state_todo' } },
+    });
+
+    const answer = await acme.write('Lost place.');
+    assert.equal(answer.status, 502, 'the widget keeps the note, as for any place Linear refuses');
+    assert.deepEqual(linear.get('acme'), [], 'no issue: the second creation differs by the state alone');
+    assert.equal(
+      (await acme.accounts.sealedKey(acme.connector))?.settings.refused,
+      undefined,
+      'the state is not blamed for the project',
+    );
   });
 
   it('creates the issue in the default state when the state was removed, and says « Action required »', async () => {
