@@ -52,8 +52,30 @@ import {
 } from './postgres-schema.ts';
 import { type TaskFields, type TaskLabel, isPriority } from './task-fields.ts';
 import { DONE_CLAIM_MS, DONE_NOTICE_KEEP_MS, type DoneNotice, type DoneNotices } from './done-notices.ts';
-import { NO_SITE, isSameNote, keptRowOf } from './note-rows.ts';
+import { NO_SITE, isSameNote, keptRowOf, rowOfIdentifier } from './note-rows.ts';
 import { checkedOf } from './reply-text.ts';
+
+/**
+ * FRU-751: a note kept in Fruitback arrives as a task with the defaults of its site, which the store
+ * wrote on its row in the same transaction: a status, so a stage that may not be `new`, an assignee, a
+ * priority and labels. Its row of the index takes them from that row, as `createTask` writes them, so
+ * the filters and the groups of the list see the task as it is. Nothing for a note of a tracker, or
+ * sent on to an address: the index keeps what `entry` says.
+ */
+function keptTaskColumns(entry: NoteEntry) {
+  const id = entry.place.kind === 'fruitback' ? rowOfIdentifier(entry.issue.identifier) : undefined;
+  if (id === undefined) return {};
+  const own = and(eq(notes.id, id), eq(notes.client_id, entry.site));
+
+  return {
+    stage: sql<string>`coalesce((SELECT ${notes.stage} FROM ${notes} WHERE ${own}), ${entry.stage})`,
+    task_assignee_id: sql<string | null>`(SELECT ${notes.assignee_account_id} FROM ${notes} WHERE ${own})`,
+    task_priority: sql<string | null>`(SELECT ${notes.priority} FROM ${notes} WHERE ${own})`,
+    task_label_ids: sql<
+      string[] | null
+    >`(SELECT array_agg(${note_labels.label_id} ORDER BY ${note_labels.label_id} COLLATE "C") FROM ${note_labels} WHERE ${note_labels.note_id} = ${id})`,
+  };
+}
 
 /** The index of the notes in the database of the worker (FRU-237). See `notes-index.ts`. */
 export function createPostgresNoteIndex(database: Database): NoteIndex {
@@ -228,6 +250,7 @@ export function createPostgresNoteIndex(database: Database): NoteIndex {
               // The instant the worker took it, not the one the widget wrote: nobody vouches for that one.
               created_at: now,
               checked_at: now,
+              ...keptTaskColumns(entry),
             })),
           )
           // A second attempt of one note, or a note a read wrote first, is the same note.
