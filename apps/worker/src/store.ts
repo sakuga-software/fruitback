@@ -203,11 +203,16 @@ export type NoteStore = {
    * write, FRU-468), and its page. `status-changed`: the status is gone or
    * hidden since the caller read it, and nothing is written. `undefined`: this store holds no such
    * note for this client. Absent: the status of a note is its tracker's, and changes there.
+   *
+   * `whileOpen` (FRU-707, a visitor on the note of another visitor): `status-changed` too when the note
+   * is done or closed under the lock of the write, and nothing is written: a member closed it since the
+   * caller read it.
    */
   setStatus?(
     target: ReplyTarget,
     status: { key: string | null; stage: NoteStage },
     client: ClientConfig | undefined,
+    whileOpen?: true,
   ): Promise<{ stage: NoteStage; was: NoteStage; page: string } | 'status-changed' | undefined>;
   /** Whether the store of this client takes a status, for a store that routes by client. */
   statusesFor?(client: ClientConfig | undefined): Promise<boolean>;

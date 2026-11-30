@@ -116,6 +116,41 @@ for (const { label, open, skip } of MIGRATED_DATABASES) {
       }
     });
 
+    it('moves a note only while it is open when the caller asks it, under the lock of the row (FRU-707)', async () => {
+      const { database, store } = await opened();
+      const note = await store.create(noteFixtureOf('sd_open', 'site_a'), undefined, POLICY);
+      await rowsOf(
+        database,
+        `INSERT INTO organization (id, name, slug, "createdAt") VALUES ('ws_a', 'A', 'ws_a', now())`,
+      );
+      await rowsOf(
+        database,
+        `INSERT INTO sites (id, workspace_id, origin, visibility, created_at) VALUES ('site_a', 'ws_a', '${SITE}', 'everyone', 1)`,
+      );
+      const target = { issue: note.id, clientId: 'site_a' };
+      const progress = { key: null, stage: 'progress' as const };
+
+      // Open: moved, as without `whileOpen`.
+      assert.deepEqual(await store.setStatus?.(target, progress, undefined, true), {
+        stage: 'progress',
+        was: 'new',
+        page: PAGE,
+      });
+      // A member closed it since the caller read it: nothing is written.
+      await rowsOf(database, `UPDATE notes SET stage = 'closed' WHERE id = ${Number(note.id)}`);
+      assert.equal(await store.setStatus?.(target, progress, undefined, true), 'status-changed');
+      assert.deepEqual(
+        (await rowsOf(database, `SELECT stage FROM notes WHERE id = ${Number(note.id)}`)).map((row) => row.stage),
+        ['closed'],
+      );
+      // A member, with no `whileOpen`, still moves a closed note.
+      assert.deepEqual(await store.setStatus?.(target, progress, undefined), {
+        stage: 'progress',
+        was: 'closed',
+        page: PAGE,
+      });
+    });
+
     it('reads twenty replies of a long thread, and one note for a write, never the whole page (FRU-499)', async () => {
       const { database } = await opened();
       // The rows that each statement of a read answers, in order.
