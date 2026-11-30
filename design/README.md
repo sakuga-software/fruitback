@@ -157,6 +157,7 @@ Snow, Zinc, Midnight, Graphite), the tints of the sidebar and the six accents ar
 | `spacing-row`, `shadow-segment`                                 | `36px`, see `theme.css`                                          | a row of a list or a table (the density); a segment chosen       |
 | `accent`, `accent-strong`                                       | `#dd2c27`, `#b91c1c`                                             | the main button, the focus ring, an alert; under the pointer     |
 | `done`                                                          | `#166534`                                                        | « Connected », « Active », a step done                           |
+| `fresh`                                                         | `#9a3412`                                                        | the title « New in Fruitback » of the catalogue (FRU-741)        |
 | `status-new`, `-todo`, `-progress`, `-done`, `-closed`, `-edge` | `#bec2c8`, `#d9dbdf`, `#f3bb3d`, `#5560c4`, `#a52a3a`, `#8a8a93` | the status of a note (FRU-334), and the edge of its drop         |
 | `rail`, `rail-active`, `rail-text`, `rail-muted`, `rail-accent` | `#18181b`, `#27272a`, `#d4d4d8`, `#a1a1aa`, `#ec5b57`            | the dark rail, until the sidebar of FRU-684 replaces it          |
 | `on-ink`                                                        | `#ffffff`                                                        | what is written on ink: the rail, a banner, a success drop       |

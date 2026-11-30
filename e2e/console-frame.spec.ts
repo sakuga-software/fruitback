@@ -519,6 +519,56 @@ test('every text of the bar is at 4.5:1 on what is behind it', async ({ page }) 
   );
 });
 
+/**
+ * The words in `root` that their own box cuts. A box that clips (`overflow` other than `visible`)
+ * cuts what its words draw outside it. The box of a text is the one of its font, from the top of the
+ * capitals to the bottom of the descenders. It does not change with `line-height`, so a line lower
+ * than the font cuts the « g » of « Settings ». The 1 px boxes of the texts for screen readers clip
+ * by design, and are not read.
+ */
+async function cutWords(root: Locator): Promise<string[]> {
+  return root.evaluate((element) => {
+    const cut: string[] = [];
+    for (const each of [element, ...element.querySelectorAll('*')]) {
+      const style = getComputedStyle(each);
+      const frame = each.getBoundingClientRect();
+      if (style.overflowY === 'visible' || frame.width <= 1 || frame.height <= 1) continue;
+      for (const node of each.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE || node.textContent?.trim() === '') continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const words = range.getBoundingClientRect();
+        if (words.top < frame.top - 0.5 || words.bottom > frame.bottom + 0.5) {
+          cut.push(
+            `« ${node.textContent} »: its font from ${words.top} to ${words.bottom}, its box from ${frame.top} to ${frame.bottom}`,
+          );
+        }
+      }
+    }
+
+    return cut;
+  });
+}
+
+for (const locale of ['en', 'fr'] as const) {
+  test(`no word of the bar or of the menu of the settings is cut by its box, in « ${locale} » (FRU-742)`, async ({
+    page,
+  }) => {
+    await stubWorker(page, { locale });
+    await page.goto(`${CONSOLE}/w/w1/settings`);
+    await expect(page.locator('main h1')).toBeVisible();
+    // « Settings » and « Réglages », where the note saw it, and the menu beside the screen.
+    await expect(rail(page).locator('nav').first().getByRole('link').last()).toHaveText(
+      locale === 'en' ? 'Settings' : 'Réglages',
+    );
+    const menu = page.locator('nav.kit-settings-nav');
+    await expect(menu.getByRole('link').first()).toBeVisible();
+
+    expect.soft(await cutWords(rail(page)), 'the bar').toEqual([]);
+    expect.soft(await cutWords(menu), 'the menu of the settings').toEqual([]);
+  });
+}
+
 test('the foot: « What’s new », the extension, the help, then the person, the links in another tab', async ({
   page,
 }) => {

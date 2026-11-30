@@ -747,8 +747,6 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'No limit': 'Sans limite',
   '{count} / hour': '{count} / heure',
   'To approve': 'À approuver',
-  'Notes from visitors on the sites that hold them. Approve one to send it on, or reject it.':
-    'Les notes des visiteurs sur les sites qui les retiennent. Approuvez-en une pour la transmettre, ou rejetez-la.',
   'The tracker no longer has the place of this site. The note still waits.':
     'L’outil de suivi n’a plus l’emplacement de ce site. La note attend toujours.',
   'This site sends its notes nowhere yet. The note still waits.':
@@ -2289,6 +2287,9 @@ export const FRENCH: Readonly<Record<string, string>> = {
   '1 send not delivered': '1 envoi non livré',
   '{count} sends not delivered': '{count} envois non livrés',
   Soon: 'Bientôt',
+  // FRU-741: the group of the new kinds at the top of the catalogue, and « Soon » as a button.
+  'New in Fruitback': 'Nouveautés',
+  '{source}: soon': '{source} : bientôt',
   'Add another {source} (1 connected)': 'Ajouter un autre {source} (1 connecté)',
   'Add another {source} ({count} connected)': 'Ajouter un autre {source} ({count} connectés)',
   '1 connected': '1 connecté',
