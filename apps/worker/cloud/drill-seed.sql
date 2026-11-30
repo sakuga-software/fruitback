@@ -150,6 +150,11 @@ INSERT INTO labels (id, workspace_id, name, color, created_at) VALUES
 INSERT INTO note_labels (note_id, label_id) VALUES
   (1, 'lbl_drill1');
 
+-- The defaults of a task of a site with no destination (FRU-751): a built-in status, a member, a
+-- priority and a label of the workspace, as JSON.
+UPDATE sites SET task_defaults = '{"status":"todo","assignee":"acc_drill1","priority":"high","labels":["lbl_drill1"]}'
+  WHERE id = 'site_drill3';
+
 INSERT INTO note_comments (note_id, author, body, created_at) VALUES
   (1, 'Alice Martin', 'We see it too.', 5),
   (1, NULL, 'Fixed in the next deployment.', 6);

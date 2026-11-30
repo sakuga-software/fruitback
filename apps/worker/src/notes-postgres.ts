@@ -1,9 +1,19 @@
 import { type SQL, and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import { DEFAULT_NOTE_STAGE, type Note, type NoteComment, type NoteIssue, noteSchema } from '@fruitback/shared';
+import {
+  DEFAULT_NOTE_STAGE,
+  type Note,
+  type NoteComment,
+  type NoteIssue,
+  type NoteStage,
+  noteSchema,
+} from '@fruitback/shared';
 import type { Database, Db } from './postgres.ts';
 import { migrated } from './postgres-migrate.ts';
-import { note_comments, notes, sites, statuses } from './postgres-schema.ts';
-import { OWN_SOURCE } from './site-statuses.ts';
+import { labels, note_comments, note_labels, notes, sites, statuses } from './postgres-schema.ts';
+import { member } from './auth-schema.ts';
+import { OWN_SOURCE, isBuiltIn } from './site-statuses.ts';
+import { type TaskDefaultGone, type TaskDefaults, type TaskPriority, readTaskDefaults } from './task-fields.ts';
+import type { ClientConfig } from './clients.ts';
 import {
   COMMENTS_PER_ISSUE,
   forgetNarrowingOf,
@@ -59,20 +69,48 @@ export function createPostgresNoteStore(database: Database): NoteStore {
     }
   };
 
-  /** One note written. `page.url` is already canonical: it is what the read asks for. */
-  const insert = async (db: Db, note: Note, now: number): Promise<CreatedIssue> => {
+  /**
+   * One note written. `page.url` is already canonical: it is what the read asks for.
+   *
+   * FRU-751: a note of a site with no destination (`client.connector` absent) becomes a task with the
+   * defaults of its site, in the same transaction: its status, its assignee, its priority and its
+   * labels. A default that no longer exists is left out, and the note still arrives. A note sent on to
+   * an address (a `rest` connector, kept here too) takes none: it has a destination.
+   */
+  const insert = async (
+    db: Db,
+    note: Note,
+    client: ClientConfig | undefined,
+    now: number,
+    resolved = new Map<string, Promise<ResolvedTaskDefaults | undefined>>(),
+  ): Promise<CreatedIssue> => {
+    const site = note.client?.id;
+    let defaults: ResolvedTaskDefaults | undefined;
+    if (client?.connector === undefined && site !== undefined) {
+      // The notes of a batch share their site: its defaults are read once for all of them.
+      const read = resolved.get(site) ?? resolveTaskDefaults(db, site);
+      resolved.set(site, read);
+      defaults = await read;
+    }
+    const arrival = arrivalOf(defaults);
     const [row] = await db
       .insert(notes)
       .values({
-        client_id: note.client?.id ?? null,
+        client_id: site ?? null,
         page_url: note.page.url,
-        stage: DEFAULT_NOTE_STAGE,
+        stage: arrival.stage,
+        status_key: arrival.key,
         payload: JSON.stringify(note),
         created_at: now,
         updated_at: now,
+        assignee_account_id: defaults?.assignee ?? null,
+        priority: defaults?.priority ?? null,
       })
       .returning({ id: notes.id });
     if (row === undefined) throw new StoreError('PostgreSQL kept a note and answered no number for it');
+    if (defaults !== undefined && defaults.labels.length > 0) {
+      await db.insert(note_labels).values(defaults.labels.map((label) => ({ note_id: row.id, label_id: label })));
+    }
 
     // No `url`: see `CreatedIssue`. An empty string would be a link to the current page.
     return { id: String(row.id), identifier: identifierFor(row.id) };
@@ -83,15 +121,18 @@ export function createPostgresNoteStore(database: Database): NoteStore {
     // One database for every site. The worker keeps the client in the key of its read cache, which
     // is what stops two sites from sharing an entry.
     scope: () => 'postgres',
-    create: (note) => through('keep the note', ({ run }) => run((db) => insert(db, note, Date.now()))),
+    // One transaction: the note and the labels of its defaults (FRU-751), or nothing.
+    create: (note, client) =>
+      through('keep the note', ({ transaction }) => transaction((tx) => insert(tx, note, client, Date.now()))),
     // One transaction: every note of the batch, or none, and then the `StoreError` that says so.
     // No parent: these notes are rows, not issues of a tracker.
-    createBatch: (batch) =>
+    createBatch: (batch, client) =>
       through('keep the notes', ({ transaction }) =>
         transaction(async (tx) => {
           const now = Date.now();
           const answers: BatchAnswer[] = [];
-          for (const note of batch) answers.push({ issue: await insert(tx, note, now) });
+          const resolved = new Map<string, Promise<ResolvedTaskDefaults | undefined>>();
+          for (const note of batch) answers.push({ issue: await insert(tx, note, client, now, resolved) });
 
           return answers;
         }),
@@ -558,4 +599,92 @@ export async function repliesOf(
       createdAt: new Date(row.created_at).toISOString(),
     })),
   );
+}
+
+/**
+ * The defaults of a task of one site (FRU-751), checked against what the workspace holds now: what a
+ * note that stays in Fruitback arrives with, and what was saved but no longer exists.
+ *
+ * - `status`: the status of the worker's store of the site, `key` `null` for a built-in one, as
+ *   `notes.status_key` writes it. Absent: the built-in status of the first stage.
+ * - `gone`: the saved defaults that the note cannot take: a status removed or hidden since, a person
+ *   who is no longer a member of the workspace, a label removed. The note arrives without them.
+ */
+export type ResolvedTaskDefaults = {
+  workspace: string;
+  saved: TaskDefaults;
+  status?: { key: string | null; stage: NoteStage };
+  assignee?: string;
+  priority?: TaskPriority;
+  labels: string[];
+  gone: TaskDefaultGone[];
+};
+
+/**
+ * The defaults of `site`, or `undefined` when the site is not one of this database. One read of the
+ * site, and one read for each kind of default it names: a site with none costs the read of its row.
+ * `workspace`: the site must be of it, for the console; absent, for a note, whose site is its own.
+ */
+export async function resolveTaskDefaults(
+  db: Db,
+  site: string,
+  workspace?: string,
+): Promise<ResolvedTaskDefaults | undefined> {
+  const [row] = await db
+    .select({ workspace: sites.workspace_id, defaults: sites.task_defaults })
+    .from(sites)
+    .where(workspace === undefined ? eq(sites.id, site) : and(eq(sites.id, site), eq(sites.workspace_id, workspace)));
+  if (row === undefined) return undefined;
+  const saved = readTaskDefaults(row.defaults);
+  const resolved: ResolvedTaskDefaults = { workspace: row.workspace, saved, labels: [], gone: [] };
+  if (saved.priority !== undefined) resolved.priority = saved.priority;
+  if (saved.status !== undefined) {
+    const status = await ownStatus(db, site, saved.status);
+    if (status === undefined) resolved.gone.push('status');
+    else resolved.status = status;
+  }
+  if (saved.assignee !== undefined) {
+    const [one] = await db
+      .select({ id: member.id })
+      .from(member)
+      .where(and(eq(member.organizationId, row.workspace), eq(member.userId, saved.assignee)));
+    if (one === undefined) resolved.gone.push('assignee');
+    else resolved.assignee = saved.assignee;
+  }
+  if (saved.labels !== undefined) {
+    const found = await db
+      .select({ id: labels.id })
+      .from(labels)
+      .where(and(eq(labels.workspace_id, row.workspace), inArray(labels.id, saved.labels)));
+    const held = new Set(found.map((label) => label.id));
+    // The labels that are still there, in the order they were saved; one removed is « gone ».
+    resolved.labels = saved.labels.filter((label) => held.has(label));
+    if (resolved.labels.length !== saved.labels.length) resolved.gone.push('labels');
+  }
+
+  return resolved;
+}
+
+/**
+ * The status `key` of the worker's store of `site`, as a task can be put in it: `undefined` when it is
+ * removed or hidden. A built-in status needs no row, as `createTask` takes it, unless a row hides it.
+ */
+async function ownStatus(
+  db: Db,
+  site: string,
+  key: string,
+): Promise<{ key: string | null; stage: NoteStage } | undefined> {
+  const [row] = await db
+    .select({ stage: statuses.stage, hidden: statuses.hidden })
+    .from(statuses)
+    .where(and(eq(statuses.site_id, site), eq(statuses.source, OWN_SOURCE), eq(statuses.key, key)));
+  if (row?.hidden === true) return undefined;
+  if (isBuiltIn(OWN_SOURCE, key)) return { key: null, stage: key as NoteStage };
+
+  return row === undefined ? undefined : { key, stage: row.stage as NoteStage };
+}
+
+/** The stage and the status of a note that arrives with these defaults, or with none. */
+export function arrivalOf(resolved: ResolvedTaskDefaults | undefined): { key: string | null; stage: NoteStage } {
+  return resolved?.status ?? { key: null, stage: DEFAULT_NOTE_STAGE };
 }

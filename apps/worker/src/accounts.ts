@@ -6,7 +6,7 @@ import type { AnalyticsConsent } from './analytics.ts';
 import { NOTE_STAGES, type NoteStage, type TaskIssue } from '@fruitback/shared';
 import type { ClientMap } from './clients.ts';
 import { PLUGIN_KINDS } from './trackers/kinds.ts';
-import type { NewTask, TaskChange, TaskLabel, TasksChange } from './task-fields.ts';
+import type { NewTask, TaskChange, TaskDefaultGone, TaskDefaults, TaskLabel, TasksChange } from './task-fields.ts';
 import type { DestinationSettings, PlaceSetting, SettingsPatch } from './destination-settings.ts';
 
 /**
@@ -1046,6 +1046,32 @@ export type AccountStore = {
   ): Promise<
     | { set: true; identifier: string; page: string }
     | { set: false; reason: 'not-found' | 'not-kept' | 'not-allowed' | 'not-member' | 'unknown-label' }
+  >;
+  /**
+   * The defaults of a task of a site (FRU-751): what a note that stays in Fruitback arrives with, as
+   * saved, and `gone`, the saved ones that no longer exist (a status removed or hidden, a person who
+   * left the workspace, a label removed). `undefined`: no such site in this workspace.
+   */
+  siteTaskDefaults(
+    workspace: string,
+    site: string,
+  ): Promise<{ defaults: TaskDefaults; gone: TaskDefaultGone[] } | undefined>;
+  /**
+   * Writes the defaults of a task of a site whole (FRU-751), checked in one transaction with the site
+   * held, as `createTask` checks the same fields. Empty: none, as a site of before.
+   *
+   * - `not-found`: no such site in this workspace.
+   * - `unknown-status`: no such status for this site; `status-hidden`: it is hidden.
+   * - `not-member`: the assignee is not a member of the workspace.
+   * - `unknown-label`: a label is not one of the workspace.
+   */
+  setSiteTaskDefaults(
+    workspace: string,
+    site: string,
+    defaults: TaskDefaults,
+  ): Promise<
+    | { set: true }
+    | { set: false; reason: 'not-found' | 'unknown-status' | 'status-hidden' | 'not-member' | 'unknown-label' }
   >;
   /**
    * Deletes a task the worker keeps (FRU-665), its replies and its labels, with the rights of

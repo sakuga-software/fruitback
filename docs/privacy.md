@@ -454,6 +454,13 @@ The table `done_notices` keeps one row for each note that waits:
   fields, and so does an agent key of that site. The assignee is cleared when the account goes. A label goes with its workspace, or when
   a person removes it. The fields go with their note.
 
+- The defaults of a task of a site, in `sites.task_defaults`, as JSON: the status, the
+  account, the priority and the labels that a note which stays in Fruitback arrives with. An owner or
+  an admin sets them, and reads them back. The account is an id, never a name or an address: the
+  name is read from the members when the console shows it. A person who leaves the workspace is no
+  longer given the tasks that arrive after, and the id stays in the column until an owner or an admin
+  saves the defaults again. The column goes with its site, and is empty for a site that sets none.
+
 - A task written by hand in the console, or by an agent key that writes (`create_task` of `/mcp`), in
   the table `notes` with the notes of its site: its title and its text as the person or the agent
   wrote them, in the clear, and its author, the account and the name it had then (for an agent, the
