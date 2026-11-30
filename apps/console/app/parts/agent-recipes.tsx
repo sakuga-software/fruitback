@@ -25,6 +25,7 @@ import type { MarkedKind } from '../connector-marks';
 import { msg, t } from '../i18n';
 import { type Listed, known } from '../listed';
 import { copyText, problemOf } from '../problems';
+import { ReadProblem } from '../read-problem';
 import { siteName } from '../site-address';
 import { Button, Chip, Choice, Dialog, DialogFoot, LinkButton, Pick, Problem, Snippet } from '../ui';
 import { useLocale } from '../use-locale';
@@ -313,6 +314,8 @@ function RoutineSteps({ workspace, connectors, sites, available, onAdded }: Prop
   const [moment, setMoment] = useState<AgentMoment>('verified-note');
   // What the chosen site calls today, read when it is chosen: a trigger that this step would replace.
   const [today, setToday] = useState<AgentTrigger | null | 'loading' | 'failed'>('loading');
+  // « Try again » of that read: each press reads it once more.
+  const [reads, setReads] = useState(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
   const [saved, setSaved] = useState<{ site: string; routine: string } | undefined>();
@@ -339,13 +342,14 @@ function RoutineSteps({ workspace, connectors, sites, available, onAdded }: Prop
     return () => {
       current = false;
     };
-  }, [workspace.id, siteId]);
+  }, [workspace.id, siteId, reads]);
 
   const replaced = routine === undefined || typeof today === 'string' ? undefined : replacedBy(today, routine);
   const replacedName = all.find((each) => each.id === replaced);
 
   async function turnOn() {
-    if (busy || routine === undefined || siteId === undefined) return;
+    // Until the trigger of the site is read, a press could replace what it calls without a word (review).
+    if (busy || routine === undefined || siteId === undefined || typeof today === 'string') return;
     setBusy(true);
     setProblem(undefined);
     setSaved(undefined);
@@ -498,9 +502,23 @@ function RoutineSteps({ workspace, connectors, sites, available, onAdded }: Prop
                 })}
               </p>
             ) : null}
+            {today === 'failed' ? (
+              <div role="alert" className="flex flex-wrap items-center gap-[12px]">
+                <p className="min-w-0 flex-1 text-small">
+                  {t('The trigger of this site did not load.')} <ReadProblem />
+                </p>
+                <Button tone="outline" onClick={() => setReads((count) => count + 1)}>
+                  {t('Try again')}
+                </Button>
+              </div>
+            ) : null}
             {problem === undefined ? null : <Problem>{t(problem)}</Problem>}
             <div className="flex flex-wrap items-center gap-[12px]">
-              <Button size="panel" disabled={busy || saved !== undefined} onClick={() => void turnOn()}>
+              <Button
+                size="panel"
+                disabled={busy || saved !== undefined || typeof today === 'string'}
+                onClick={() => void turnOn()}
+              >
                 {busy ? t('Saving…') : t('Turn on for this site')}
               </Button>
               <p role="status" className="text-small font-semibold text-done">

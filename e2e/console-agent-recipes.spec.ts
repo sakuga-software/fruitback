@@ -46,8 +46,16 @@ type Options = {
   triggers?: Record<string, unknown>;
   /** The next write of a trigger is refused with this code. */
   refuseTrigger?: string;
+  /** How many reads of a trigger fail first, with a 500. */
+  failedReads?: number;
 };
-type Worker = { connectors: unknown[]; added: unknown[]; triggers: unknown[]; refuseTrigger: string | undefined };
+type Worker = {
+  connectors: unknown[];
+  added: unknown[];
+  triggers: unknown[];
+  refuseTrigger: string | undefined;
+  failedReads: number;
+};
 
 async function workerWith(page: Page, options: Options = {}): Promise<Worker> {
   const worker: Worker = {
@@ -55,6 +63,7 @@ async function workerWith(page: Page, options: Options = {}): Promise<Worker> {
     added: [],
     triggers: [],
     refuseTrigger: options.refuseTrigger,
+    failedReads: options.failedReads ?? 0,
   };
   const answer = (pathname: string, route: Route) => {
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
@@ -75,7 +84,13 @@ async function workerWith(page: Page, options: Options = {}): Promise<Worker> {
     const trigger = /^\/console\/workspaces\/w1\/sites\/(s\d)\/agent-trigger$/.exec(pathname);
     if (trigger !== null) {
       const site = trigger[1] as string;
-      if (route.request().method() === 'GET') return json({ trigger: options.triggers?.[site] ?? null });
+      if (route.request().method() === 'GET') {
+        if (worker.failedReads > 0) {
+          worker.failedReads -= 1;
+          return json({ error: 'store-unavailable' }, 500);
+        }
+        return json({ trigger: options.triggers?.[site] ?? null });
+      }
       const body = route.request().postDataJSON() as Record<string, unknown>;
       worker.triggers.push({ site, ...body });
       const refused = worker.refuseTrigger;
@@ -305,10 +320,23 @@ test('the errors: a Fruitback that cannot keep a token, and a trigger the worker
 
   // A routine of the workspace is what step 4 calls. A refusal says why, and keeps what was chosen.
   await page.unrouteAll({ behavior: 'ignoreErrors' });
-  const worker = await workerWith(page, { connectors: [HOOK, ROUTINE], refuseTrigger: 'forbidden' });
+  const worker = await workerWith(page, {
+    connectors: [HOOK, ROUTINE],
+    refuseTrigger: 'forbidden',
+    triggers: { s1: { connector: 'c2', moment: 'verified-note', enabled: true, waiting: 0 } },
+    failedReads: 1,
+  });
   await page.goto(`${CONSOLE}/w/w1/connectors`);
   await openRecipe(page, 'claude-routine', 'Claude Code');
   await expect(step(page, 3)).toContainText('Or call a routine already connected, at step 4.');
+  // What the site calls today did not load: nothing is turned on blindly over it (review, #6d2895).
+  await expect(step(page, 4).getByRole('alert')).toContainText('The trigger of this site did not load.');
+  await expect(step(page, 4).getByRole('button', { name: 'Turn on for this site' })).toBeDisabled();
+  await step(page, 4).getByRole('button', { name: 'Try again' }).click();
+  await expect(step(page, 4).locator('[data-replaces]')).toHaveText(
+    'This site calls REST API · hooks.acme.dev today. Turning it on here calls the routine instead.',
+  );
+  await expect(step(page, 4).getByRole('button', { name: 'Turn on for this site' })).toBeEnabled();
   await step(page, 4).getByText('A person of the team moves a note to To do', { exact: true }).click();
   await step(page, 4).getByRole('button', { name: 'Turn on for this site' }).click();
   await expect(step(page, 4).getByRole('alert')).toHaveText(
