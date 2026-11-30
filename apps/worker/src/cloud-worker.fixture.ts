@@ -44,6 +44,8 @@ export async function cloudWorker(options: {
    * the test's own: it sends the browser back to the callback with a code.
    */
   linear?: boolean;
+  /** With `linear`: how many teams its Linear has (FRU-753). One by default. */
+  linearTeams?: number;
 }) {
   // From the data folder of `initdb` on disk: each spec starts a worker, and `initdb` costs 1.5 to
   // 2.5 s of CPU each time on a loaded machine (measured). The first worker writes the file.
@@ -85,7 +87,7 @@ export async function cloudWorker(options: {
           await authOptions(settings, await database.pool(), sessions, createPostgresKv(database), accounts),
         );
   const kv = createMemoryKv();
-  const linear = options.linear === true ? createLinearFake() : undefined;
+  const linear = options.linear === true ? createLinearFake({ teams: options.linearTeams ?? 1 }) : undefined;
   if (linear !== undefined) installLinearFake(linear);
   const sent: MailMessage[] = [];
   const received: { method: string; path: string; authorization: boolean; cookie: boolean }[] = [];

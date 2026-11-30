@@ -1,4 +1,4 @@
-import { type Site, type Workspace, call, workspaceAddress } from '../api';
+import { type Site, type Workspace, call, placesOf, workspaceAddress } from '../api';
 import { agoInSentence } from '../ago';
 import { t } from '../i18n';
 import { extensionInstallFor } from '../extension-store';
@@ -10,6 +10,7 @@ import { Button, LinkButton, OptionCard, Problem, Snippet, SuccessMark } from '.
 import { useLocale } from '../use-locale';
 import { siteLabel } from '../site-address';
 import { SetupGuide } from '../setup-guide';
+import { type ConnectorReturn, WhereNotesGo } from './setup-destination';
 import {
   type FirstNote,
   type Way,
@@ -46,8 +47,19 @@ import {
  * The step waits for the first note (`setup.tsx` reads the site again), and « Open the console »
  * stays, for a person who does not send one now. On Fruitback Cloud, the guide of the extension is
  * folded under the cards (FRU-486).
+ *
+ * Under the cards, « Where the notes go » (FRU-753, `setup-destination.tsx`): `returned` is what the
+ * way back of a connection that it started said.
  */
-export function PutOnSite({ workspace, site }: { workspace: Workspace; site: Site }) {
+export function PutOnSite({
+  workspace,
+  site,
+  returned,
+}: {
+  workspace: Workspace;
+  site: Site;
+  returned?: ConnectorReturn | undefined;
+}) {
   useLocale();
   const snippet = snippetFor(site);
   const { copied, copy } = useCopy(snippet);
@@ -208,6 +220,7 @@ export function PutOnSite({ workspace, site }: { workspace: Workspace; site: Sit
         {cards[recommended]}
         {cards[recommended === 'extension' ? 'script' : 'extension']}
       </div>
+      <WhereNotesGo workspace={workspace} site={site} returned={returned} />
       {/* The guide walks the sign-in of Fruitback Cloud, which a self-hosted console does not use. */}
       {BY_SIGN_IN ? <SetupGuide /> : null}
       {/* The drop beats while the page reads the site again. It hangs in the gutter: the words stay on the column. */}
@@ -291,6 +304,7 @@ export function FirstNoteIn({ workspace, site }: { workspace: Workspace; site: S
     };
   }, [workspace, site]);
   const link = first === undefined ? undefined : firstNoteLink(first, site);
+  const place = placesOf(site)[0]?.label;
 
   return (
     <div role="status" className="mt-9 flex flex-col gap-2.5 border-t border-line pt-7">
@@ -321,15 +335,22 @@ export function FirstNoteIn({ workspace, site }: { workspace: Workspace; site: S
           </figcaption>
         </figure>
       )}
-      <p className="text-body leading-[1.55] text-muted">
-        {t('It waits in the {workspace} workspace. Send your notes to a tracker or your own API whenever you like.', {
-          workspace: workspace.name,
-        })}
-      </p>
+      {/* FRU-753: a site that sends its notes to a tracker says where the note went, and offers no tracker. */}
+      {place === undefined ? (
+        <p className="text-body leading-[1.55] text-muted">
+          {t('It waits in the {workspace} workspace. Send your notes to a tracker or your own API whenever you like.', {
+            workspace: workspace.name,
+          })}
+        </p>
+      ) : (
+        <p className="text-body leading-[1.55] text-muted">{t('It went to {place}.', { place })}</p>
+      )}
       <div className="mt-2 flex flex-wrap gap-2.5">
-        <Button inset={22} to={`/w/${workspaceAddress(workspace)}/connectors`}>
-          {t('Connect Linear or GitHub')}
-        </Button>
+        {place === undefined ? (
+          <Button inset={22} to={`/w/${workspaceAddress(workspace)}/connectors`}>
+            {t('Connect Linear or GitHub')}
+          </Button>
+        ) : null}
         <Button tone="outline" size="page" inset={18} to={`/w/${workspaceAddress(workspace)}/sites`}>
           {t('Open the console')}
         </Button>
