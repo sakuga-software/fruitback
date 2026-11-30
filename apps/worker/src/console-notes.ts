@@ -543,19 +543,24 @@ async function setStatus(id: string, request: Request, context: NotesContext): P
 
 /**
  * Puts a note in a status of its site, with the rights of the caller (the author of the note, or a
- * role that manages the sites), and answers as `POST …/notes/<note>/status` does. FRU-707: « Put this
- * status back » of the history of a note writes the same way.
+ * role that manages the sites), and answers as `POST …/notes/<note>/status` does.
+ *
+ * FRU-707: « Put this status back » of the history of a note writes the same way, with
+ * `undoesVisitor`: the status of before that a visitor changed. A member undoes any action of a
+ * visitor (the decision for FRU-707), so the caller's role need not manage the sites there; the
+ * caller still sees the tracker and reaches the site (`restoreVersion`).
  */
 export async function writeNoteStatus(
   context: NotesContext,
   note: { site: string; note: string },
   key: string,
   asked: unknown,
+  undoesVisitor = false,
 ): Promise<Response> {
   const { headers } = context;
   const answer = await context.accounts.setNoteStatus(context.workspace, note.site, note.note, key, {
     account: context.account,
-    manages: context.allowed('manage-sites'),
+    manages: undoesVisitor || context.allowed('manage-sites'),
   });
   if (!answer.set) {
     switch (answer.reason) {

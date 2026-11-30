@@ -261,21 +261,25 @@ describe('a visitor changes the status of the open note of another visitor (FRU-
     assert.deepEqual(await versionsOf(site, 'vc_1'), []);
   });
 
-  it('puts the status back with the rights of the status route: a plain member who may not move it is refused', async () => {
+  it('lets any member who sees the tracker put back a status a visitor changed, and no guest', async () => {
     const site = await aCollaborateSite();
-    assert.equal((await statusOf(site, site.issue, 'own:progress', { key: KEY_B })).status, 200);
+    assert.equal((await statusOf(site, site.issue, 'own:closed', { key: KEY_B })).status, 200);
     const [version] = await versionsOf(site, 'vc_1');
-
-    // Dana is a plain member of the workspace: she sees the tracker, she does not manage the sites.
+    // Gus is a guest: he does not see the tracker. Dana is a plain member: she sees it, she does not
+    // manage the sites, and she did not write the note.
+    const gus = await signInTo(site.world, 'gus@acme.dev');
+    await memberOf(site.world, site.workspace, gus.id, 'guest');
     const dana = await signInTo(site.world, 'dana@acme.dev');
     await memberOf(site.world, site.workspace, dana.id, 'member');
 
-    const byDana = await putBack(site, 'vc_1', String(version?.id), dana.token);
+    const byGus = await putBack(site, 'vc_1', String(version?.id), gus.token);
+    assert.deepEqual([byGus.status, byGus.body.error], [403, 'forbidden']);
+    assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'closed');
 
-    assert.deepEqual([byDana.status, byDana.body.error], [403, 'not-allowed']);
-    assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'progress');
-    // The owner manages the sites: the status of before comes back.
-    assert.equal((await putBack(site, 'vc_1', String(version?.id))).status, 200);
+    // A member undoes any action of a visitor (FRU-707): the note the visitor closed is open again.
+    const byDana = await putBack(site, 'vc_1', String(version?.id), dana.token);
+    assert.equal(byDana.status, 200, JSON.stringify(byDana.body));
+    assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'new');
   });
 
   it('closes it, and then it is the team’s: no visitor moves it again', async () => {

@@ -1285,6 +1285,7 @@ Each holds under these conditions, which the worker checks, never the widget alo
   kept, never erased by the visitor
   (test:`lets a member put the text of before back from the history`,
   test:`moves it, keeps the status of before, and a member puts it back from the history`,
+  test:`lets any member who sees the tracker put back a status a visitor changed, and no guest`,
   test:`takes it off the page, closed and kept, and a member restores it`).
   The reply of an edit or of a deletion names « a visitor », never the name the note was sent with.
 - A visitor's status sends no e-mail of a note done and calls no trigger of the site: a visitor does
