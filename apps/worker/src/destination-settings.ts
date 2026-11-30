@@ -50,14 +50,14 @@ export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSe
   // FRU-744: the template and the details, for every tool that takes a description or a message.
   // FRU-745: the status of arrival of a Linear place. FRU-746: of a Jira project (a transition after
   // the create), a ClickUp list (a status) and an Asana project (a section). FRU-747: the assignee of
-  // Linear, GitHub and GitLab. FRU-749: the labels, the priority and the milestone that each tool takes
-  // (« What each tool takes »).
+  // Linear, GitHub and GitLab. FRU-748: the assignee of Jira, ClickUp and Asana. FRU-749: the labels,
+  // the priority and the milestone that each tool takes (« What each tool takes »).
   linear: ['replies', 'state', 'assignee', 'template', 'details', 'labels', 'priority', 'milestone'],
   github: ['assignee', 'template', 'details', 'labels', 'milestone'],
   gitlab: ['assignee', 'template', 'details', 'labels', 'milestone'],
-  jira: ['state', 'template', 'details', 'labels', 'priority'],
-  clickup: ['state', 'template', 'details', 'labels', 'priority'],
-  asana: ['state', 'template', 'details', 'labels'],
+  jira: ['state', 'assignee', 'template', 'details', 'labels', 'priority'],
+  clickup: ['state', 'assignee', 'template', 'details', 'labels', 'priority'],
+  asana: ['state', 'assignee', 'template', 'details', 'labels'],
   slack: ['template', 'details'],
   rest: [],
   'claude-routine': [],

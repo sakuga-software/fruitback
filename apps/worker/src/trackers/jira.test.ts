@@ -324,6 +324,82 @@ describe('a note in Jira (FRU-622)', () => {
   });
 });
 
+describe('the assignee of a Jira project (FRU-748)', () => {
+  const placed = (assignee: string, refusals: [string, string, string][]): ClientPolicy => ({
+    ...POLICY,
+    places: { [PLACE]: { assignee } },
+    settingRefused: async (place, setting, cause) => {
+      refusals.push([place, setting, cause]);
+    },
+  });
+
+  it('lists the active people of an Atlassian account who can be assigned, past a short page', async () => {
+    const jira = fakeJira();
+    // A window of 50 users, of whom one cannot be assigned here: the first page is short, not the last.
+    jira.state.users.push(
+      ...Array.from({ length: 60 }, (_, index) => ({
+        accountId: `user-${index}`,
+        displayName: `User ${index}`,
+        active: true,
+        accountType: 'atlassian',
+      })),
+    );
+    jira.state.notAssignable.add('user-0');
+    const people = await plugin.people?.(accessTo(jira), PLACE);
+
+    assert.deepEqual(people?.slice(0, 2), [
+      { id: '5b10a2844c20165700ede21g', name: 'Mia Krystof' },
+      { id: '5b109f2e9729b51b54dc274d', name: 'Ana Lopez' },
+    ]);
+    assert.equal(people?.length, 2 + 59, 'no app, no inactive person, nobody Jira does not let take issues');
+    assert.equal(people?.at(-1)?.id, 'user-59');
+  });
+
+  it('creates the issue assigned to the person of the place', async () => {
+    const jira = fakeJira();
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(jira), { connector: 'con_1' });
+    await store.create(note(), { teamId: PLACE }, placed('5b109f2e9729b51b54dc274d', refusals));
+
+    assert.deepEqual(jira.state.issues[0]?.fields.assignee, { id: '5b109f2e9729b51b54dc274d' });
+    assert.deepEqual(refusals, []);
+  });
+
+  it('creates the issue unassigned when Jira refuses the person, and says why', async () => {
+    const jira = fakeJira();
+    jira.state.notAssignable.add('5b109f2e9729b51b54dc274d');
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(jira), { connector: 'con_1' });
+    const created = await store.create(note(), { teamId: PLACE }, placed('5b109f2e9729b51b54dc274d', refusals));
+
+    assert.equal(created.identifier, 'DES-1', 'the note is not lost for a setting');
+    assert.equal(jira.state.issues.length, 1);
+    assert.equal(jira.state.issues[0]?.fields.assignee, undefined);
+    assert.deepEqual(refusals, [
+      [PLACE, 'assignee', "Jira responded 400: User '5b109f2e9729b51b54dc274d' cannot be assigned issues."],
+    ]);
+  });
+
+  it('answers a project Jira refuses as before, and blames no assignee for it', async () => {
+    const jira = fakeJira();
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(jira), { connector: 'con_1' });
+    // A project that Jira no longer has: refused with or without the assignee.
+    await assert.rejects(
+      store.create(
+        note(),
+        { teamId: `${SITE_ID}/10009` },
+        {
+          ...placed('5b109f2e9729b51b54dc274d', refusals),
+          places: { [`${SITE_ID}/10009`]: { assignee: '5b109f2e9729b51b54dc274d' } },
+        },
+      ),
+      StoreError,
+    );
+    assert.deepEqual(refusals, []);
+  });
+});
+
 describe('a workspace connects Jira (FRU-622)', () => {
   const worldWith = worlds();
 

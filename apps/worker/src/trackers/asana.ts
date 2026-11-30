@@ -14,8 +14,10 @@ import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
 import {
   MAX_OPTIONS,
+  MAX_PEOPLE,
   type PlaceOptions,
   type TrackerOption,
+  type TrackerPerson,
   askedSettings,
   createWithSettings,
   isReadLabel,
@@ -314,49 +316,72 @@ function createAsanaStore(
       const project = await projectOf(access, client?.teamId);
       const tag = await tagOf(access, project.workspace.gid, pageTag(project.gid, note.page.url, note.client?.id));
       // FRU-746: the section of arrival. A task that names a section joins the project through it.
+      // FRU-748: the assignee of the place, the gid of an Asana user. A person Asana refuses (`400`,
+      // « Not a user in Organization ») or leaves out leaves the task unassigned, and the destination
+      // says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const section = place?.settings.state;
       // FRU-749: the tags of the place, by gid, beside the tag of the page, which a read lists the tasks of.
       const own = (place?.settings.labels ?? []).filter((gid) => gid !== tag);
-      const post = async (section: string | undefined, kept: readonly string[] = []) =>
-        asana(
-          access,
-          '/tasks?opt_fields=permalink_url',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              data: {
-                name: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
-                notes: buildIssueDescription(note, {
-                  ...policy.issueText,
-                  ...(policy.locale === undefined ? {} : { locale: policy.locale }),
+      const kept = place?.settings.assignee;
+      const assignee = kept !== undefined && GID.test(kept) ? kept : undefined;
+      if (kept !== undefined && assignee === undefined) {
+        await place?.refused('assignee', `${kept} is not the gid of an Asana user`);
+      }
+      let sent = false;
+      const created = createdTaskSchema.safeParse(
+        await createWithSettings(
+          askedSettings(
+            {
+              ...(place?.settings ?? {}),
+              state: section,
+              assignee: assignee === undefined ? undefined : place?.settings.assignee,
+              labels: own,
+            },
+            ['state', 'assignee', 'labels'],
+          ),
+          (asked) => {
+            sent = asked.includes('assignee');
+            const into = asked.includes('state') ? section : undefined;
+
+            return asana(
+              access,
+              `/tasks?opt_fields=${sent ? 'permalink_url,assignee' : 'permalink_url'}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  data: {
+                    name: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
+                    notes: buildIssueDescription(note, {
+                      ...policy.issueText,
+                      ...(policy.locale === undefined ? {} : { locale: policy.locale }),
+                    }),
+                    ...(into === undefined
+                      ? { projects: [project.gid] }
+                      : { memberships: [{ project: project.gid, section: into }] }),
+                    tags: asked.includes('labels') ? [tag, ...own] : [tag],
+                    ...(sent ? { assignee } : {}),
+                  },
                 }),
-                ...(section === undefined
-                  ? { projects: [project.gid] }
-                  : { memberships: [{ project: project.gid, section }] }),
-                tags: kept.includes('labels') ? [tag, ...own] : [tag],
               },
-            }),
+              // With a section, a `404` may be the section's: the task without it tells them apart.
+              { project: into === undefined },
+            );
           },
-          // With a section, a `404` may be the section's: the task without it tells them apart.
-          { project: section === undefined },
-        );
-      const section = place?.settings.state;
-      // Asana refused the task with the section: the same task without it tells the section from the
-      // project. It is created: the section was refused. It is refused too: the project is.
-      const answer = await createWithSettings(
-        askedSettings({ ...(place?.settings ?? {}), labels: own }, ['state', 'labels']),
-        (kept) => post(kept.includes('state') ? section : undefined, kept),
-        (error) => error instanceof AsanaAnswered && (error.status === 400 || error.status === 404),
-        place?.refused,
-        (error) =>
-          error instanceof AsanaAnswered && error.said !== undefined
-            ? `${error.message}: ${error.said}`
-            : String(error instanceof Error ? error.message : error),
+          // Asana refused the task with a setting: the same task without the last one tells them apart.
+          // It is created: that setting was refused. It is refused with none: the project is.
+          (error) => error instanceof AsanaAnswered && (error.status === 400 || error.status === 404),
+          place?.refused,
+          (error) =>
+            error instanceof AsanaAnswered && error.said !== undefined
+              ? `${error.message}: ${error.said}`
+              : String(error instanceof Error ? error.message : error),
+        ),
       );
-      const created = z
-        .object({ data: z.object({ gid: z.string(), permalink_url: z.string().optional() }) })
-        .safeParse(answer);
+      if (sent && created.success && created.data.data.assignee?.gid !== assignee) {
+        await place?.refused('assignee', `Asana did not assign the user ${assignee}`);
+      }
       if (!created.success) throw new StoreError('Asana returned no task');
       const gid = created.data.data.gid;
       const issue = {
@@ -541,6 +566,60 @@ async function revoke(
   }).catch(() => undefined);
 }
 
+const createdTaskSchema = z.object({
+  data: z.object({
+    gid: z.string(),
+    permalink_url: z.string().optional(),
+    // FRU-748: who Asana assigned, asked with `opt_fields=assignee`.
+    assignee: z.object({ gid: z.string() }).nullable().optional(),
+  }),
+});
+
+const membershipsSchema = z.object({
+  data: z.array(
+    z.object({
+      member: z.object({
+        gid: z.string(),
+        resource_type: z.string().optional(),
+        name: z.string().nullable().optional(),
+      }),
+    }),
+  ),
+  next_page: z.object({ offset: z.string() }).nullable().optional(),
+});
+
+/** The most memberships a page of Asana gives. */
+const MEMBERSHIPS_PAGE = 100;
+
+/**
+ * The people a task of the project `place` can be assigned to (FRU-748): the users who are members of
+ * the project, as « Get memberships » lists them (`GET /memberships?parent=`; « Get memberships from a
+ * project » is deprecated). A team member of the project is not a person, and is left out. Every page,
+ * `MAX_PEOPLE` at most.
+ */
+async function projectMembersOf(access: TrackerAccess, place: string): Promise<TrackerPerson[]> {
+  if (!GID.test(place)) throw new StoreError('This destination names no Asana project');
+  const people: TrackerPerson[] = [];
+  let offset: string | undefined;
+  do {
+    const params = new URLSearchParams({
+      parent: place,
+      limit: String(MEMBERSHIPS_PAGE),
+      opt_fields: 'member.name,member.resource_type',
+      ...(offset === undefined ? {} : { offset }),
+    });
+    const read = membershipsSchema.safeParse(await asana(access, `/memberships?${params}`, {}, { project: true }));
+    if (!read.success) throw new StoreError('Asana returned no members');
+    for (const { member } of read.data.data) {
+      if (member.resource_type !== undefined && member.resource_type !== 'user') continue;
+      people.push({ id: member.gid, name: member.name ?? member.gid });
+    }
+    offset = read.data.next_page?.offset;
+  } while (offset !== undefined && people.length < MAX_PEOPLE);
+
+  return people.slice(0, MAX_PEOPLE);
+}
+
 export const plugin: TrackerPlugin = {
   kind: 'asana',
   name: 'Asana',
@@ -644,6 +723,8 @@ export const plugin: TrackerPlugin = {
       throw error;
     }
   },
+  // FRU-748: the users who are members of the project.
+  people: projectMembersOf,
   store: (access, options) => createAsanaStore(access, options),
   async disconnect(access, client) {
     const credential = await access.credential();

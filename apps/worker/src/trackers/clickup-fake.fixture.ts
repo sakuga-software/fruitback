@@ -38,7 +38,27 @@ export function fakeClickup() {
     valid: new Set<string>([PERSONAL]),
     codes: new Set<string>(),
     generation: 0,
-    teams: [{ id: '9001', name: 'Acme', color: '#000000', avatar: null, members: [] }],
+    /**
+     * FRU-748: the members of each Workspace, as « Get Teams » gives them. `assignable`: the users a
+     * task can take; ClickUp answers `400` for another one. `dropped`: users ClickUp leaves out of the
+     * task with no error.
+     */
+    teams: [
+      {
+        id: '9001',
+        name: 'Acme',
+        color: '#000000',
+        avatar: null,
+        members: [
+          { user: { id: 183, username: 'Ana Lopez', email: 'ana@acme.test', color: '#000000' } },
+          { user: { id: 184, username: null as string | null, email: 'bo@acme.test', color: '#000000' } },
+        ],
+      },
+    ],
+    assignable: new Set<number>([183, 184]),
+    dropped: new Set<number>(),
+    /** The `assignees` of each creation of a task, as the worker sent them. */
+    sentAssignees: [] as (number[] | undefined)[],
     spaces: [
       { id: '790', name: 'Product', team: '9001' },
       { id: '791', name: 'Marketing', team: '9001' },
@@ -206,6 +226,7 @@ export function fakeClickup() {
           tags: string[];
           status?: string;
           priority?: number;
+          assignees?: number[];
         };
         // FRU-749: a priority of ClickUp is 1 to 4.
         if (body.priority !== undefined && ![1, 2, 3, 4].includes(body.priority)) {
@@ -219,6 +240,11 @@ export function fakeClickup() {
             : state.statuses.find((each) => each.status === body.status?.toLowerCase());
         if (status === undefined || state.refusedStatuses.has(status.status)) {
           return json({ err: 'Status not found', ECODE: 'CRTSK_001' }, 400);
+        }
+        state.sentAssignees.push(body.assignees);
+        const assignees = body.assignees ?? [];
+        if (assignees.some((id) => !state.assignable.has(id) && !state.dropped.has(id))) {
+          return json({ err: 'Assignee not found', ECODE: 'ITEM_015' }, 400);
         }
         const n = state.tasks.length + 1;
         // ClickUp keeps the tags of a task that its space has, in lower case.
@@ -237,7 +263,10 @@ export function fakeClickup() {
         };
         state.tasks.push(task);
 
-        return json(view(task));
+        return json({
+          ...view(task),
+          assignees: assignees.filter((id) => !state.dropped.has(id)).map((id) => ({ id, username: `user ${id}` })),
+        });
       }
       const wanted = url.searchParams.getAll('tags[]');
       state.reads.push(wanted);
