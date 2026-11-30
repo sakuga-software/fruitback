@@ -26,6 +26,7 @@ type Task = {
   markdown: string;
   tags: string[];
   status: { status: string; type: string };
+  priority?: number;
   comments: { id: string; comment_text: string; date: string; user: { username: string } }[];
   attachments: { title: string; mimetype: string; size: number }[];
   updated: string;
@@ -83,6 +84,8 @@ export function fakeClickup() {
     attachmentsOff: false,
     /** The tags that ClickUp refuses to make, with a 400 that is not « it exists ». */
     refusedTags: new Set<string>(),
+    /** The statuses that the list shows and a create refuses all the same (FRU-746). */
+    refusedStatuses: new Set<string>(),
     /** The lists whose answer says no space. */
     spaceless: new Set<string>(),
     /** Each read of tasks leaves `last_page` out. */
@@ -221,8 +224,23 @@ export function fakeClickup() {
           name: string;
           markdown_content: string;
           tags: string[];
+          status?: string;
+          priority?: number;
           assignees?: number[];
         };
+        // FRU-749: a priority of ClickUp is 1 to 4.
+        if (body.priority !== undefined && ![1, 2, 3, 4].includes(body.priority)) {
+          return json({ err: 'Priority invalid', ECODE: 'CRTSK_002' }, 400);
+        }
+        // FRU-746: a status of the list, by its name, which ClickUp compares without case. Another one
+        // is refused with the `err` and `ECODE` of every ClickUp error.
+        const status =
+          body.status === undefined
+            ? state.statuses[0]
+            : state.statuses.find((each) => each.status === body.status?.toLowerCase());
+        if (status === undefined || state.refusedStatuses.has(status.status)) {
+          return json({ err: 'Status not found', ECODE: 'CRTSK_001' }, 400);
+        }
         state.sentAssignees.push(body.assignees);
         const assignees = body.assignees ?? [];
         if (assignees.some((id) => !state.assignable.has(id) && !state.dropped.has(id))) {
@@ -237,7 +255,8 @@ export function fakeClickup() {
           name: body.name,
           markdown: body.markdown_content,
           tags: body.tags.map((each) => each.toLowerCase()).filter((each) => known.has(each)),
-          status: { status: 'to do', type: 'open' },
+          status: { status: status?.status ?? 'to do', type: status?.type ?? 'open' },
+          ...(body.priority === undefined ? {} : { priority: body.priority }),
           comments: [],
           attachments: [],
           updated: '1762596000000',

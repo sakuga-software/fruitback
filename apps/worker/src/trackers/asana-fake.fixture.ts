@@ -188,6 +188,18 @@ export function fakeAsana() {
 
       return json({ data: state.sections });
     }
+    // FRU-749: the tags of a workspace, a page at a time.
+    const tagsOf = /^\/workspaces\/([0-9]+)\/tags$/.exec(path);
+    if (method === 'GET' && tagsOf !== null) {
+      return json(
+        page(
+          state.tags
+            .filter((each) => each.workspace === tagsOf[1])
+            .map(({ gid, name }) => ({ gid, name, resource_type: 'tag' })),
+          url,
+        ),
+      );
+    }
     const typeahead = /^\/workspaces\/([0-9]+)\/typeahead$/.exec(path);
     if (method === 'GET' && typeahead !== null) {
       if (url.searchParams.get('resource_type') !== 'tag') return error(400, 'resource_type: Missing input');
@@ -209,15 +221,28 @@ export function fakeAsana() {
     }
     if (method === 'POST' && path === '/tasks') {
       const { data } = JSON.parse(String(init?.body)) as {
-        data: { name: string; notes: string; projects: string[]; tags: string[]; assignee?: string };
+        data: {
+          name: string;
+          notes: string;
+          projects?: string[];
+          memberships?: { project: string; section: string }[];
+          tags: string[];
+          assignee?: string;
+        };
       };
-      const found = projectOf(data.projects[0] ?? '');
+      // FRU-746: a task joins its project, or a section of it through `memberships`.
+      const [membership] = data.memberships ?? [];
+      const found = projectOf(membership?.project ?? data.projects?.[0] ?? '');
       if (found === undefined) return error(404, 'projects: Unknown object');
       state.sentAssignees.push(data.assignee);
       // The words a forum of Asana quotes for a person out of the workspace.
       if (data.assignee !== undefined && !state.users.has(data.assignee)) {
         return error(400, `assignee: Not a user in Organization: ${data.assignee}`);
       }
+      const section =
+        membership === undefined ? state.sections[0] : state.sections.find((each) => each.gid === membership.section);
+      if (section === undefined)
+        return error(400, `memberships[0].section: Not a recognized ID: ${membership?.section}`);
       if (data.tags.some((gid) => state.tags.find((each) => each.gid === gid)?.workspace !== found.workspace)) {
         return error(400, 'tags: Tag is not in the same workspace');
       }
@@ -228,7 +253,7 @@ export function fakeAsana() {
         project: found.gid,
         tags: data.tags,
         completed: false,
-        section: state.sections[0] as Task['section'],
+        section: section as Task['section'],
         stories: [],
         attachments: [],
         modified: '2026-11-08T10:00:00.000Z',

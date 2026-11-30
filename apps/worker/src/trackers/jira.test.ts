@@ -470,6 +470,38 @@ describe('a workspace connects Jira (FRU-622)', () => {
       [{ identifier: 'DES-1', stage: 'new' }],
     );
 
+    // FRU-746: the key of a Jira place is `<cloud>/<project>`, with a slash, as the panel sends it
+    // (`placeKey(place)` of the console): the read, the save and the note all take that key (review of
+    // #1031, #ab8277).
+    const states = await callOn(
+      env,
+      'GET',
+      `${base}/connectors/${connector?.id}/states?place=${encodeURIComponent(PLACE)}`,
+      {
+        token,
+      },
+    );
+    assert.equal(states.status, 200, await states.clone().text());
+    assert.deepEqual(
+      ((await states.json()) as { states: { id: string; teamId: string }[] }).states.map(({ id, teamId }) => ({
+        id,
+        teamId,
+      })),
+      [
+        { id: '10000', teamId: PLACE },
+        { id: '3', teamId: PLACE },
+        { id: '10001', teamId: PLACE },
+      ],
+    );
+    const saved = await callOn(env, 'POST', `${base}/connectors/${connector?.id}/settings`, {
+      token,
+      body: { place: PLACE, places: { [PLACE]: { state: '3' } } },
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+    const moved = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
+    assert.equal(moved.status, 201, await moved.clone().text());
+    assert.equal(jira.state.issues[1]?.status.name, 'In Progress');
+
     // Somebody revokes the app at Atlassian: the next note says it on the connector.
     jira.state.valid.clear();
     const refused = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
@@ -534,5 +566,182 @@ describe('the description of a Jira issue with the settings of its destination (
       ok: true,
       note,
     });
+  });
+});
+
+describe('the status a Jira issue arrives in, set on its project (FRU-746)', () => {
+  /** The policy of a project whose status of arrival is `status`, and the refusals the store said. */
+  function policyWith(status: string) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { [PLACE]: { state: status } },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('moves the issue to the status chosen for its project, by a transition right after the create', async () => {
+    const jira = fakeJira();
+    const store = plugin.store(accessTo(jira), { connector: 'con_1' });
+    const { policy, refused } = policyWith('3');
+    const created = await store.create(note(), { teamId: PLACE }, policy);
+
+    assert.equal(created.identifier, 'DES-1');
+    assert.equal(jira.state.issues[0]?.status.name, 'In Progress');
+    assert.deepEqual(refused, []);
+  });
+
+  it('makes no move for the first status of the workflow, where the issue opens', async () => {
+    const jira = fakeJira();
+    const moves: string[] = [];
+    const watched: typeof jira.http = async (input, init) => {
+      if (init?.method === 'POST' && String(input).endsWith('/transitions')) moves.push(String(init.body));
+      return jira.http(input, init);
+    };
+    const { policy, refused } = policyWith('10000');
+    await plugin
+      .store({ ...accessTo(jira), http: watched }, { connector: 'con_1' })
+      .create(note(), { teamId: PLACE }, policy);
+
+    assert.equal(jira.state.issues[0]?.status.name, 'To Do');
+    assert.deepEqual(moves, []);
+    assert.deepEqual(refused, []);
+  });
+
+  it('leaves the issue where it opens when no transition leads to the status, and says so', async () => {
+    const jira = fakeJira();
+    const store = plugin.store(accessTo(jira), { connector: 'con_1' });
+    // Done is reached from In Progress only.
+    const { policy, refused } = policyWith('10001');
+    const created = await store.create(note(), { teamId: PLACE }, policy);
+
+    assert.equal(created.identifier, 'DES-1', 'the note is not lost for a setting');
+    assert.equal(jira.state.issues[0]?.status.name, 'To Do');
+    assert.deepEqual(refused, [
+      { place: PLACE, setting: 'state', cause: 'No transition of the workflow leads from « To Do » to it' },
+    ]);
+  });
+
+  it('keeps the issue when Jira refuses the transition, with the words of Jira', async () => {
+    const jira = fakeJira();
+    jira.state.refusedTransitions.add('21');
+    const store = plugin.store(accessTo(jira), { connector: 'con_1' });
+    const { policy, refused } = policyWith('3');
+    const created = await store.create(note(), { teamId: PLACE }, policy);
+
+    assert.equal(created.identifier, 'DES-1');
+    assert.equal(jira.state.issues.length, 1, 'one issue: the note is never written twice');
+    assert.equal(jira.state.issues[0]?.status.name, 'To Do');
+    assert.deepEqual(refused, [
+      { place: PLACE, setting: 'state', cause: 'Jira responded 400: Resolution is required.' },
+    ]);
+  });
+
+  it('keeps the issue when Jira is down at the move, and its files still go', async () => {
+    const jira = fakeJira();
+    const down: typeof jira.http = async (input, init) =>
+      new URL(String(input)).pathname.endsWith('/issue/DES-1')
+        ? new Response('', { status: 503 })
+        : jira.http(input, init);
+    const { policy, refused } = policyWith('3');
+    const png = { id: 'f1', name: 'capture.png', type: 'image/png', content: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) };
+    const created = await plugin
+      .store({ ...accessTo(jira), http: down }, { connector: 'con_1' })
+      .create(note(), { teamId: PLACE }, policy, [png]);
+
+    assert.equal(created.identifier, 'DES-1');
+    assert.deepEqual(created.files, { sent: ['f1'], lost: [], waiting: [] });
+    assert.deepEqual(refused, [{ place: PLACE, setting: 'state', cause: 'Jira responded 503' }]);
+  });
+
+  it('keeps the issue and blames no status when Jira refuses the token at the move (review of #1031)', async () => {
+    const jira = fakeJira();
+    const revoked: typeof jira.http = async (input, init) =>
+      new URL(String(input)).pathname.endsWith('/issue/DES-1')
+        ? Response.json({ code: 401, message: 'Unauthorized' }, { status: 401 })
+        : jira.http(input, init);
+    const { policy, refused } = policyWith('3');
+    const created = await plugin
+      .store({ ...accessTo(jira), http: revoked }, { connector: 'con_1' })
+      .create(note(), { teamId: PLACE }, policy);
+
+    assert.equal(created.identifier, 'DES-1', 'the note is kept: thrown, it would be written twice');
+    assert.equal(jira.state.issues.length, 1);
+    assert.deepEqual(refused, [], 'the token is no fault of the status');
+  });
+
+  it('blames no status for a project Jira refuses: the create fails as before', async () => {
+    const jira = fakeJira();
+    jira.state.hidden.add('10000');
+    const { policy, refused } = policyWith('3');
+
+    await assert.rejects(
+      plugin.store(accessTo(jira), { connector: 'con_1' }).create(note(), { teamId: PLACE }, policy),
+      TrackerKeyForbidden,
+    );
+    assert.deepEqual(refused, []);
+  });
+});
+
+describe('the labels and the priority of a Jira project (FRU-749)', () => {
+  function policyWith(settings: { labels?: string[]; priority?: string }) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { [PLACE]: settings },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('offers the labels of the site, less the labels of the read, and the priorities of the project', async () => {
+    const jira = fakeJira();
+    assert.deepEqual(await plugin.options?.(accessTo(jira), PLACE), {
+      labels: [
+        { id: 'bug', name: 'bug' },
+        { id: 'web', name: 'web' },
+      ],
+      priorities: [
+        { id: '1', name: 'Highest' },
+        { id: '3', name: 'Medium' },
+      ],
+    });
+  });
+
+  it('creates the issue with the labels of the place beside the labels of the read, and its priority', async () => {
+    const jira = fakeJira();
+    const { policy, refused } = policyWith({ labels: ['bug'], priority: '3' });
+    await plugin.store(accessTo(jira), { connector: 'con_1' }).create(note(), { teamId: PLACE }, policy);
+
+    const [issue] = jira.state.issues;
+    assert.deepEqual(issue?.labels, ['fruitback', 'fruitback:site_1', pageLabel(PAGE), 'bug']);
+    assert.deepEqual(issue?.fields.priority, { id: '3' });
+    assert.deepEqual(refused, []);
+  });
+
+  it('creates the issue again without a priority Jira refuses, keeps the labels, and says why', async () => {
+    const jira = fakeJira();
+    const { policy, refused } = policyWith({ labels: ['bug'], priority: '9' });
+    const created = await plugin
+      .store(accessTo(jira), { connector: 'con_1' })
+      .create(note(), { teamId: PLACE }, policy);
+
+    assert.equal(created.identifier, 'DES-1', 'one issue: the refused create made none');
+    assert.equal(jira.state.issues[0]?.fields.priority, undefined);
+    assert.deepEqual(jira.state.issues[0]?.labels, ['fruitback', 'fruitback:site_1', pageLabel(PAGE), 'bug']);
+    assert.deepEqual(refused, [
+      {
+        place: PLACE,
+        setting: 'priority',
+        cause: 'Jira responded 400: Specify the Priority (id or name) in the string format',
+      },
+    ]);
   });
 });

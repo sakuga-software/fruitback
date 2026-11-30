@@ -1,5 +1,6 @@
 import {
   DETAIL_LINES,
+  FRUITBACK_LABEL,
   type DetailLine,
   type IssueText,
   MAX_TEMPLATE_DESCRIPTION,
@@ -47,14 +48,16 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
  */
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
-  // FRU-745: the status of arrival of a Linear place. FRU-747: the assignee of Linear, GitHub and GitLab.
-  linear: ['replies', 'state', 'assignee', 'template', 'details'],
-  github: ['assignee', 'template', 'details'],
-  gitlab: ['assignee', 'template', 'details'],
-  // FRU-748: the assignee of Jira, ClickUp and Asana.
-  jira: ['assignee', 'template', 'details'],
-  clickup: ['assignee', 'template', 'details'],
-  asana: ['assignee', 'template', 'details'],
+  // FRU-745: the status of arrival of a Linear place. FRU-746: of a Jira project (a transition after
+  // the create), a ClickUp list (a status) and an Asana project (a section). FRU-747: the assignee of
+  // Linear, GitHub and GitLab. FRU-748: the assignee of Jira, ClickUp and Asana. FRU-749: the labels,
+  // the priority and the milestone that each tool takes (« What each tool takes »).
+  linear: ['replies', 'state', 'assignee', 'template', 'details', 'labels', 'priority', 'milestone'],
+  github: ['assignee', 'template', 'details', 'labels', 'milestone'],
+  gitlab: ['assignee', 'template', 'details', 'labels', 'milestone'],
+  jira: ['state', 'assignee', 'template', 'details', 'labels', 'priority'],
+  clickup: ['state', 'assignee', 'template', 'details', 'labels', 'priority'],
+  asana: ['state', 'assignee', 'template', 'details', 'labels'],
   slack: ['template', 'details'],
   rest: [],
   'claude-routine': [],
@@ -190,6 +193,42 @@ export const MAX_PLACES = 200;
 export const MAX_LABELS = 10;
 /** The cause of a refusal, as the tracker wrote it, cut to this length. */
 export const MAX_REFUSAL_CAUSE = 300;
+
+/**
+ * A label, a priority or a milestone of a place, as the tracker lists it (FRU-749). `id` is what the
+ * tracker takes: the id of a Linear label, the name of a GitHub, GitLab or Jira label or a ClickUp tag,
+ * the gid of an Asana tag, the number of a priority or of a GitHub milestone, the id of another one.
+ */
+export type TrackerOption = { id: string; name: string };
+
+/** What a place offers for its labels, its priority and its milestone: only what its kind takes. */
+export type PlaceOptions = { labels?: TrackerOption[]; priorities?: TrackerOption[]; milestones?: TrackerOption[] };
+
+/** The most options of one list that a place answers: past it, an option is not offered. */
+export const MAX_OPTIONS = 1_000;
+
+/**
+ * Whether a label is one of the read of Fruitback (`fruitback`, `fruitback:<client>`, and the label of
+ * a page of Jira or the tag of a page of ClickUp and Asana). Those are on every issue already, and a
+ * read finds the notes by them: they are never offered, nor kept as a setting.
+ */
+export function isReadLabel(name: string): boolean {
+  const lower = name.toLowerCase();
+
+  return (
+    lower === FRUITBACK_LABEL || lower.startsWith(`${FRUITBACK_LABEL}:`) || lower.startsWith(`${FRUITBACK_LABEL}-page-`)
+  );
+}
+
+/**
+ * The settings of `asked` that a place keeps, in the order a creation leaves them out: the last one
+ * first. `labels` is asked only when it holds a label.
+ */
+export function askedSettings(settings: PlaceSettings, order: readonly PlaceSetting[]): PlaceSetting[] {
+  return order.filter((setting) =>
+    setting === 'labels' ? (settings.labels?.length ?? 0) > 0 : settings[setting] !== undefined,
+  );
+}
 
 /** A string of 1 to `max` characters with no control character: an id of a team, a state, a person. */
 function printable(value: unknown, max: number): value is string {

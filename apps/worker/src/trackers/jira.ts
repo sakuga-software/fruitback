@@ -11,7 +11,18 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
-import { MAX_PEOPLE, type TrackerPerson, createWithSettings, placeDefaultsOf } from '../destination-settings.ts';
+import {
+  MAX_OPTIONS,
+  MAX_PEOPLE,
+  type PlaceDefaults,
+  type PlaceOptions,
+  type TrackerOption,
+  type TrackerPerson,
+  askedSettings,
+  createWithSettings,
+  isReadLabel,
+  placeDefaultsOf,
+} from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import type { FilesAnswer } from '../store.ts';
 import { type NoteStore, StoreError, type TrackerState } from '../store.ts';
@@ -314,6 +325,56 @@ async function sendFiles(
   return { sent, lost, waiting: [] };
 }
 
+const movesSchema = z.object({
+  fields: z.object({ status: z.object({ id: z.string(), name: z.string() }) }),
+  transitions: z.array(z.object({ id: z.string(), to: z.object({ id: z.string() }) })),
+});
+
+/**
+ * FRU-746: the status of arrival. Jira creates an issue in the first status of its workflow, and
+ * another status is a transition, made right after the create. A status that no transition leads to,
+ * or a transition that Jira refuses, leaves the issue where it is: it is made already, so the note is
+ * kept, and the destination says « Action required » with the cause.
+ */
+async function moveTo(
+  access: TrackerAccess,
+  site: Site,
+  key: string,
+  status: string,
+  refused: PlaceDefaults['refused'],
+): Promise<void> {
+  try {
+    const read = movesSchema.safeParse(
+      await jira(access, `/ex/jira/${site.id}/rest/api/3/issue/${key}?fields=status&expand=transitions`),
+    );
+    if (!read.success) throw new StoreError('Jira returned no transitions');
+    // The first status of the workflow needs no move.
+    if (read.data.fields.status.id === status) return;
+    const transition = read.data.transitions.find((each) => each.to.id === status);
+    if (transition === undefined) {
+      await refused('state', `No transition of the workflow leads from « ${read.data.fields.status.name} » to it`);
+
+      return;
+    }
+    await jira(access, `/ex/jira/${site.id}/rest/api/3/issue/${key}/transitions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transition: { id: transition.id } }),
+    });
+  } catch (error) {
+    if (!(error instanceof StoreError)) throw error;
+    // The issue is made: thrown now, the note would be sent again and written twice. A token refused
+    // between the create and the move is no fault of the status: it is not blamed, and the next call of
+    // the connector says it (review of #1031, #d0ed23). A refusal of rights to move is the status's.
+    if (error instanceof TrackerKeyRefused) {
+      console.error(`[fruitback] Jira refused the token at the move of ${key}: the status is not applied`);
+
+      return;
+    }
+    await refused('state', causeOf(error));
+  }
+}
+
 function commentsOf(row: z.infer<typeof issueRowSchema>): NoteComment[] {
   return (row.fields.comment?.comments ?? []).slice(-COMMENTS_PER_ISSUE).map((comment) => ({
     id: comment.id,
@@ -342,12 +403,16 @@ function createJiraStore(
         pageLabel(note.page.url),
       ];
       // FRU-748: the assignee of the place, an `accountId`. A person Jira refuses (`400`, its words in
-      // `errors.assignee`) leaves the issue unassigned, and the destination says so.
+      // `errors.assignee`) leaves the issue unassigned, and the destination says so. FRU-749: the labels
+      // and the priority of the place, the labels of the read beside them; a field Jira refuses creates
+      // the issue again without the last setting.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
-      const assignee = place?.settings.assignee;
+      const settings = place?.settings ?? {};
+      const assignee = settings.assignee;
+      const own = (settings.labels ?? []).filter((name) => !labels.includes(name));
       const created = z.object({ id: z.string(), key: z.string() }).safeParse(
         await createWithSettings(
-          assignee === undefined ? [] : ['assignee'],
+          askedSettings({ ...settings, labels: own }, ['assignee', 'labels', 'priority']),
           (kept) =>
             jira(access, `/ex/jira/${site.id}/rest/api/3/issue`, {
               method: 'POST',
@@ -358,9 +423,10 @@ function createJiraStore(
                   issuetype: { id: issueType },
                   summary: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
                   description: buildAdfDescription(note, policy.locale, policy.issueText),
-                  labels,
+                  labels: kept.includes('labels') ? [...labels, ...own] : labels,
                   // « Create issue » of the REST API v3 names the person by `id`, the `accountId`.
                   ...(kept.includes('assignee') ? { assignee: { id: assignee } } : {}),
+                  ...(kept.includes('priority') ? { priority: { id: settings.priority } } : {}),
                 },
               }),
             }),
@@ -370,6 +436,10 @@ function createJiraStore(
         ),
       );
       if (!created.success) throw new StoreError('Jira returned no issue');
+      // FRU-746: the status of arrival, by a transition right after the create.
+      if (place?.settings.state !== undefined) {
+        await moveTo(access, site, created.data.key, place.settings.state, place.refused);
+      }
       const issue = {
         id: created.data.id,
         identifier: created.data.key,
@@ -474,6 +544,56 @@ function createJiraStore(
 
       return [...seen.values()];
     },
+  };
+}
+
+const labelPageSchema = z.object({ values: z.array(z.string()), isLast: z.boolean().optional() });
+const priorityPageSchema = z.object({
+  values: z.array(z.object({ id: z.string(), name: z.string() })),
+  isLast: z.boolean().optional(),
+});
+
+/** The most labels or priorities a page of Jira gives. */
+const OPTIONS_PAGE_SIZE = 1_000;
+
+/**
+ * What a Jira project offers (FRU-749): the labels of its site (Jira keeps them for the whole site, as
+ * strings) less the labels of the read, and the priorities of the project by id, as `priority` of an
+ * issue takes them (`GET /label`, `GET /priority/search?projectId=`, read on 2026-11-30).
+ */
+async function optionsOf(access: TrackerAccess, place: string): Promise<PlaceOptions> {
+  const { site, project } = await placeOf(access, place);
+  async function pages<T extends z.ZodTypeAny>(
+    path: string,
+    schema: T,
+    read: (page: z.infer<T>) => TrackerOption[],
+  ): Promise<TrackerOption[]> {
+    const options: TrackerOption[] = [];
+    for (let at = 0; options.length < MAX_OPTIONS;) {
+      const joiner = path.includes('?') ? '&' : '?';
+      const answer = schema.safeParse(
+        await jira(
+          access,
+          `/ex/jira/${site.id}/rest/api/3/${path}${joiner}startAt=${at}&maxResults=${OPTIONS_PAGE_SIZE}`,
+        ),
+      );
+      if (!answer.success) throw new StoreError('Jira returned no list');
+      const page = answer.data as { values: unknown[]; isLast?: boolean };
+      options.push(...read(answer.data));
+      at += page.values.length;
+      if (page.isLast !== false || page.values.length === 0) break;
+    }
+
+    return options.slice(0, MAX_OPTIONS);
+  }
+
+  return {
+    labels: await pages('label', labelPageSchema, (page) =>
+      page.values.filter((name) => !isReadLabel(name)).map((name) => ({ id: name, name })),
+    ),
+    priorities: await pages(`priority/search?projectId=${project}`, priorityPageSchema, (page) =>
+      page.values.map(({ id, name }) => ({ id, name })),
+    ),
   };
 }
 
@@ -624,6 +744,8 @@ export const plugin: TrackerPlugin = {
     return { places, ...(next === undefined ? {} : { next }) };
   },
   readPlace: (value) => (typeof value === 'string' && PLACE.test(value) ? value : undefined),
+  // FRU-749: the labels of the site and the priorities of the project.
+  options: (access, place) => optionsOf(access, place),
   async placeName(access, place) {
     let answer: unknown;
     try {

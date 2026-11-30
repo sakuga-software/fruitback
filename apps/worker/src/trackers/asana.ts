@@ -12,7 +12,17 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
-import { MAX_PEOPLE, type TrackerPerson, createWithSettings, placeDefaultsOf } from '../destination-settings.ts';
+import {
+  MAX_OPTIONS,
+  MAX_PEOPLE,
+  type PlaceOptions,
+  type TrackerOption,
+  type TrackerPerson,
+  askedSettings,
+  createWithSettings,
+  isReadLabel,
+  placeDefaultsOf,
+} from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import { type FilesAnswer, type NoteStore, StoreError, type TrackerState } from '../store.ts';
 import {
@@ -305,10 +315,14 @@ function createAsanaStore(
     async create(note: Note, client: ClientConfig | undefined, policy, files = []) {
       const project = await projectOf(access, client?.teamId);
       const tag = await tagOf(access, project.workspace.gid, pageTag(project.gid, note.page.url, note.client?.id));
+      // FRU-746: the section of arrival. A task that names a section joins the project through it.
       // FRU-748: the assignee of the place, the gid of an Asana user. A person Asana refuses (`400`,
       // « Not a user in Organization ») or leaves out leaves the task unassigned, and the destination
       // says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const section = place?.settings.state;
+      // FRU-749: the tags of the place, by gid, beside the tag of the page, which a read lists the tasks of.
+      const own = (place?.settings.labels ?? []).filter((gid) => gid !== tag);
       const kept = place?.settings.assignee;
       const assignee = kept !== undefined && GID.test(kept) ? kept : undefined;
       if (kept !== undefined && assignee === undefined) {
@@ -317,9 +331,18 @@ function createAsanaStore(
       let sent = false;
       const created = createdTaskSchema.safeParse(
         await createWithSettings(
-          assignee === undefined ? [] : ['assignee'],
+          askedSettings(
+            {
+              ...(place?.settings ?? {}),
+              state: section,
+              assignee: assignee === undefined ? undefined : place?.settings.assignee,
+              labels: own,
+            },
+            ['state', 'assignee', 'labels'],
+          ),
           (asked) => {
             sent = asked.includes('assignee');
+            const into = asked.includes('state') ? section : undefined;
 
             return asana(
               access,
@@ -334,16 +357,21 @@ function createAsanaStore(
                       ...policy.issueText,
                       ...(policy.locale === undefined ? {} : { locale: policy.locale }),
                     }),
-                    projects: [project.gid],
-                    tags: [tag],
+                    ...(into === undefined
+                      ? { projects: [project.gid] }
+                      : { memberships: [{ project: project.gid, section: into }] }),
+                    tags: asked.includes('labels') ? [tag, ...own] : [tag],
                     ...(sent ? { assignee } : {}),
                   },
                 }),
               },
-              { project: true },
+              // With a section, a `404` may be the section's: the task without it tells them apart.
+              { project: into === undefined },
             );
           },
-          (error) => error instanceof AsanaAnswered && error.status === 400,
+          // Asana refused the task with a setting: the same task without the last one tells them apart.
+          // It is created: that setting was refused. It is refused with none: the project is.
+          (error) => error instanceof AsanaAnswered && (error.status === 400 || error.status === 404),
           place?.refused,
           (error) =>
             error instanceof AsanaAnswered && error.said !== undefined
@@ -450,6 +478,37 @@ function createAsanaStore(
       ];
     },
   };
+}
+
+const tagsPageSchema = z.object({
+  data: z.array(z.object({ gid: z.string(), name: z.string() })),
+  next_page: z.object({ offset: z.string() }).nullable().optional(),
+});
+
+/**
+ * What an Asana project offers (FRU-749): the tags of its workspace by gid, less the tags of the read
+ * (`GET /workspaces/{gid}/tags`, read on 2026-11-30). Asana has no priority and no milestone of its own.
+ */
+async function optionsOf(access: TrackerAccess, place: string): Promise<PlaceOptions> {
+  const project = await projectOf(access, place);
+  const labels: TrackerOption[] = [];
+  let offset: string | undefined;
+  for (let page = 0; page < TASK_PAGES && labels.length < MAX_OPTIONS; page += 1) {
+    const params = new URLSearchParams({
+      limit: '100',
+      opt_fields: 'name',
+      ...(offset === undefined ? {} : { offset }),
+    });
+    const answer = tagsPageSchema.safeParse(await asana(access, `/workspaces/${project.workspace.gid}/tags?${params}`));
+    if (!answer.success) throw new StoreError('Asana returned no tags');
+    labels.push(
+      ...answer.data.data.filter(({ name }) => !isReadLabel(name)).map(({ gid, name }) => ({ id: gid, name })),
+    );
+    offset = answer.data.next_page?.offset;
+    if (offset === undefined) break;
+  }
+
+  return { labels: labels.slice(0, MAX_OPTIONS) };
 }
 
 async function askTokens(http: Http, form: Record<string, string>, now: number): Promise<OAuthTokens | 'refused'> {
@@ -653,6 +712,8 @@ export const plugin: TrackerPlugin = {
     return { places, ...(next === undefined ? {} : { next }) };
   },
   readPlace: (value) => (typeof value === 'string' && GID.test(value) ? value : undefined),
+  // FRU-749: the tags of the workspace of the project.
+  options: (access, place) => optionsOf(access, place),
   async placeName(access, place) {
     try {
       return { name: (await projectOf(access, place)).name };
