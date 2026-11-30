@@ -41,18 +41,20 @@ function wanted(filter: unknown): string[] {
  * another workspace would then find a team to write to, and the test would see the note there.
  */
 function linearOf(organisations: Record<string, string>) {
-  const issues = new Map<string, { teamId: string; description: string; title?: string; stateId?: string }[]>(
-    Object.values(organisations).map((name) => [name, []]),
-  );
+  type Kept = {
+    teamId: string;
+    description: string;
+    title?: string;
+    stateId?: string;
+    labelIds?: string[];
+    priority?: number;
+    projectMilestoneId?: string;
+  };
+  const issues = new Map<string, Kept[]>(Object.values(organisations).map((name) => [name, []]));
   mockMethod(globalThis, 'fetch', async (_url: unknown, init: { body: string; headers: Record<string, string> }) => {
     const organisation = organisations[init.headers.Authorization ?? ''];
     if (organisation === undefined) return Response.json({ errors: [{ message: 'no' }] }, { status: 401 });
-    const kept = issues.get(organisation) as {
-      teamId: string;
-      description: string;
-      title?: string;
-      stateId?: string;
-    }[];
+    const kept = issues.get(organisation) as Kept[];
     const { query, variables } = JSON.parse(init.body) as { query: string; variables: Record<string, unknown> };
     const operation = /Fruitback\w+/.exec(query)?.[0];
 
@@ -92,19 +94,35 @@ function linearOf(organisations: Record<string, string>) {
       return Response.json({ data: { workflowStates: { nodes } } });
     }
     if (operation === 'FruitbackLabels') return Response.json({ data: { team: { labels: { nodes: [] } } } });
+    // FRU-749: the labels a place offers (its team's and the workspace's), with a group and a label of
+    // the read that are never offered, and the milestones of a project.
+    if (operation === 'FruitbackPlaceLabels') {
+      return Response.json({
+        data: {
+          issueLabels: {
+            nodes: [
+              { id: 'label_bug', name: 'Bug', isGroup: false },
+              { id: 'label_area', name: 'Area', isGroup: true },
+              { id: 'label_web', name: 'Web', isGroup: false },
+              { id: 'label_fruitback', name: 'fruitback', isGroup: false },
+            ],
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        },
+      });
+    }
+    if (operation === 'FruitbackPlaceMilestones') {
+      const nodes = variables.project === 'project_web' ? [{ id: 'milestone_beta', name: 'Beta' }] : [];
+
+      return Response.json({ data: { project: { projectMilestones: { nodes } } } });
+    }
     if (operation === 'FruitbackCreateLabel') {
       const { name } = variables.input as { name: string };
 
       return Response.json({ data: { issueLabelCreate: { issueLabel: { id: `label_${name}`, name } } } });
     }
     if (operation === 'FruitbackCreateIssue') {
-      const input = variables.input as {
-        teamId: string;
-        projectId?: string;
-        description: string;
-        title?: string;
-        stateId?: string;
-      };
+      const input = variables.input as Kept & { projectId?: string };
       // A project Linear no longer has is refused as Linear refuses it, whatever the state (FRU-640).
       if (input.projectId === 'project_gone') {
         return Response.json({
@@ -117,11 +135,25 @@ function linearOf(organisations: Record<string, string>) {
           errors: [{ message: 'Entity not found: WorkflowState', extensions: { code: 'INPUT_ERROR' } }],
         });
       }
+      // FRU-749: a milestone or a label the team no longer has is refused as Linear refuses it.
+      if (input.projectMilestoneId !== undefined && input.projectMilestoneId !== 'milestone_beta') {
+        return Response.json({
+          errors: [{ message: 'Entity not found: ProjectMilestone', extensions: { code: 'INPUT_ERROR' } }],
+        });
+      }
+      if ((input.labelIds ?? []).some((id) => id === 'label_gone')) {
+        return Response.json({
+          errors: [{ message: 'Entity not found: IssueLabel', extensions: { code: 'INPUT_ERROR' } }],
+        });
+      }
       kept.push({
         teamId: input.teamId,
         description: input.description,
         title: input.title,
         ...(input.stateId === undefined ? {} : { stateId: input.stateId }),
+        ...(input.labelIds === undefined ? {} : { labelIds: input.labelIds }),
+        ...(input.priority === undefined ? {} : { priority: input.priority }),
+        ...(input.projectMilestoneId === undefined ? {} : { projectMilestoneId: input.projectMilestoneId }),
       });
       const identifier = `${organisation.toUpperCase()}-${kept.length}`;
 
@@ -504,7 +536,7 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const path = (connector: string) => `${acme.base}/connectors/${connector}/settings`;
 
     for (const [connector, capabilities] of [
-      [acme.connector, ['replies', 'state', 'template', 'details']],
+      [acme.connector, ['replies', 'state', 'template', 'details', 'labels', 'priority', 'milestone']],
       [rest.id, []],
       [slack.id, ['template', 'details']],
     ] as const) {
@@ -516,7 +548,7 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const kinds = ((await listed.json()) as { connectors: { kind: string; capabilities: string[] }[] }).connectors;
     // Two connectors made in the same millisecond come in either order: compared by kind.
     assert.deepEqual(Object.fromEntries(kinds.map((each) => [each.kind, each.capabilities])), {
-      linear: ['replies', 'state', 'template', 'details'],
+      linear: ['replies', 'state', 'template', 'details', 'labels', 'priority', 'milestone'],
       rest: [],
       slack: ['template', 'details'],
     });
@@ -749,6 +781,143 @@ describe('the status a note arrives in, at a Linear place (FRU-745)', () => {
     });
     assert.equal(seen.status, 200);
     assert.equal((await acme.accounts.sealedKey(acme.connector))?.settings.refused, undefined);
+  });
+});
+
+describe('the labels, the priority and the milestone of a Linear place (FRU-749)', () => {
+  it('offers the labels of the team, the priorities, and the milestones of a project, and refuses what it does not list', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const options = (place: string) =>
+      call(env, 'GET', `${acme.base}/connectors/${acme.connector}/options?place=${encodeURIComponent(place)}`, {
+        token: acme.token,
+      });
+
+    // A team with no project: no milestone to offer. No group, and no label of the read.
+    const team = await options('team_design');
+    assert.equal(team.status, 200, await team.clone().text());
+    assert.deepEqual(await team.json(), {
+      labels: [
+        { id: 'label_bug', name: 'Bug' },
+        { id: 'label_web', name: 'Web' },
+      ],
+      priorities: [
+        { id: '1', name: 'Urgent' },
+        { id: '2', name: 'High' },
+        { id: '3', name: 'Medium' },
+        { id: '4', name: 'Low' },
+      ],
+      milestones: [],
+    });
+    // A place no site sends to offers nothing.
+    assert.equal((await options('team_other')).status, 404);
+
+    const save = (settings: Record<string, unknown>) =>
+      call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+        token: acme.token,
+        body: { place: 'team_design', places: { team_design: settings } },
+      });
+    for (const [settings, refusal] of [
+      [{ labels: ['label_bug', 'label_area'] }, { error: 'unknown-label', label: 'label_area' }],
+      [{ labels: ['label_fruitback'] }, { error: 'unknown-label', label: 'label_fruitback' }],
+      [{ priority: '0' }, { error: 'unknown-priority', priority: '0' }],
+      [{ milestone: 'milestone_beta' }, { error: 'unknown-milestone', milestone: 'milestone_beta' }],
+    ] as const) {
+      const refused = await save(settings);
+      assert.equal(refused.status, 400, JSON.stringify(settings));
+      assert.deepEqual(await refused.json(), refusal);
+    }
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings, DEFAULT_CONNECTOR_SETTINGS);
+
+    const kept = await save({ labels: ['label_web', 'label_bug'], priority: '2' });
+    assert.equal(kept.status, 200, await kept.clone().text());
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings.places, {
+      team_design: { labels: ['label_web', 'label_bug'], priority: '2' },
+    });
+  });
+
+  it('creates the issue with the labels, the priority and the milestone of its place, beside the labels of the read', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    assert.equal(
+      await acme.accounts.setDestinations(acme.workspace.id, acme.site.id, [
+        { connector: acme.connector, teamId: 'team_design', projectId: 'project_web' },
+      ]),
+      true,
+    );
+    const milestones = await call(
+      env,
+      'GET',
+      `${acme.base}/connectors/${acme.connector}/options?place=${encodeURIComponent('team_design/project_web')}`,
+      { token: acme.token },
+    );
+    assert.deepEqual(((await milestones.json()) as { milestones: unknown }).milestones, [
+      { id: 'milestone_beta', name: 'Beta' },
+    ]);
+    const saved = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+      token: acme.token,
+      body: {
+        place: 'team_design/project_web',
+        places: { 'team_design/project_web': { labels: ['label_bug'], priority: '2', milestone: 'milestone_beta' } },
+      },
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+
+    assert.equal((await acme.write('With its settings.')).status, 201);
+    const [issue] = linear.get('acme') ?? [];
+    assert.deepEqual(
+      { labelIds: issue?.labelIds, priority: issue?.priority, projectMilestoneId: issue?.projectMilestoneId },
+      {
+        labelIds: ['label_fruitback', `label_fruitback:${acme.site.id}`, 'label_bug'],
+        priority: 2,
+        projectMilestoneId: 'milestone_beta',
+      },
+    );
+  });
+
+  it('creates the issue without a milestone Linear no longer has, keeps the rest, and says « Action required »', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector, {
+      places: { team_design: { labels: ['label_bug'], priority: '1', milestone: 'milestone_done' } },
+    });
+
+    assert.equal((await acme.write('Milestone gone.')).status, 201, 'the note is not lost for a setting');
+    const [issue] = linear.get('acme') ?? [];
+    assert.deepEqual(
+      { labelIds: issue?.labelIds, priority: issue?.priority, projectMilestoneId: issue?.projectMilestoneId },
+      {
+        labelIds: ['label_fruitback', `label_fruitback:${acme.site.id}`, 'label_bug'],
+        priority: 1,
+        projectMilestoneId: undefined,
+      },
+    );
+    const refused = (await acme.accounts.sealedKey(acme.connector))?.settings.refused?.team_design;
+    assert.deepEqual(
+      { ...refused, since: undefined },
+      { setting: 'milestone', cause: 'Entity not found: ProjectMilestone', since: undefined, count: 1 },
+    );
+  });
+
+  it('keeps the labels of the read when Linear refuses a label of the place', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector, {
+      places: { team_design: { labels: ['label_gone'] } },
+    });
+
+    assert.equal((await acme.write('Label gone.')).status, 201);
+    assert.deepEqual(linear.get('acme')?.[0]?.labelIds, ['label_fruitback', `label_fruitback:${acme.site.id}`]);
+    assert.equal((await acme.accounts.sealedKey(acme.connector))?.settings.refused?.team_design?.setting, 'labels');
+    assert.deepEqual(
+      (await acme.read()).map(([, text]) => text),
+      ['Label gone.'],
+      'a read still finds the note',
+    );
   });
 });
 

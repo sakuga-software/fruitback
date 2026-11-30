@@ -15,6 +15,7 @@ import {
   type Connector,
   type ConnectorSettings,
   type Destination,
+  type PlaceSettings,
   type SettingRefusal,
   UNREACHABLE,
   call,
@@ -88,6 +89,32 @@ const ARRIVAL: Partial<Record<Connector['kind'], ArrivalWords>> = {
 
 /** The tools where an issue opens with no status to choose: the panel says it in one line (frame C). */
 const NO_ARRIVAL: readonly Connector['kind'][] = ['github', 'gitlab'];
+
+/** A label, a priority or a milestone of a place, as `GET …/connectors/<id>/options` answers it (FRU-749). */
+type TrackerOption = { id: string; name: string };
+type PlaceOptions = { labels?: TrackerOption[]; priorities?: TrackerOption[]; milestones?: TrackerOption[] };
+
+/** The most labels a place keeps, as the worker counts them (`MAX_LABELS`). */
+const MAX_LABELS = 10;
+
+/** ClickUp and Asana call their labels tags. */
+const TAGS: readonly Connector['kind'][] = ['clickup', 'asana'];
+
+/** The words of a refusal of a label, a priority or a milestone on save (FRU-749). */
+const UNKNOWN_OPTION: Record<string, string> = {
+  'unknown-label': msg('A label is no longer in the tool. Choose the labels again, then save.'),
+  'unknown-priority': msg('This priority is no longer in the tool. Choose another, then save.'),
+  'unknown-milestone': msg('This milestone is no longer open. Choose another, then save.'),
+};
+
+/** The settings of a place with no empty field: what the worker keeps. */
+function placeOf(settings: PlaceSettings): PlaceSettings {
+  return Object.fromEntries(
+    Object.entries(settings).filter(
+      ([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0),
+    ),
+  ) as PlaceSettings;
+}
 
 /** The note of example of the preview: test data, as the board draws it. */
 const EXAMPLE = createNote({
@@ -188,6 +215,32 @@ export function DestinationSettings({
   const [reads, setReads] = useState(0);
   const takesState = takes.includes('state');
   const arrival = ARRIVAL[connector.kind] ?? (ARRIVAL.linear as ArrivalWords);
+  // FRU-749: the labels, the priority and the milestone of the place, and what the tool offers for them.
+  const takesLabels = takes.includes('labels');
+  const takesPriority = takes.includes('priority');
+  const takesMilestone = takes.includes('milestone');
+  const takesOptions = takesLabels || takesPriority || takesMilestone;
+  const [labels, setLabels] = useState<string[]>([...(own.labels ?? [])]);
+  const [priority, setPriority] = useState(own.priority ?? '');
+  const [milestone, setMilestone] = useState(own.milestone ?? '');
+  const [options, setOptions] = useState<PlaceOptions | 'loading' | 'failed'>('loading');
+  const [optionReads, setOptionReads] = useState(0);
+  useEffect(() => {
+    if (!takesOptions) return;
+    let current = true;
+    setOptions('loading');
+    void call<PlaceOptions>('GET', `${base}/connectors/${connector.id}/options?place=${encodeURIComponent(key)}`).then(
+      (answer) => {
+        if (current) setOptions(answer.ok ? answer.data : 'failed');
+      },
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [takesOptions, base, connector.id, key, optionReads]);
+  const loaded = typeof options === 'object';
+  const tags = TAGS.includes(connector.kind);
   useEffect(() => {
     if (!takesState) return;
     let current = true;
@@ -223,11 +276,19 @@ export function DestinationSettings({
   const [problem, setProblem] = useState<string | undefined>();
 
   /** The settings of this place to keep, or `null`: none, the default of the tool. */
-  function placeToKeep(): Record<string, unknown> | null {
-    const { state: _before, ...others } = own;
-    if (state === '') return Object.keys(others).length === 0 ? null : others;
-
-    return { ...others, state };
+  /**
+   * The settings of this place to keep. A list that did not load keeps the value of before: nothing of
+   * it changes. FRU-749 adds the labels, the priority and the milestone beside the state.
+   */
+  function placeToKeep(): PlaceSettings {
+    const settled = (takes: boolean, ready: boolean) => takes && ready;
+    return placeOf({
+      ...own,
+      ...(settled(takesState, Array.isArray(states)) ? { state: state === '' ? undefined : state } : {}),
+      ...(settled(takesLabels, loaded) ? { labels } : {}),
+      ...(settled(takesPriority, loaded) ? { priority: priority === '' ? undefined : priority } : {}),
+      ...(settled(takesMilestone, loaded) ? { milestone: milestone === '' ? undefined : milestone } : {}),
+    });
   }
 
   /** The template to keep, or `null`: both fields empty, the issue of today. */
@@ -273,9 +334,9 @@ export function DestinationSettings({
       ...(takes.includes('template') && !same(template, connector.settings.template) ? { template } : {}),
       ...(takes.includes('details') && !same(kept, connector.settings.details) ? { details: kept } : {}),
       // A list of states that did not load keeps the state of before: nothing of it is sent.
-      ...(takesState && Array.isArray(states) && state !== (own.state ?? '')
-        ? { places: { [key]: placeToKeep() } }
-        : {}),
+      ...(same(placeToKeep(), placeOf(own))
+        ? {}
+        : { places: { [key]: Object.keys(placeToKeep()).length === 0 ? null : placeToKeep() } }),
     };
     // `call` answers a failure and does not reject: `UNREACHABLE` all the same if it ever does.
     const saved = await call<{ settings: ConnectorSettings }>(
@@ -302,7 +363,9 @@ export function DestinationSettings({
     setProblem(
       writeProblemOf(
         saved,
-        saved.error === 'unknown-state' ? arrival.unknown : msg('These settings did not change. Try again.'),
+        saved.error === 'unknown-state'
+          ? arrival.unknown
+          : (UNKNOWN_OPTION[saved.error] ?? msg('These settings did not change. Try again.')),
       ),
     );
   }
@@ -380,6 +443,96 @@ export function DestinationSettings({
               />
             )}
             {arrival.hint === undefined ? null : <p className="text-hint text-muted">{t(arrival.hint)}</p>}
+          </section>
+        ) : null}
+        {takesOptions ? (
+          <section className="flex flex-col gap-[12px]" data-settings-options>
+            {options === 'failed' ? (
+              <div className="flex flex-col items-start gap-[8px]" data-options-failed>
+                <Problem>
+                  {t('The labels and the lists of {tool} did not load. These settings stay as they are.', { tool })}
+                </Problem>
+                <Button tone="outline" onClick={() => setOptionReads((count) => count + 1)}>
+                  {t('Try again')}
+                </Button>
+              </div>
+            ) : (
+              <>
+                {takesLabels ? (
+                  <div className="flex flex-col gap-[6px]" data-settings-labels>
+                    {loaded && (options.labels ?? []).length === 0 && labels.length === 0 ? (
+                      <p className="text-hint text-muted">
+                        {tags
+                          ? t('{tool} has no tag to offer.', { tool })
+                          : t('{tool} has no label to offer.', { tool })}
+                      </p>
+                    ) : (
+                      <div className="max-h-[220px] overflow-y-auto">
+                        <Checks
+                          label={tags ? t('Tags') : t('Labels')}
+                          value={labels}
+                          onChange={(value) => setLabels(value.slice(0, MAX_LABELS))}
+                          options={[
+                            ...(loaded ? (options.labels ?? []) : []).map((each) => ({
+                              value: each.id,
+                              label: each.name,
+                              disabled: labels.length >= MAX_LABELS && !labels.includes(each.id),
+                            })),
+                            // A label kept and gone from the tool since: said, to be unticked.
+                            ...labels
+                              .filter((id) => loaded && !(options.labels ?? []).some((each) => each.id === id))
+                              .map((id) => ({ value: id, label: t('A label removed from the tool') })),
+                          ]}
+                          hint={
+                            tags
+                              ? t('Fruitback’s own tags stay beside them. {count} at most.', { count: MAX_LABELS })
+                              : t('Fruitback’s own labels stay beside them. {count} at most.', { count: MAX_LABELS })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+                {takesPriority ? (
+                  <Choice
+                    label={t('Priority')}
+                    value={priority}
+                    onChange={setPriority}
+                    disabled={!loaded}
+                    options={[
+                      { value: '', label: t('No priority') },
+                      ...(loaded ? (options.priorities ?? []) : []).map((each) => ({
+                        value: each.id,
+                        label: each.name,
+                      })),
+                      ...(loaded && priority !== '' && !(options.priorities ?? []).some((each) => each.id === priority)
+                        ? [{ value: priority, label: t('A priority removed from the tool') }]
+                        : []),
+                    ]}
+                  />
+                ) : null}
+                {takesMilestone && (!loaded || (options.milestones ?? []).length > 0 || milestone !== '') ? (
+                  <Choice
+                    label={t('Milestone')}
+                    value={milestone}
+                    onChange={setMilestone}
+                    disabled={!loaded}
+                    options={[
+                      { value: '', label: t('No milestone') },
+                      ...(loaded ? (options.milestones ?? []) : []).map((each) => ({
+                        value: each.id,
+                        label: each.name,
+                      })),
+                      ...(loaded &&
+                      milestone !== '' &&
+                      !(options.milestones ?? []).some((each) => each.id === milestone)
+                        ? [{ value: milestone, label: t('A milestone no longer open') }]
+                        : []),
+                    ]}
+                  />
+                ) : null}
+              </>
+            )}
           </section>
         ) : null}
         {NO_ARRIVAL.includes(connector.kind) ? (

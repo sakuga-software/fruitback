@@ -26,6 +26,7 @@ type Task = {
   markdown: string;
   tags: string[];
   status: { status: string; type: string };
+  priority?: number;
   comments: { id: string; comment_text: string; date: string; user: { username: string } }[];
   attachments: { title: string; mimetype: string; size: number }[];
   updated: string;
@@ -204,7 +205,12 @@ export function fakeClickup() {
           markdown_content: string;
           tags: string[];
           status?: string;
+          priority?: number;
         };
+        // FRU-749: a priority of ClickUp is 1 to 4.
+        if (body.priority !== undefined && ![1, 2, 3, 4].includes(body.priority)) {
+          return json({ err: 'Priority invalid', ECODE: 'CRTSK_002' }, 400);
+        }
         // FRU-746: a status of the list, by its name, which ClickUp compares without case. Another one
         // is refused with the `err` and `ECODE` of every ClickUp error.
         const status =
@@ -224,6 +230,7 @@ export function fakeClickup() {
           markdown: body.markdown_content,
           tags: body.tags.map((each) => each.toLowerCase()).filter((each) => known.has(each)),
           status: { status: status?.status ?? 'to do', type: status?.type ?? 'open' },
+          ...(body.priority === undefined ? {} : { priority: body.priority }),
           comments: [],
           attachments: [],
           updated: '1762596000000',

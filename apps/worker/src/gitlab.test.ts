@@ -12,6 +12,7 @@ import {
   GitlabTokenRefused,
   gitlabLabel,
   isAcceptableGitlabToken,
+  listGitlabOptions,
   listGitlabProjects,
   parseGitlabUrl,
   readGitlabProject,
@@ -59,6 +60,7 @@ type Issue = {
   web_url: string;
   updated_at: string;
   user_notes_count: number;
+  milestone?: { id: number } | null;
 };
 type Comment = { id: number; body: string; created_at: string; system: boolean; author: { username: string } };
 
@@ -155,9 +157,19 @@ async function fakeGitlab(tokens: Record<string, Token>) {
           markdown: `![${alt}](/uploads/${secret}/${name})`,
         });
       }
+      // FRU-749: the labels and the milestones of a project, one page each.
+      if (rest === '/labels' && request.method === 'GET') {
+        return send(200, [{ name: 'bug' }, { name: 'fruitback' }, { name: 'web' }], { 'x-next-page': '' });
+      }
+      if (rest === '/milestones' && request.method === 'GET') {
+        return send(200, [{ id: 7, iid: 1, title: 'v1', state: 'active' }], { 'x-next-page': '' });
+      }
       const list = issues.get(id) ?? [];
       if (rest === '/issues' && request.method === 'POST') {
-        const asked = JSON.parse(body) as { title: string; description: string; labels: string };
+        const asked = JSON.parse(body) as { title: string; description: string; labels: string; milestone_id?: number };
+        if (asked.milestone_id !== undefined && asked.milestone_id !== 7) {
+          return send(404, { message: '404 Milestone Not Found' });
+        }
         next += 1;
         const issue: Issue = {
           id: next,
@@ -171,6 +183,7 @@ async function fakeGitlab(tokens: Record<string, Token>) {
           web_url: `${origin}/${PROJECTS[id]}/-/issues/${list.length + 1}`,
           updated_at: '2026-11-08T10:00:00.000Z',
           user_notes_count: 0,
+          milestone: asked.milestone_id === undefined ? null : { id: asked.milestone_id },
         };
         issues.set(id, [...list, issue]);
         return send(201, issue);
@@ -798,5 +811,60 @@ describe('a GitLab connector through the routes of the console (FRU-623)', async
     gitlab.refuse(undefined);
     assert.equal(revoked.status, 502);
     assert.equal(await attention(), 'key-refused');
+  });
+});
+
+describe('the labels and the milestone of a GitLab project (FRU-749)', async () => {
+  const gitlab = await fakeGitlab({ [TOKEN]: { user: 'project_42_bot', projects: { 42: 30 } } });
+  const target = { url: gitlab.origin, token: TOKEN };
+  const store = createGitlabStore({ http, target: async () => target, statusSource: 'con_gl' });
+  function policyWith(settings: { labels?: string[]; milestone?: string }) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { '42': settings },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+  const posted = () =>
+    gitlab.calls
+      .filter((call) => call.method === 'POST' && call.path === '/api/v4/projects/42/issues')
+      .map((call) => JSON.parse(call.body) as { labels: string; milestone_id?: number })
+      .map(({ labels, milestone_id }) => ({ labels, milestone_id }));
+
+  it('offers the labels of the project, less the labels of the read, and its active milestones', async () => {
+    assert.deepEqual(await listGitlabOptions(http, target, '42'), {
+      labels: [
+        { id: 'bug', name: 'bug' },
+        { id: 'web', name: 'web' },
+      ],
+      milestones: [{ id: '7', name: 'v1' }],
+    });
+  });
+
+  it('creates the issue with the labels of the place beside the labels of the read, and its milestone', async () => {
+    gitlab.calls.length = 0;
+    const { policy, refused } = policyWith({ labels: ['bug'], milestone: '7' });
+    await store.create(note, client('42'), policy);
+
+    assert.deepEqual(posted(), [{ labels: 'fruitback,fruitback:acme,bug', milestone_id: 7 }]);
+    assert.deepEqual(refused, []);
+  });
+
+  it('creates the issue again without a milestone GitLab does not find, and says so', async () => {
+    gitlab.calls.length = 0;
+    const { policy, refused } = policyWith({ labels: ['bug'], milestone: '8' });
+    const created = await store.create(note, client('42'), policy);
+
+    assert.ok(created.identifier.startsWith('#'), 'the note is not lost for a setting');
+    assert.deepEqual(posted(), [
+      { labels: 'fruitback,fruitback:acme,bug', milestone_id: 8 },
+      { labels: 'fruitback,fruitback:acme,bug', milestone_id: undefined },
+    ]);
+    assert.deepEqual(refused, [{ place: '42', setting: 'milestone', cause: 'GitLab responded 404 for this project' }]);
   });
 });

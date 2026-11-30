@@ -11,7 +11,16 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
-import { type PlaceDefaults, placeDefaultsOf } from '../destination-settings.ts';
+import {
+  MAX_OPTIONS,
+  type PlaceDefaults,
+  type PlaceOptions,
+  type TrackerOption,
+  askedSettings,
+  createWithSettings,
+  isReadLabel,
+  placeDefaultsOf,
+} from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import type { FilesAnswer } from '../store.ts';
 import { type NoteStore, StoreError, type TrackerState } from '../store.ts';
@@ -383,23 +392,35 @@ function createJiraStore(
         ...(note.client === undefined ? [] : [jiraLabel(clientLabelName(note.client.id))]),
         pageLabel(note.page.url),
       ];
+      // FRU-749: the labels and the priority of the place. The labels of the read stay beside them. A
+      // field Jira refuses (`400`, its words by field) creates the issue again without the last one.
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const settings = place?.settings ?? {};
+      const own = (settings.labels ?? []).filter((name) => !labels.includes(name));
       const created = z.object({ id: z.string(), key: z.string() }).safeParse(
-        await jira(access, `/ex/jira/${site.id}/rest/api/3/issue`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fields: {
-              project: { id: project },
-              issuetype: { id: issueType },
-              summary: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
-              description: buildAdfDescription(note, policy.locale, policy.issueText),
-              labels,
-            },
-          }),
-        }),
+        await createWithSettings(
+          askedSettings({ ...settings, labels: own }, ['labels', 'priority']),
+          (kept) =>
+            jira(access, `/ex/jira/${site.id}/rest/api/3/issue`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                fields: {
+                  project: { id: project },
+                  issuetype: { id: issueType },
+                  summary: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
+                  description: buildAdfDescription(note, policy.locale, policy.issueText),
+                  labels: kept.includes('labels') ? [...labels, ...own] : labels,
+                  ...(kept.includes('priority') ? { priority: { id: settings.priority } } : {}),
+                },
+              }),
+            }),
+          (error) => error instanceof JiraAnswered && error.status === 400,
+          place?.refused,
+          (error) => (error instanceof StoreError ? causeOf(error) : String(error)),
+        ),
       );
       if (!created.success) throw new StoreError('Jira returned no issue');
-      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
       if (place?.settings.state !== undefined) {
         await moveTo(access, site, created.data.key, place.settings.state, place.refused);
       }
@@ -507,6 +528,56 @@ function createJiraStore(
 
       return [...seen.values()];
     },
+  };
+}
+
+const labelPageSchema = z.object({ values: z.array(z.string()), isLast: z.boolean().optional() });
+const priorityPageSchema = z.object({
+  values: z.array(z.object({ id: z.string(), name: z.string() })),
+  isLast: z.boolean().optional(),
+});
+
+/** The most labels or priorities a page of Jira gives. */
+const OPTIONS_PAGE_SIZE = 1_000;
+
+/**
+ * What a Jira project offers (FRU-749): the labels of its site (Jira keeps them for the whole site, as
+ * strings) less the labels of the read, and the priorities of the project by id, as `priority` of an
+ * issue takes them (`GET /label`, `GET /priority/search?projectId=`, read on 2026-11-30).
+ */
+async function optionsOf(access: TrackerAccess, place: string): Promise<PlaceOptions> {
+  const { site, project } = await placeOf(access, place);
+  async function pages<T extends z.ZodTypeAny>(
+    path: string,
+    schema: T,
+    read: (page: z.infer<T>) => TrackerOption[],
+  ): Promise<TrackerOption[]> {
+    const options: TrackerOption[] = [];
+    for (let at = 0; options.length < MAX_OPTIONS;) {
+      const joiner = path.includes('?') ? '&' : '?';
+      const answer = schema.safeParse(
+        await jira(
+          access,
+          `/ex/jira/${site.id}/rest/api/3/${path}${joiner}startAt=${at}&maxResults=${OPTIONS_PAGE_SIZE}`,
+        ),
+      );
+      if (!answer.success) throw new StoreError('Jira returned no list');
+      const page = answer.data as { values: unknown[]; isLast?: boolean };
+      options.push(...read(answer.data));
+      at += page.values.length;
+      if (page.isLast !== false || page.values.length === 0) break;
+    }
+
+    return options.slice(0, MAX_OPTIONS);
+  }
+
+  return {
+    labels: await pages('label', labelPageSchema, (page) =>
+      page.values.filter((name) => !isReadLabel(name)).map((name) => ({ id: name, name })),
+    ),
+    priorities: await pages(`priority/search?projectId=${project}`, priorityPageSchema, (page) =>
+      page.values.map(({ id, name }) => ({ id, name })),
+    ),
   };
 }
 
@@ -620,6 +691,8 @@ export const plugin: TrackerPlugin = {
     return { places, ...(next === undefined ? {} : { next }) };
   },
   readPlace: (value) => (typeof value === 'string' && PLACE.test(value) ? value : undefined),
+  // FRU-749: the labels of the site and the priorities of the project.
+  options: (access, place) => optionsOf(access, place),
   async placeName(access, place) {
     let answer: unknown;
     try {

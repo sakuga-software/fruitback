@@ -12,6 +12,7 @@ import {
   githubFetch,
   signAppJwt,
 } from './github.ts';
+import { MAX_OPTIONS, type PlaceOptions, type TrackerOption, isReadLabel } from './destination-settings.ts';
 import { open, seal } from './secrets.ts';
 import { type NoteStore, StoreError } from './store.ts';
 
@@ -436,4 +437,63 @@ export function createGithubConnectorStore(
         ? new GithubRepositoryRefused(`GitHub responded ${error.status} for this repository`)
         : undefined,
   });
+}
+
+const labelsSchema = z.array(z.object({ name: z.string().min(1) }));
+const milestonesSchema = z.array(z.object({ number: z.number().int().positive(), title: z.string() }));
+
+/**
+ * What a repository offers (FRU-749): its labels by name, as `labels` of an issue takes them, less the
+ * labels of the read, and its open milestones by number, as `milestone` takes it (« Labels »,
+ * « Milestones » of the REST API, read on 2026-11-30). Every page, `MAX_OPTIONS` at most of each. The
+ * token is the one a note of that repository uses. A repository the installation does not cover
+ * (`403`, `404`) is a `GithubRepositoryRefused`.
+ */
+export async function listGithubOptions(
+  app: GithubApp,
+  installation: number,
+  repository: string,
+): Promise<PlaceOptions> {
+  async function pages(path: string, read: (row: unknown[]) => TrackerOption[]): Promise<TrackerOption[]> {
+    const options: TrackerOption[] = [];
+    for (let page = 1; options.length < MAX_OPTIONS; page += 1) {
+      const token = await app.token(installation, repository);
+      let answer: unknown;
+      try {
+        answer = await githubFetch(
+          `/repos/${repository}/${path}${path.includes('?') ? '&' : '?'}${new URLSearchParams({ per_page: String(PER_PAGE), page: String(page) })}`,
+          { token },
+          app.api,
+        );
+      } catch (error) {
+        if (!(error instanceof GithubResponseError) || error.rateLimited) throw error;
+        if (error.status === 401) app.drop(installation, repository, token);
+        if (error.status === 403 || error.status === 404) {
+          app.drop(installation, repository, token);
+          throw new GithubRepositoryRefused(`GitHub responded ${error.status} for this repository`);
+        }
+        throw error;
+      }
+      if (!Array.isArray(answer)) throw new StoreError('GitHub returned no list');
+      options.push(...read(answer));
+      if (answer.length < PER_PAGE) break;
+    }
+
+    return options.slice(0, MAX_OPTIONS);
+  }
+
+  const labels = await pages('labels', (rows) => {
+    const read = labelsSchema.safeParse(rows);
+    if (!read.success) throw new StoreError('GitHub returned no list of labels');
+
+    return read.data.filter(({ name }) => !isReadLabel(name)).map(({ name }) => ({ id: name, name }));
+  });
+  const milestones = await pages('milestones?state=open', (rows) => {
+    const read = milestonesSchema.safeParse(rows);
+    if (!read.success) throw new StoreError('GitHub returned no list of milestones');
+
+    return read.data.map(({ number, title }) => ({ id: String(number), name: title }));
+  });
+
+  return { labels, milestones };
 }

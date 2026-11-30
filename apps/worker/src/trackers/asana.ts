@@ -12,7 +12,15 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
-import { createWithSettings, placeDefaultsOf } from '../destination-settings.ts';
+import {
+  MAX_OPTIONS,
+  type PlaceOptions,
+  type TrackerOption,
+  askedSettings,
+  createWithSettings,
+  isReadLabel,
+  placeDefaultsOf,
+} from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import { type FilesAnswer, type NoteStore, StoreError, type TrackerState } from '../store.ts';
 import {
@@ -307,7 +315,9 @@ function createAsanaStore(
       const tag = await tagOf(access, project.workspace.gid, pageTag(project.gid, note.page.url, note.client?.id));
       // FRU-746: the section of arrival. A task that names a section joins the project through it.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
-      const post = async (section: string | undefined) =>
+      // FRU-749: the tags of the place, by gid, beside the tag of the page, which a read lists the tasks of.
+      const own = (place?.settings.labels ?? []).filter((gid) => gid !== tag);
+      const post = async (section: string | undefined, kept: readonly string[] = []) =>
         asana(
           access,
           '/tasks?opt_fields=permalink_url',
@@ -324,7 +334,7 @@ function createAsanaStore(
                 ...(section === undefined
                   ? { projects: [project.gid] }
                   : { memberships: [{ project: project.gid, section }] }),
-                tags: [tag],
+                tags: kept.includes('labels') ? [tag, ...own] : [tag],
               },
             }),
           },
@@ -335,8 +345,8 @@ function createAsanaStore(
       // Asana refused the task with the section: the same task without it tells the section from the
       // project. It is created: the section was refused. It is refused too: the project is.
       const answer = await createWithSettings(
-        section === undefined ? [] : ['state'],
-        (kept) => post(kept.includes('state') ? section : undefined),
+        askedSettings({ ...(place?.settings ?? {}), labels: own }, ['state', 'labels']),
+        (kept) => post(kept.includes('state') ? section : undefined, kept),
         (error) => error instanceof AsanaAnswered && (error.status === 400 || error.status === 404),
         place?.refused,
         (error) =>
@@ -443,6 +453,37 @@ function createAsanaStore(
       ];
     },
   };
+}
+
+const tagsPageSchema = z.object({
+  data: z.array(z.object({ gid: z.string(), name: z.string() })),
+  next_page: z.object({ offset: z.string() }).nullable().optional(),
+});
+
+/**
+ * What an Asana project offers (FRU-749): the tags of its workspace by gid, less the tags of the read
+ * (`GET /workspaces/{gid}/tags`, read on 2026-11-30). Asana has no priority and no milestone of its own.
+ */
+async function optionsOf(access: TrackerAccess, place: string): Promise<PlaceOptions> {
+  const project = await projectOf(access, place);
+  const labels: TrackerOption[] = [];
+  let offset: string | undefined;
+  for (let page = 0; page < TASK_PAGES && labels.length < MAX_OPTIONS; page += 1) {
+    const params = new URLSearchParams({
+      limit: '100',
+      opt_fields: 'name',
+      ...(offset === undefined ? {} : { offset }),
+    });
+    const answer = tagsPageSchema.safeParse(await asana(access, `/workspaces/${project.workspace.gid}/tags?${params}`));
+    if (!answer.success) throw new StoreError('Asana returned no tags');
+    labels.push(
+      ...answer.data.data.filter(({ name }) => !isReadLabel(name)).map(({ gid, name }) => ({ id: gid, name })),
+    );
+    offset = answer.data.next_page?.offset;
+    if (offset === undefined) break;
+  }
+
+  return { labels: labels.slice(0, MAX_OPTIONS) };
 }
 
 async function askTokens(http: Http, form: Record<string, string>, now: number): Promise<OAuthTokens | 'refused'> {
@@ -592,6 +633,8 @@ export const plugin: TrackerPlugin = {
     return { places, ...(next === undefined ? {} : { next }) };
   },
   readPlace: (value) => (typeof value === 'string' && GID.test(value) ? value : undefined),
+  // FRU-749: the tags of the workspace of the project.
+  options: (access, place) => optionsOf(access, place),
   async placeName(access, place) {
     try {
       return { name: (await projectOf(access, place)).name };

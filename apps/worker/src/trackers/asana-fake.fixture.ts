@@ -175,6 +175,18 @@ export function fakeAsana() {
 
       return json({ data: state.sections });
     }
+    // FRU-749: the tags of a workspace, a page at a time.
+    const tagsOf = /^\/workspaces\/([0-9]+)\/tags$/.exec(path);
+    if (method === 'GET' && tagsOf !== null) {
+      return json(
+        page(
+          state.tags
+            .filter((each) => each.workspace === tagsOf[1])
+            .map(({ gid, name }) => ({ gid, name, resource_type: 'tag' })),
+          url,
+        ),
+      );
+    }
     const typeahead = /^\/workspaces\/([0-9]+)\/typeahead$/.exec(path);
     if (method === 'GET' && typeahead !== null) {
       if (url.searchParams.get('resource_type') !== 'tag') return error(400, 'resource_type: Missing input');

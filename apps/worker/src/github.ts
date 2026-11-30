@@ -34,6 +34,7 @@ import {
   type TrackerState,
 } from './store.ts';
 import { type StoreSpec, defineStore } from './store-config.ts';
+import { askedSettings, createWithSettings, placeDefaultsOf } from './destination-settings.ts';
 
 /**
  * GitHub Issues, as a `NoteStore` (FRU-32).
@@ -408,7 +409,28 @@ export async function mapInBatches<T, R>(items: T[], size: number, map: (item: T
   return results;
 }
 
-const createdIssueSchema = z.object({ id: z.number(), number: z.number(), html_url: z.string().min(1) });
+const createdIssueSchema = z.object({
+  id: z.number(),
+  number: z.number(),
+  html_url: z.string().min(1),
+  // FRU-749: the labels GitHub set. It drops a label the App may not set, with no error.
+  labels: z.array(z.union([z.string(), z.object({ name: z.string() })])).optional(),
+});
+
+/** A `422` of GitHub, as its `errors` say it: « Validation Failed: assignees invalid ». */
+function validationCause(error: unknown): string {
+  if (!(error instanceof GithubResponseError)) return error instanceof Error ? error.message : String(error);
+  const payload = z
+    .object({
+      message: z.string().optional(),
+      errors: z.array(z.object({ field: z.string().optional(), code: z.string().optional() })).optional(),
+    })
+    .safeParse(error.payload);
+  if (!payload.success) return error.message;
+  const fields = (payload.data.errors ?? []).map((each) => [each.field, each.code].filter(Boolean).join(' '));
+
+  return [payload.data.message ?? error.message, ...fields.filter((each) => each !== '')].join(': ');
+}
 
 const commentRowSchema = z.object({
   id: z.number(),
@@ -804,17 +826,42 @@ export function createIssueStore({
 
       for (const name of labels) await ensureLabel(repository, name);
 
+      // FRU-749: the labels and the milestone of the place. The labels of the read stay beside them. A
+      // milestone GitHub does not know is refused with `422`: the issue is created again without it.
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const settings = place?.settings ?? {};
+      const own = (settings.labels ?? []).filter((name) => !labels.includes(name));
+      let kept: readonly string[] = [];
       const created = createdIssueSchema.safeParse(
-        await call(repository, `/repos/${repository}/issues`, {
-          method: 'POST',
-          body: {
-            title: buildIssueTitle(note, policy.issueText),
-            body: buildIssueDescription(note, { ...policy.issueText, locale: policy.locale }),
-            labels,
+        await createWithSettings(
+          askedSettings({ ...settings, labels: own }, ['labels', 'milestone']),
+          (sent) => {
+            kept = sent;
+
+            return call(repository, `/repos/${repository}/issues`, {
+              method: 'POST',
+              body: {
+                title: buildIssueTitle(note, policy.issueText),
+                body: buildIssueDescription(note, { ...policy.issueText, locale: policy.locale }),
+                labels: sent.includes('labels') ? [...labels, ...own] : labels,
+                ...(sent.includes('milestone') ? { milestone: Number(settings.milestone) } : {}),
+              },
+            });
           },
-        }),
+          (error) => error instanceof GithubResponseError && error.status === 422 && !error.rateLimited,
+          place?.refused,
+          validationCause,
+        ),
       );
       if (!created.success) throw new StoreError('GitHub returned no issue');
+      // GitHub drops a label the App may not set, and answers `201`: the destination says it.
+      const set = (created.data.labels ?? []).map((label) =>
+        (typeof label === 'string' ? label : label.name).toLowerCase(),
+      );
+      const dropped = kept.includes('labels') ? own.filter((name) => !set.includes(name.toLowerCase())) : [];
+      if (created.data.labels !== undefined && dropped.length > 0) {
+        await place?.refused('labels', `GitHub did not set ${dropped.join(', ')}`);
+      }
       if (privacy !== undefined) await notePrivacy(repository, privacy);
 
       return { id: String(created.data.id), identifier: `#${created.data.number}`, url: created.data.html_url };

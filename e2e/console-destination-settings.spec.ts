@@ -18,7 +18,7 @@ type Settings = {
   showComments: boolean;
   template?: { title?: string; description?: string };
   details?: Record<string, boolean>;
-  places?: Record<string, { state?: string }>;
+  places?: Record<string, { state?: string; labels?: string[]; priority?: string; milestone?: string }>;
   stages: Record<string, string>;
   refused?: Record<string, { setting: string; cause: string; since: string; count: number }>;
 };
@@ -141,12 +141,12 @@ async function workerWith(
       place?: string;
       template?: Settings['template'] | null;
       details?: Settings['details'] | null;
-      places?: Record<string, { state?: string } | null>;
+      places?: Record<string, NonNullable<Settings['places']>[string] | null>;
     };
     const { refused, template, details, places, ...kept } = worker.linear;
     const nextPlaces = Object.fromEntries(
       Object.entries({ ...places, ...body.places }).filter(
-        (entry): entry is [string, { state?: string }] => entry[1] !== null,
+        (entry): entry is [string, NonNullable<Settings['places']>[string]] => entry[1] !== null,
       ),
     );
     const left = Object.fromEntries(Object.entries(refused ?? {}).filter(([key]) => key !== body.place));
@@ -202,6 +202,20 @@ async function workerWith(
           { id: 'st_other', name: 'Backlog', type: 'backlog', teamId: 't9', team: 'Other', stage: 'new' },
         ],
         settings: worker.linear,
+      });
+    }
+    // FRU-749: what the Linear place offers: its labels, the priorities, and no milestone (no project).
+    if (pathname.endsWith('/connectors/c1/options')) {
+      return json({
+        labels: [
+          { id: 'label_bug', name: 'Bug' },
+          { id: 'label_web', name: 'Web' },
+        ],
+        priorities: [
+          { id: '1', name: 'Urgent' },
+          { id: '2', name: 'High' },
+        ],
+        milestones: [],
       });
     }
     if (pathname.endsWith('/g1/repositories')) return json({ repositories: [] });
@@ -498,4 +512,44 @@ test('an owner chooses the section an Asana task arrives in, and a GitHub place 
   await expect(asana).toBeHidden();
   expect(worker.saves).toEqual([{ place: ASANA_PROJECT, places: { [ASANA_PROJECT]: { state: '1300000000000002' } } }]);
   await expect(row(page, 'Asana · Website').locator('[data-place-refused]')).toHaveCount(0);
+});
+
+test('an owner chooses the labels and the priority of a Linear place, and a label refused says « Action required » (FRU-749)', async ({
+  page,
+}) => {
+  const worker = await workerWith(
+    page,
+    {
+      ...DEFAULTS,
+      places: { t1: { labels: ['label_gone'] } },
+      refused: {
+        t1: { setting: 'labels', cause: 'Entity not found: IssueLabel', since: '2026-11-30T09:00:00.000Z', count: 1 },
+      },
+    },
+    { linear: ['replies', 'template', 'details', 'labels', 'priority', 'milestone'] },
+  );
+  await openDestinations(page);
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await expect(drawer(page).locator('[data-setting-refused="labels"]')).toContainText('Linear refused the labels');
+
+  // The labels of the team, the one kept and removed since, and the words beside them.
+  const labels = drawer(page).locator('[data-settings-labels]');
+  await expect(labels.getByRole('checkbox')).toHaveCount(3);
+  await expect(labels).toContainText('A label removed from the tool');
+  await expect(labels).toContainText('Fruitback’s own labels stay beside them. 10 at most.');
+  // A team with no project has no milestone to offer: no list is drawn.
+  await expect(drawer(page).getByRole('button', { name: /Milestone/ })).toHaveCount(0);
+
+  await labels.getByText('A label removed from the tool', { exact: true }).click();
+  await labels.getByText('Bug', { exact: true }).click();
+  await drawer(page)
+    .getByRole('button', { name: /Priority/ })
+    .click();
+  await expect(page.getByRole('option')).toHaveText(['No priority', 'Urgent', 'High']);
+  await page.getByRole('option', { name: 'High', exact: true }).click();
+
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves).toEqual([{ place: 't1', places: { t1: { labels: ['label_bug'], priority: '2' } } }]);
+  await expect(row(page, 'Linear · Web').locator('[data-place-refused]')).toHaveCount(0);
 });

@@ -85,6 +85,12 @@ export function fakeJira() {
       { id: '31', name: 'Finish', from: '3', to: '10001' },
       { id: '11', name: 'Reopen', from: '10001', to: '10000' },
     ] as { id: string; name: string; from: string; to: string }[],
+    /** FRU-749: the labels of the site (`GET /label`) and the priorities (`GET /priority/search`). */
+    labels: ['bug', 'fruitback', 'web'],
+    priorities: [
+      { id: '1', name: 'Highest' },
+      { id: '3', name: 'Medium' },
+    ],
     /** The transitions whose screen Jira refuses to pass: a field it requires, `400` with its words. */
     refusedTransitions: new Set<string>(),
     issues: [] as Issue[],
@@ -179,6 +185,14 @@ export function fakeJira() {
         return json({ errorMessages: [], errors: { summary: 'Summary must be less than 255 characters.' } }, 400);
       }
       const labels = (fields.labels ?? []) as string[];
+      // FRU-749: a priority the project does not have, by the words of Jira.
+      const priority = (fields.priority as { id?: string } | undefined)?.id;
+      if (priority !== undefined && !state.priorities.some((each) => each.id === priority)) {
+        return json(
+          { errorMessages: [], errors: { priority: 'Specify the Priority (id or name) in the string format' } },
+          400,
+        );
+      }
       if (labels.some((label) => /\s/.test(label))) {
         return json({ errorMessages: [], errors: { labels: 'The label cannot contain spaces.' } }, 400);
       }
@@ -266,6 +280,18 @@ export function fakeJira() {
       found.status = state.statuses.find((each) => each.id === transition.to) as Issue['status'];
 
       return new Response(null, { status: 204 });
+    }
+    if (method === 'GET' && path === '/rest/api/3/label') {
+      return json({ isLast: true, maxResults: 1000, startAt: 0, total: state.labels.length, values: state.labels });
+    }
+    if (method === 'GET' && path === '/rest/api/3/priority/search') {
+      return json({
+        isLast: true,
+        maxResults: 50,
+        startAt: 0,
+        total: state.priorities.length,
+        values: state.priorities,
+      });
     }
     if (method === 'GET' && path === '/rest/api/3/search/jql') {
       const jql = url.searchParams.get('jql') ?? '';

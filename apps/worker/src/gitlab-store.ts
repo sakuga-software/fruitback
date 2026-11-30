@@ -24,6 +24,7 @@ import {
   type Http,
   gitlabCall,
 } from './gitlab-api.ts';
+import { askedSettings, createWithSettings, placeDefaultsOf } from './destination-settings.ts';
 import { type CreatedWithFiles, type NoteIssueQuery, type NoteStore, StoreError, type TrackerState } from './store.ts';
 
 /**
@@ -61,7 +62,14 @@ const SEARCH_MAX_PAGES = 10;
 const LIST_MAX_PAGES = 10;
 const NOTES_AT_ONCE = 4;
 
-const createdSchema = z.object({ id: z.number(), iid: z.number(), web_url: z.string().min(1) });
+const createdSchema = z.object({
+  id: z.number(),
+  iid: z.number(),
+  web_url: z.string().min(1),
+  // FRU-749: the labels and the milestone GitLab set. It can leave out one it does not take, and answer `201`.
+  labels: z.array(z.string()).optional(),
+  milestone: z.object({ id: z.number() }).nullable().optional(),
+});
 const uploadSchema = z.object({ markdown: z.string().min(1) });
 const issueSchema = z.object({
   id: z.number(),
@@ -251,18 +259,53 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
       const uploaded = await upload(project, files);
       const labels = buildIssueLabels(note).map(githubLabelName);
       const description = buildIssueDescription(note, { ...policy.issueText, locale: policy.locale });
+      // FRU-749: the labels and the milestone of the place. The labels of the read stay beside them. An
+      // input GitLab refuses (`400`, `422`) creates the issue again without the last setting.
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const settings = place?.settings ?? {};
+      const own = (settings.labels ?? []).filter((name) => !labels.includes(name));
+      let kept: readonly string[] = [];
       const created = createdSchema.safeParse(
-        await call(project, '/issues', {
-          method: 'POST',
-          json: {
-            title: buildIssueTitle(note, policy.issueText),
-            description:
-              uploaded.length === 0 ? description : `${description}\n\n${FILES_HEADING}\n\n${uploaded.join('\n\n')}\n`,
-            labels: labels.join(','),
+        await createWithSettings(
+          askedSettings({ ...settings, labels: own }, ['labels', 'milestone']),
+          (sent) => {
+            kept = sent;
+
+            return call(project, '/issues', {
+              method: 'POST',
+              json: {
+                title: buildIssueTitle(note, policy.issueText),
+                description:
+                  uploaded.length === 0
+                    ? description
+                    : `${description}\n\n${FILES_HEADING}\n\n${uploaded.join('\n\n')}\n`,
+                labels: (sent.includes('labels') ? [...labels, ...own] : labels).join(','),
+                ...(sent.includes('milestone') ? { milestone_id: Number(settings.milestone) } : {}),
+              },
+            });
           },
-        }),
+          // A milestone GitLab does not find can be a `404`, which reads as the project's. The same issue
+          // with no setting tells them apart: a project that is gone refuses it too.
+          (error) =>
+            error instanceof GitlabProjectRefused ||
+            (error instanceof GitlabResponseError &&
+              !error.rateLimited &&
+              (error.status === 400 || error.status === 422)),
+          place?.refused,
+        ),
       );
       if (!created.success) throw new StoreError('GitLab returned no issue');
+      // GitLab leaves out a milestone of another project, and a label a Guest sets: the place says it.
+      if (kept.includes('milestone') && created.data.milestone !== undefined) {
+        if (created.data.milestone?.id !== Number(settings.milestone)) {
+          await place?.refused('milestone', `GitLab did not set the milestone ${settings.milestone}`);
+        }
+      }
+      const set = (created.data.labels ?? []).map((name) => name.toLowerCase());
+      const dropped = kept.includes('labels') ? own.filter((name) => !set.includes(name.toLowerCase())) : [];
+      if (created.data.labels !== undefined && dropped.length > 0) {
+        await place?.refused('labels', `GitLab did not set ${dropped.join(', ')}`);
+      }
       const answer: CreatedWithFiles = {
         id: String(created.data.id),
         identifier: `#${created.data.iid}`,

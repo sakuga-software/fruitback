@@ -1409,6 +1409,26 @@ export const FRENCH: Readonly<Record<string, string>> = {
     'Jira ouvre un ticket dans le premier statut de son workflow, puis le déplace dans celui-ci. Un statut qu’aucune transition n’atteint le laisse où il s’ouvre.',
   '{tool} has no status to arrive in: an issue opens. The stage follows its state.':
     '{tool} n’a pas de statut d’arrivée : un ticket s’ouvre. L’étape suit son état.',
+  // FRU-749: the labels, the priority and the milestone of a place, in the words of frame B.
+  'A label is no longer in the tool. Choose the labels again, then save.':
+    'Un label n’est plus dans l’outil. Choisissez à nouveau les labels, puis enregistrez.',
+  'This priority is no longer in the tool. Choose another, then save.':
+    'Cette priorité n’est plus dans l’outil. Choisissez-en une autre, puis enregistrez.',
+  'This milestone is no longer open. Choose another, then save.':
+    'Ce jalon n’est plus ouvert. Choisissez-en un autre, puis enregistrez.',
+  'The labels and the lists of {tool} did not load. These settings stay as they are.':
+    'Les labels et les listes de {tool} ne se sont pas chargés. Ces réglages restent tels quels.',
+  '{tool} has no tag to offer.': '{tool} n’a aucun tag à proposer.',
+  '{tool} has no label to offer.': '{tool} n’a aucun label à proposer.',
+  Tags: 'Tags',
+  'A label removed from the tool': 'Un label retiré de l’outil',
+  'Fruitback’s own tags stay beside them. {count} at most.': 'Les tags de Fruitback restent à côté. {count} au plus.',
+  'Fruitback’s own labels stay beside them. {count} at most.':
+    'Les labels de Fruitback restent à côté. {count} au plus.',
+  'A priority removed from the tool': 'Une priorité retirée de l’outil',
+  'No milestone': 'Aucun jalon',
+  Milestone: 'Jalon',
+  'A milestone no longer open': 'Un jalon qui n’est plus ouvert',
   // FRU-744: the template and the details of a place, in the words of `design/destination-settings/`.
   'The selector and the tag': 'Le sélecteur et la balise',
   'The component and its file, when the build gives them': 'Le composant et son fichier, quand le build les donne',
