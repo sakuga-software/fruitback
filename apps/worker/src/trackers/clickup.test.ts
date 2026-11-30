@@ -512,6 +512,8 @@ describe('a workspace connects ClickUp (FRU-625)', () => {
       'assignee',
       'template',
       'details',
+      'labels',
+      'priority',
       // FRU-750: ClickUp takes the files of a note, so the capture by default.
       'capture',
     ]);
@@ -684,5 +686,60 @@ describe('the status a task arrives in, set on its list (FRU-746)', () => {
     );
     assert.deepEqual(refused, []);
     assert.equal(clickup.state.tasks.length, 0);
+  });
+});
+
+describe('the tags and the priority of a ClickUp list (FRU-749)', () => {
+  function policyWith(settings: { labels?: string[]; priority?: string }) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { '124': settings },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('offers the tags of the space of the list, less the tags of the read, and the four priorities', async () => {
+    const clickup = fakeClickup();
+    clickup.state.tags.set('790', new Set(['bug', 'fruitback', 'web']));
+    assert.deepEqual(await plugin.options?.(accessTo(clickup), '124'), {
+      labels: [
+        { id: 'bug', name: 'bug' },
+        { id: 'web', name: 'web' },
+      ],
+      priorities: [
+        { id: '1', name: 'Urgent' },
+        { id: '2', name: 'High' },
+        { id: '3', name: 'Normal' },
+        { id: '4', name: 'Low' },
+      ],
+    });
+  });
+
+  it('creates the task with the tags of the place beside the tags of the read, and its priority', async () => {
+    const clickup = fakeClickup();
+    clickup.state.tags.set('790', new Set(['bug']));
+    const { policy, refused } = policyWith({ labels: ['bug'], priority: '2' });
+    await plugin.store(accessTo(clickup), { connector: 'con_1' }).create(note(), { teamId: '124' }, policy);
+
+    const [task] = clickup.state.tasks;
+    assert.deepEqual(task?.tags, ['fruitback', pageTag(PAGE, 'site_1'), 'bug']);
+    assert.equal(task?.priority, 2);
+    assert.deepEqual(refused, []);
+  });
+
+  it('leaves out a tag that left the space, keeps the rest, and says which', async () => {
+    const clickup = fakeClickup();
+    clickup.state.tags.set('790', new Set(['bug']));
+    const { policy, refused } = policyWith({ labels: ['bug', 'old'], priority: '1' });
+    await plugin.store(accessTo(clickup), { connector: 'con_1' }).create(note(), { teamId: '124' }, policy);
+
+    assert.deepEqual(clickup.state.tasks[0]?.tags, ['fruitback', pageTag(PAGE, 'site_1'), 'bug']);
+    assert.equal(clickup.state.tasks[0]?.priority, 1);
+    assert.deepEqual(refused, [{ place: '124', setting: 'labels', cause: 'No longer in the space: old' }]);
   });
 });

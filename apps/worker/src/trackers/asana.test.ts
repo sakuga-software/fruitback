@@ -613,3 +613,53 @@ describe('the section a task arrives in, set on its project (FRU-746)', () => {
     assert.deepEqual(refused, []);
   });
 });
+
+describe('the tags of an Asana project (FRU-749)', () => {
+  function policyWith(labels: string[]) {
+    const refused: { place: string; setting: string; cause: string }[] = [];
+    const policy: ClientPolicy = {
+      ...POLICY,
+      places: { [PROJECT]: { labels } },
+      settingRefused: async (place, setting, cause) => {
+        refused.push({ place, setting, cause });
+      },
+    };
+
+    return { policy, refused };
+  }
+
+  it('offers the tags of the workspace of the project, never a tag of a page', async () => {
+    const asana = fakeAsana();
+    asana.state.tags.push(
+      { gid: '1400000000000901', name: 'Bug', workspace: WORKSPACE },
+      { gid: '1400000000000902', name: 'fruitback-page-0123456789abcdef0123', workspace: WORKSPACE },
+    );
+    assert.deepEqual(await plugin.options?.(accessTo(asana), PROJECT), {
+      labels: [{ id: '1400000000000901', name: 'Bug' }],
+    });
+  });
+
+  it('creates the task with the tags of the place beside the tag of its page', async () => {
+    const asana = fakeAsana();
+    asana.state.tags.push({ gid: '1400000000000901', name: 'Bug', workspace: WORKSPACE });
+    const { policy, refused } = policyWith(['1400000000000901']);
+    await plugin.store(accessTo(asana), { connector: 'con_1' }).create(note(), { teamId: PROJECT }, policy);
+
+    const tags = asana.state.tasks[0]?.tags ?? [];
+    assert.equal(tags.length, 2);
+    assert.equal(tags[1], '1400000000000901');
+    assert.deepEqual(refused, []);
+  });
+
+  it('creates the task with the tag of its page alone when Asana refuses a tag of the place, and says why', async () => {
+    const asana = fakeAsana();
+    const { policy, refused } = policyWith(['1400000000000999']);
+    await plugin.store(accessTo(asana), { connector: 'con_1' }).create(note(), { teamId: PROJECT }, policy);
+
+    assert.equal(asana.state.tasks.length, 1, 'the note is not lost for a setting');
+    assert.equal(asana.state.tasks[0]?.tags.length, 1);
+    assert.deepEqual(refused, [
+      { place: PROJECT, setting: 'labels', cause: 'Asana responded 400: tags: Tag is not in the same workspace' },
+    ]);
+  });
+});

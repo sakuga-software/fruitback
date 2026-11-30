@@ -96,6 +96,33 @@ const ARRIVAL: Partial<Record<Connector['kind'], ArrivalWords>> = {
 /** The tools where an issue opens with no status to choose: the panel says it in one line (frame C). */
 const NO_ARRIVAL: readonly Connector['kind'][] = ['github', 'gitlab'];
 
+/** A label, a priority or a milestone of a place, as `GET …/connectors/<id>/options` answers it (FRU-749). */
+type TrackerOption = { id: string; name: string };
+type PlaceOptions = { labels?: TrackerOption[]; priorities?: TrackerOption[]; milestones?: TrackerOption[] };
+
+/** The most labels a place keeps, as the worker counts them (`MAX_LABELS`). */
+const MAX_LABELS = 10;
+
+/** ClickUp and Asana call their labels tags. */
+const TAGS: readonly Connector['kind'][] = ['clickup', 'asana'];
+
+/** The words of a refusal of a label, a priority or a milestone on save (FRU-749). */
+const UNKNOWN_OPTION: Record<string, string> = {
+  'unknown-label': msg('A label is no longer in the tool. Choose the labels again, then save.'),
+  'unknown-priority': msg('This priority is no longer in the tool. Choose another, then save.'),
+  'unknown-milestone': msg('This milestone is no longer open. Choose another, then save.'),
+};
+
+/** What the setting a tool refused is called, in the words of that tool. */
+function refusedWords(setting: SettingRefusal['setting'], kind: Connector['kind']): string {
+  // Asana ranks a task in a section: what it refused is the section of arrival (FRU-746).
+  if (setting === 'state' && kind === 'asana') return msg('the section of arrival');
+  // FRU-749: ClickUp and Asana call their labels tags.
+  if (setting === 'labels' && TAGS.includes(kind)) return msg('the tags');
+
+  return REFUSED_SETTING[setting];
+}
+
 /** A person of a place, as `GET …/connectors/<id>/people` answers it (FRU-747). */
 type Person = { id: string; name: string; detail?: string };
 
@@ -264,8 +291,38 @@ export function DestinationSettings({
   const [problem, setProblem] = useState<string | undefined>();
 
   // A list that did not load keeps the value of before: nothing of it is sent.
+  // FRU-749: the labels, the priority and the milestone of the place, and what the tool offers for them.
+  const takesLabels = takes.includes('labels');
+  const takesPriority = takes.includes('priority');
+  const takesMilestone = takes.includes('milestone');
+  const takesOptions = takesLabels || takesPriority || takesMilestone;
+  const [labels, setLabels] = useState<string[]>([...(own.labels ?? [])]);
+  const [priority, setPriority] = useState(own.priority ?? '');
+  const [milestone, setMilestone] = useState(own.milestone ?? '');
+  const [options, setOptions] = useState<PlaceOptions | 'loading' | 'failed'>('loading');
+  const [optionReads, setOptionReads] = useState(0);
+  useEffect(() => {
+    if (!takesOptions) return;
+    let current = true;
+    setOptions('loading');
+    void call<PlaceOptions>('GET', `${base}/connectors/${connector.id}/options?place=${encodeURIComponent(key)}`).then(
+      (answer) => {
+        if (current) setOptions(answer.ok ? answer.data : 'failed');
+      },
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [takesOptions, base, connector.id, key, optionReads]);
+  const loaded = typeof options === 'object';
+  const tags = TAGS.includes(connector.kind);
   const stateChanged = takesState && Array.isArray(states) && state !== (own.state ?? '');
   const assigneeChanged = takesAssignee && Array.isArray(people) && assignee !== (own.assignee ?? '');
+  // FRU-749: a list that did not load keeps the value of before: nothing of it is sent.
+  const labelsChanged = takesLabels && loaded && !same(labels, own.labels ?? []);
+  const priorityChanged = takesPriority && loaded && priority !== (own.priority ?? '');
+  const milestoneChanged = takesMilestone && loaded && milestone !== (own.milestone ?? '');
 
   /**
    * The settings of this place to keep, or `null`: none, the default of the tool. The worker keeps a
@@ -276,9 +333,12 @@ export function DestinationSettings({
     for (const [field, value, changed] of [
       ['state', state, stateChanged],
       ['assignee', assignee, assigneeChanged],
+      ['labels', labels, labelsChanged],
+      ['priority', priority, priorityChanged],
+      ['milestone', milestone, milestoneChanged],
     ] as const) {
       if (!changed) continue;
-      if (value === '') delete next[field];
+      if (value === '' || (Array.isArray(value) && value.length === 0)) delete next[field];
       else next[field] = value;
     }
 
@@ -335,7 +395,9 @@ export function DestinationSettings({
       ...(takes.includes('capture') && !same(captureToKeep(), keptCapture(connector.settings.capture))
         ? { capture: captureToKeep() }
         : {}),
-      ...(stateChanged || assigneeChanged ? { places: { [key]: placeToKeep() } } : {}),
+      ...(stateChanged || assigneeChanged || labelsChanged || priorityChanged || milestoneChanged
+        ? { places: { [key]: placeToKeep() } }
+        : {}),
     };
     // `call` answers a failure and does not reject: `UNREACHABLE` all the same if it ever does.
     const saved = await call<{ settings: ConnectorSettings }>(
@@ -364,7 +426,9 @@ export function DestinationSettings({
         saved,
         saved.error === 'unknown-state'
           ? arrival.unknown
-          : (PLACE_REFUSED[saved.error ?? ''] ?? msg('These settings did not change. Try again.')),
+          : (PLACE_REFUSED[saved.error ?? ''] ??
+              UNKNOWN_OPTION[saved.error ?? ''] ??
+              msg('These settings did not change. Try again.')),
       ),
     );
   }
@@ -457,12 +521,7 @@ export function DestinationSettings({
               <strong className="block">
                 {t('{tool} refused {setting}', {
                   tool,
-                  // Asana ranks a task in a section: what it refused is the section of arrival (FRU-746).
-                  setting: t(
-                    refusal.setting === 'state' && connector.kind === 'asana'
-                      ? msg('the section of arrival')
-                      : REFUSED_SETTING[refusal.setting],
-                  ),
+                  setting: t(refusedWords(refusal.setting, connector.kind)),
                 })}
               </strong>
               {refusal.cause}
@@ -497,6 +556,99 @@ export function DestinationSettings({
               </p>
             ) : null}
             {assigneeField()}
+          </section>
+        ) : null}
+        {takesOptions ? (
+          <section className="flex flex-col gap-[12px]" data-settings-options>
+            {options === 'failed' ? (
+              <div className="flex flex-col items-start gap-[8px]" data-options-failed>
+                <Problem>
+                  {t('The labels and the lists of {tool} did not load. These settings stay as they are.', { tool })}
+                </Problem>
+                <Button tone="outline" onClick={() => setOptionReads((count) => count + 1)}>
+                  {t('Try again')}
+                </Button>
+              </div>
+            ) : (
+              <>
+                {takesLabels ? (
+                  <div className="flex flex-col gap-[6px]" data-settings-labels>
+                    {loaded && (options.labels ?? []).length === 0 && labels.length === 0 ? (
+                      <p className="text-hint text-muted">
+                        {tags
+                          ? t('{tool} has no tag to offer.', { tool })
+                          : t('{tool} has no label to offer.', { tool })}
+                      </p>
+                    ) : (
+                      <div className="max-h-[220px] overflow-y-auto">
+                        <Checks
+                          label={tags ? t('Tags') : t('Labels')}
+                          value={labels}
+                          onChange={(value) => setLabels(value.slice(0, MAX_LABELS))}
+                          options={[
+                            ...(loaded ? (options.labels ?? []) : []).map((each) => ({
+                              value: each.id,
+                              label: each.name,
+                              disabled: labels.length >= MAX_LABELS && !labels.includes(each.id),
+                            })),
+                            // A label kept and gone from the tool since: said, to be unticked.
+                            ...labels
+                              .filter((id) => loaded && !(options.labels ?? []).some((each) => each.id === id))
+                              .map((id) => ({
+                                value: id,
+                                label: tags ? t('A tag removed from the tool') : t('A label removed from the tool'),
+                              })),
+                          ]}
+                          hint={
+                            tags
+                              ? t('Fruitback’s own tags stay beside them. {count} at most.', { count: MAX_LABELS })
+                              : t('Fruitback’s own labels stay beside them. {count} at most.', { count: MAX_LABELS })
+                          }
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+                {takesPriority ? (
+                  <Choice
+                    label={t('Priority')}
+                    value={priority}
+                    onChange={setPriority}
+                    disabled={!loaded}
+                    options={[
+                      { value: '', label: t('No priority') },
+                      ...(loaded ? (options.priorities ?? []) : []).map((each) => ({
+                        value: each.id,
+                        label: each.name,
+                      })),
+                      ...(loaded && priority !== '' && !(options.priorities ?? []).some((each) => each.id === priority)
+                        ? [{ value: priority, label: t('A priority removed from the tool') }]
+                        : []),
+                    ]}
+                  />
+                ) : null}
+                {takesMilestone && (!loaded || (options.milestones ?? []).length > 0 || milestone !== '') ? (
+                  <Choice
+                    label={t('Milestone')}
+                    value={milestone}
+                    onChange={setMilestone}
+                    disabled={!loaded}
+                    options={[
+                      { value: '', label: t('No milestone') },
+                      ...(loaded ? (options.milestones ?? []) : []).map((each) => ({
+                        value: each.id,
+                        label: each.name,
+                      })),
+                      ...(loaded &&
+                      milestone !== '' &&
+                      !(options.milestones ?? []).some((each) => each.id === milestone)
+                        ? [{ value: milestone, label: t('A milestone no longer open') }]
+                        : []),
+                    ]}
+                  />
+                ) : null}
+              </>
+            )}
           </section>
         ) : null}
         {takes.includes('replies') ? (
