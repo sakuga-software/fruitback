@@ -67,9 +67,9 @@ export function createLinearFake(): LinearFake {
   const attachments: FakeAttachment[] = [];
   const labels = new Map<string, string>();
   let granted = 0;
-  /** The codes already spent, and the refresh tokens that still work: each is good once, as in Linear. */
-  /** The codes of the consent that wait for their exchange, with their PKCE challenge. */
+  /** The codes of the consent that wait for their exchange, with their PKCE challenge: each is good once. */
   const codes = new Map<string, string>();
+  /** The refresh tokens that still work: each is good once, then replaced, as in Linear. */
   const refreshTokens = new Set<string>();
 
   const graphql = (query: string, variables: Record<string, unknown>): unknown => {
