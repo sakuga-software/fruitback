@@ -282,8 +282,13 @@ async function commentsOf(access: TrackerAccess, task: string): Promise<NoteComm
     }));
 }
 
-/** The id of a ClickUp user, as `assignees` takes it: a number. */
-const USER_ID = /^[1-9][0-9]{0,15}$/;
+/**
+ * Whether `value` is the id of a ClickUp user, as `assignees` takes it: digits that a JSON number holds
+ * exactly. A longer one would reach ClickUp as another number (review of #1030).
+ */
+function isClickupUserId(value: string): boolean {
+  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
+}
 
 const createdTaskSchema = z.object({
   id: z.string(),
@@ -356,7 +361,7 @@ function createClickupStore(
       // and the destination says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
       const kept = place?.settings.assignee;
-      const assignee = kept !== undefined && USER_ID.test(kept) ? Number(kept) : undefined;
+      const assignee = kept !== undefined && isClickupUserId(kept) ? Number(kept) : undefined;
       if (kept !== undefined && assignee === undefined) {
         await place?.refused('assignee', `${kept} is not the id of a ClickUp user`);
       }
