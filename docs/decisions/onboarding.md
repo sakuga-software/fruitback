@@ -349,7 +349,7 @@ this section.
   browser (the landing, the setup, the console). It is the only service of a third party the funnel
   uses, and Mathieu chose it.
 - **On the Cloud only.** The worker sends an event only when two things hold: the key is set, and the
-  host of `FRUITBACK_PUBLIC_URL` is the host of the Cloud, as `pairsByCode` reads it (`pair-page.ts`).
+  host of `FRUITBACK_PUBLIC_URL` is the host of the Cloud, as `isCloudWorker` reads it (`pair-page.ts`).
   A self-hosted instance that sets the key by mistake sends nothing, and the boot says so in one line.
   On a self-hosted instance the console loads no script of PostHog, draws no banner, and sends
   nothing.
