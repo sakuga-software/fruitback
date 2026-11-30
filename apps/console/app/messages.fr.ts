@@ -2267,6 +2267,9 @@ export const FRENCH: Readonly<Record<string, string>> = {
   '1 send not delivered': '1 envoi non livré',
   '{count} sends not delivered': '{count} envois non livrés',
   Soon: 'Bientôt',
+  // FRU-741: the group of the new kinds at the top of the catalogue, and « Soon » as a button.
+  'New in Fruitback': 'Nouveautés',
+  '{source}: soon': '{source} : bientôt',
   'Add another {source} (1 connected)': 'Ajouter un autre {source} (1 connecté)',
   'Add another {source} ({count} connected)': 'Ajouter un autre {source} ({count} connectés)',
   '1 connected': '1 connecté',
