@@ -6,7 +6,7 @@ import { migrationsThrough, rowsOf } from './postgres.fixture.ts';
 import { migrate } from './postgres-migrate.ts';
 
 /**
- * `0062_sites_visitor_identity` (FRU-706) on a database that holds sites already. Every site of before
+ * `0064_sites_visitor_identity` (FRU-706) on a database that holds sites already. Every site of before
  * knows its visitors by their browser, as it did, and has no key: no route is given one.
  */
 
@@ -16,7 +16,7 @@ for (const { label, open, skip } of DATABASES) {
   describe(`« How a visitor is recognised », on ${label} (FRU-706)`, { skip: skip !== false }, () => {
     it('knows the visitors of every site of before by their browser, with no key of the site', async () => {
       const database = await opening(open);
-      await migrate(database, migrationsThrough('0061_deleted_notes_keep_days'));
+      await migrate(database, migrationsThrough('0063_workspace_slugs'));
       for (const statement of [
         `INSERT INTO organization (id, name, slug, "createdAt") VALUES ('ws_acme', 'Acme', 'ws_acme', now())`,
         `INSERT INTO sites (id, workspace_id, origin, visibility, writers, created_at) VALUES

@@ -973,11 +973,17 @@ export const note_comments = pgTable(
  * A row goes with its site and with its workspace (`cascade`): the index of a site that is removed
  * is removed, with the notes themselves (FRU-194). `connector_id` is `set null` when
  * the connector goes, and `place` then still says that the note went to one.
+ *
+ * FRU-672: a task written by hand with no site has `site_id` `NO_SITE`, the empty string, and
+ * belongs to its workspace only. No site has that id, so the foreign key to `sites` is on `site_ref`,
+ * the site id or NULL, which PostgreSQL computes: a row with a site still goes with it.
  */
 export const note_index = pgTable(
   'note_index',
   {
     site_id: text('site_id').notNull(),
+    // FRU-672: the site of the row, NULL for a task with no site. Computed, never written.
+    site_ref: text('site_ref').generatedAlwaysAs(sql`NULLIF(site_id, '')`),
     note_id: text('note_id').notNull(),
     workspace_id: text('workspace_id').notNull(),
     page_url: text('page_url').notNull(),
@@ -1021,10 +1027,12 @@ export const note_index = pgTable(
   (table) => [
     primaryKey({ name: 'note_index_pkey', columns: [table.site_id, table.note_id] }),
     foreignKey({
-      name: 'note_index_site_id_fkey',
-      columns: [table.site_id],
+      name: 'note_index_site_ref_fkey',
+      columns: [table.site_ref],
       foreignColumns: [sites.id],
     }).onDelete('cascade'),
+    // What the removal of a site looks for through its key: the primary key starts with `site_id`.
+    index('note_index_by_site_ref').on(table.site_ref),
     foreignKey({
       name: 'note_index_workspace_id_fkey',
       columns: [table.workspace_id],
@@ -1349,5 +1357,30 @@ export const workspace_logos = pgTable(
       columns: [table.workspace_id],
       foreignColumns: [organization.id],
     }).onDelete('cascade'),
+  ],
+);
+
+/**
+ * The short names that a workspace left (FRU-715), each until the instant it is free again:
+ * `FORMER_SLUG_DAYS` days after the change, as `workspace-slug.ts` says. The console still opens the
+ * workspace at such an address, and no other workspace takes the name before `until`. A row past its
+ * `until` reads as no row; the next change of a short name, on any workspace, deletes it. The rows go
+ * with the workspace.
+ */
+export const workspace_former_slugs = pgTable(
+  'workspace_former_slugs',
+  {
+    slug: text('slug').notNull(),
+    workspace_id: text('workspace_id').notNull(),
+    until: instant('until').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'workspace_former_slugs_pkey', columns: [table.slug] }),
+    foreignKey({
+      name: 'workspace_former_slugs_workspace_id_fkey',
+      columns: [table.workspace_id],
+      foreignColumns: [organization.id],
+    }).onDelete('cascade'),
+    index('workspace_former_slugs_by_workspace').on(table.workspace_id),
   ],
 );
