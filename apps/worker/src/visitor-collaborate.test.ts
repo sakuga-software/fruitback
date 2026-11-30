@@ -4,6 +4,7 @@ import { mutatedModule } from './conformance.fixture.ts';
 import { callOn } from './console-world.fixture.ts';
 import { noteIdOf } from './console-notes.ts';
 import { rowsOf } from './postgres.fixture.ts';
+import { visitorMay } from './visitor-key.ts';
 import { type Handle, KEY_A, KEY_B, ORIGIN, PAGE, aVisitorSite } from './visitor-site.fixture.ts';
 
 /**
@@ -314,7 +315,31 @@ describe('a visitor changes the status of the open note of another visitor (FRU-
 
 describe('the guards of « On notes of others », each planted out (FRU-707)', () => {
   type Check = (site: Awaited<ReturnType<typeof aCollaborateSite>>) => Promise<boolean>;
-  const PLANTS: readonly { guard: string; file: string; from: string; to: string; holds: Check }[] = [
+  const PLANTS: readonly {
+    guard: string;
+    file: string;
+    from: string;
+    to: string;
+    /** The rights of the site of the case: every one when absent. */
+    rights?: Record<string, string>;
+    holds: Check;
+  }[] = [
+    {
+      guard: 'a closed right to edit the notes of others lets no visitor edit them',
+      file: 'visitor-key.ts',
+      from: "if (action === 'edit') return rights?.edit === 'while-open';",
+      to: "if (action === 'edit') return true;",
+      rights: { status: 'while-open' },
+      holds: async ({ edit, issue }) => (await edit(issue, 'No right', { key: KEY_B })).status === 403,
+    },
+    {
+      guard: 'a closed right to delete the notes of others lets no visitor delete them',
+      file: 'visitor-key.ts',
+      from: "return (action === 'withdraw' ? rights?.delete : rights?.status) === 'while-open';",
+      to: 'return true;',
+      rights: { edit: 'while-open' },
+      holds: async ({ withdraw, issue }) => (await withdraw(issue, { key: KEY_B })).status === 403,
+    },
     {
       guard: 'a visitor never edits the note of a member',
       file: 'edit-routes.ts',
@@ -344,15 +369,52 @@ describe('the guards of « On notes of others », each planted out (FRU-707)', (
 
   for (const plant of PLANTS) {
     it(`sees « ${plant.guard} » go when it is taken out`, async () => {
-      assert.equal(await plant.holds(await aCollaborateSite()), true, 'the control: the real module holds the guard');
+      const rights = plant.rights ?? EVERY_RIGHT;
+      assert.equal(
+        await plant.holds(await aCollaborateSite(rights)),
+        true,
+        'the control: the real module holds the guard',
+      );
 
       const mutant = await mutatedModule(plant.file, { from: plant.from, to: plant.to });
       try {
         const handle = mutant.module.handleRequest as Handle;
-        assert.equal(await plant.holds(await aCollaborateSite(EVERY_RIGHT, false, handle)), false, plant.guard);
+        assert.equal(await plant.holds(await aCollaborateSite(rights, false, handle)), false, plant.guard);
       } finally {
         mutant.remove();
       }
     });
   }
+});
+
+describe('visitorMay on the notes of others (FRU-707)', () => {
+  const EVERY = { edit: 'while-open', delete: 'while-open', status: 'while-open' } as const;
+
+  it('reads « Hold new visitor notes » again, beside clientOf: a right without it opens nothing', () => {
+    // The hold is checked twice: `clientOf` gives no right without it, and `visitorMay` reads it again.
+    // Only this one reaches a client that would come with rights and no hold, so it is held here.
+    for (const action of ['edit', 'withdraw', 'status'] as const) {
+      assert.equal(visitorMay({ holdVisitorNotes: true, visitorOthers: EVERY }, action, 'others'), true, action);
+      assert.equal(visitorMay({ visitorOthers: EVERY }, action, 'others'), false, action);
+      assert.equal(visitorMay({ holdVisitorNotes: true }, action, 'others'), false, action);
+    }
+  });
+
+  it('reads each right on its own, and gives no visitor the status of a note of their own', () => {
+    const only = (right: 'edit' | 'delete' | 'status') => ({
+      holdVisitorNotes: true as const,
+      visitorOthers: { edit: 'never', delete: 'never', status: 'never', [right]: 'while-open' } as const,
+    });
+    assert.deepEqual(
+      (['edit', 'delete', 'status'] as const).map((right) =>
+        (['edit', 'withdraw', 'status'] as const).map((action) => visitorMay(only(right), action, 'others')),
+      ),
+      [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+      ],
+    );
+    assert.equal(visitorMay({ visitorEdit: 'while-open', visitorDelete: 'while-open' }, 'status'), false);
+  });
 });
