@@ -2309,6 +2309,7 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'Team {key} of Linear': 'Équipe {key} de Linear',
   'A private repository': 'Un dépôt privé',
   'A public repository: its issues are public': 'Un dépôt public : ses tickets sont publics',
+  '1 more is in the tab « Destinations » of the site.': '1 autre est dans l’onglet « Destinations » du site.',
   '{count} more are in the tab « Destinations » of the site.':
     '{count} autres sont dans l’onglet « Destinations » du site.',
   'Open it': 'L’ouvrir',

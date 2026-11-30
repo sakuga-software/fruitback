@@ -84,6 +84,8 @@ export function WhereNotesGo({
   const [places, setPlacesNow] = useState<readonly Destination[]>(() => placesOf(site));
   const [options, setOptions] = useState<{ connector: string; kind: 'linear' | 'github'; list: Option[] }>();
   const [busy, setBusy] = useState(false);
+  // A choice written here answers the way back: the list it asked for does not open again (Kentō #9f91c1).
+  const [answered, setAnswered] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(() =>
     returned === undefined || returned.word === 'connected'
       ? undefined
@@ -119,6 +121,7 @@ export function WhereNotesGo({
 
   // Back from a connection that reached several teams or repositories: the list, to choose one.
   const pending =
+    !answered &&
     returned?.word === 'connected' &&
     returned.connector !== undefined &&
     !places.some((place) => place.connector === returned.connector)
@@ -209,6 +212,7 @@ export function WhereNotesGo({
     const written = await setPlaces(base, site, next, read.connectors);
     setBusy(false);
     if (!written.ok) return setProblem(WRITE_PROBLEM);
+    setAnswered(true);
     setPlacesNow(next);
     setOptions(undefined);
   }
@@ -303,7 +307,9 @@ function OptionsOf({
       />
       {list.length > LISTED ? (
         <p className="text-small text-muted">
-          {t('{count} more are in the tab « Destinations » of the site.', { count: list.length - LISTED })}{' '}
+          {list.length - LISTED === 1
+            ? t('1 more is in the tab « Destinations » of the site.')
+            : t('{count} more are in the tab « Destinations » of the site.', { count: list.length - LISTED })}{' '}
           <LinkButton space="inline" to={`/w/${workspaceAddress(workspace)}/sites/${site.id}/destinations`}>
             {t('Open it')}
           </LinkButton>

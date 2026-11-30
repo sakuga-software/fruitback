@@ -352,3 +352,35 @@ for (const teams of [1, 2]) {
     console.log(actions.map((action, index) => `${index + 1}. [${action.place}] ${action.what}`).join('\n'));
   });
 }
+
+test('a person who keeps the notes in Fruitback after a team was written sees no list again (FRU-753)', async ({
+  context,
+}) => {
+  test.setTimeout(90_000);
+  worker = await cloudWorker({ index: true, linear: true, linearTeams: 2 });
+  await served(context, worker);
+  await consentOfLinear(context, worker);
+  const { setup, workspace } = await firstWalk(context, false);
+
+  const where = setup.getByRole('radiogroup', { name: 'Where the notes go' });
+  await where.getByText('Send to Linear', { exact: true }).click({ timeout: 15_000 });
+  await setup.getByRole('button', { name: 'Authorize' }).click({ timeout: 15_000 });
+  const list = setup.getByRole('radiogroup', { name: 'Choose the team of Linear' });
+  await list.getByText('Bench 2', { exact: true }).click({ timeout: 15_000 });
+  await expect(where).toContainText('Notes go to Linear · Bench 2.');
+  const placesNow = async () =>
+    (
+      await fromConsole<{ sites: { destinations?: { teamId?: string }[] }[] }>(
+        setup,
+        `/console/workspaces/${workspace}/sites`,
+      )
+    ).body.sites.map((each) => (each.destinations ?? []).map((place) => place.teamId));
+  // The control: the list of the sites says the place, so an empty list after is a result.
+  expect(await placesNow()).toEqual([['team_bench_2']]);
+
+  // Kentō #9f91c1: the way back asked for the list once, and the choice answered it.
+  await where.getByText('Keep them in Fruitback', { exact: true }).click();
+  await expect(where.getByRole('radio', { name: /^Keep them in Fruitback/ })).toBeChecked();
+  await expect(list).toHaveCount(0);
+  await expect.poll(placesNow).toEqual([[]]);
+});
