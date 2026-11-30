@@ -34,7 +34,7 @@ import {
   type TrackerState,
 } from './store.ts';
 import { type StoreSpec, defineStore } from './store-config.ts';
-import { createWithSettings, placeDefaultsOf } from './destination-settings.ts';
+import { askedSettings, createWithSettings, placeDefaultsOf } from './destination-settings.ts';
 
 /**
  * GitHub Issues, as a `NoteStore` (FRU-32).
@@ -413,6 +413,8 @@ const createdIssueSchema = z.object({
   id: z.number(),
   number: z.number(),
   html_url: z.string().min(1),
+  // FRU-749: the labels GitHub set. It drops a label the App may not set, with no error.
+  labels: z.array(z.union([z.string(), z.object({ name: z.string() })])).optional(),
   // FRU-747: who GitHub assigned. It drops an assignee it does not take, with no error.
   assignees: z
     .array(z.object({ login: z.string() }))
@@ -829,24 +831,30 @@ export function createIssueStore({
 
       for (const name of labels) await ensureLabel(repository, name);
 
-      // FRU-747: the assignee of the place, a login. GitHub refuses one it does not know with `422`:
-      // the issue is created again without it, and the destination says so.
+      // FRU-747: the assignee of the place, a login. FRU-749: its labels, beside the labels of the read,
+      // and its milestone. GitHub refuses a person or a milestone it does not know with `422`: the issue
+      // is created again without the last setting, and the destination says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
-      const assignee = place?.settings.assignee;
+      const settings = place?.settings ?? {};
+      const assignee = settings.assignee;
+      const own = (settings.labels ?? []).filter((name) => !labels.includes(name));
       let sent = false;
+      let kept: readonly string[] = [];
       const created = createdIssueSchema.safeParse(
         await createWithSettings(
-          assignee === undefined ? [] : ['assignee'],
-          (kept) => {
-            sent = kept.includes('assignee');
+          askedSettings({ ...settings, labels: own }, ['assignee', 'labels', 'milestone']),
+          (asked) => {
+            kept = asked;
+            sent = asked.includes('assignee');
 
             return call(repository, `/repos/${repository}/issues`, {
               method: 'POST',
               body: {
                 title: buildIssueTitle(note, policy.issueText),
                 body: buildIssueDescription(note, { ...policy.issueText, locale: policy.locale }),
-                labels,
+                labels: asked.includes('labels') ? [...labels, ...own] : labels,
                 ...(sent ? { assignees: [assignee] } : {}),
+                ...(asked.includes('milestone') ? { milestone: Number(settings.milestone) } : {}),
               },
             });
           },
@@ -862,6 +870,14 @@ export function createIssueStore({
         await place?.refused('assignee', `GitHub did not assign ${assignee}`);
       }
       if (!created.success) throw new StoreError('GitHub returned no issue');
+      // GitHub drops a label the App may not set, and answers `201`: the destination says it.
+      const set = (created.data.labels ?? []).map((label) =>
+        (typeof label === 'string' ? label : label.name).toLowerCase(),
+      );
+      const dropped = kept.includes('labels') ? own.filter((name) => !set.includes(name.toLowerCase())) : [];
+      if (created.data.labels !== undefined && dropped.length > 0) {
+        await place?.refused('labels', `GitHub did not set ${dropped.join(', ')}`);
+      }
       if (privacy !== undefined) await notePrivacy(repository, privacy);
 
       return { id: String(created.data.id), identifier: `#${created.data.number}`, url: created.data.html_url };

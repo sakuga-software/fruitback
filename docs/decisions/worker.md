@@ -6089,6 +6089,33 @@ type PlaceSettings = {
   fakes of the repository. To measure on a real tool: that Jira answers `assignable/search` with
   `project` alone, and the words and status of a refused assignee in ClickUp.
 
+**What FRU-749 built:**
+
+- **`labels`, `priority` and `milestone` join the lists of the kinds that take them**: Linear all
+  three, GitHub and GitLab labels and a milestone, Jira labels and a priority, ClickUp tags and a
+  priority, Asana tags. They are settings of the place, `places["<key>"]`, ids at the tracker: the id
+  of a Linear label, the name of a GitHub, GitLab or Jira label or of a ClickUp tag, the gid of an
+  Asana tag; the number of a Linear or ClickUp priority (1 to 4), the id of a Jira priority; the id of
+  a Linear milestone of the project of the place, the number of a GitHub milestone, the id of a GitLab
+  one. Ten labels at most (`MAX_LABELS`).
+- **`GET …/connectors/<id>/options?place=<key>`** answers what the place offers, read from the tracker
+  now, only the lists of what the kind takes: `labels`, `priorities`, `milestones`. A place no site of
+  the workspace sends to is `404`. The labels of the read (`fruitback`, `fruitback:<client>`, the
+  label of a page) are never offered (`isReadLabel`), and a Linear group is no label. A Linear place
+  with no project offers no milestone, and the panel draws no list for it. A plugin answers it with
+  `options` of `TrackerPlugin`.
+- **The save checks each value against that list** (`400 unknown-label`, `unknown-priority`,
+  `unknown-milestone`, with the value): the list the console offers is the list the worker accepts.
+- **The labels of the read always stay.** Every store adds the labels of the place after them, and a
+  creation that leaves the labels of the place out keeps them: a read still finds the note.
+- **A refusal keeps the note.** Each store creates through `createWithSettings`, which leaves out the
+  last setting first (milestone, priority, labels, then the state): Linear on an `INPUT_ERROR`,
+  GitHub on a `422`, GitLab on a `400`, a `422`, or a `404` (a milestone it does not find reads as the
+  project's: the issue with no setting tells them apart), Jira on a `400`, ClickUp on a `400`, Asana
+  on a `400` or a `404`. A tool that drops a value with no error is read back: a label GitHub or GitLab
+  did not set, a GitLab milestone, a ClickUp tag that left the space (ClickUp drops it, so it is not
+  sent). The place says « Action required » with the setting and the cause.
+
 **What FRU-751 built** (decision 4, a setting of the site):
 
 - **One column, `sites.task_defaults`**, text with JSON in it, as `connectors.settings` (`0067`): the
