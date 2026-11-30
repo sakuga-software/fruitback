@@ -1,4 +1,15 @@
-import { type Note, buildIssueMetadata, buildNoteBlock, parseNoteFromDescription, teamWords } from '@fruitback/shared';
+import {
+  type IssueText,
+  type Note,
+  buildIssueMetadata,
+  buildNoteBlock,
+  type DescriptionOptions,
+  parseNoteFromDescription,
+  renderTemplateLines,
+  templateValues,
+  templatedDescription,
+  teamWords,
+} from '@fruitback/shared';
 
 /**
  * The description of a Jira issue, in the Atlassian Document Format that the v3 API takes (FRU-622).
@@ -50,25 +61,66 @@ function paragraph(lines: readonly Inline[][]): Block {
   return { type: 'paragraph', content };
 }
 
-export function buildAdfDescription(note: Note, locale: string | undefined): AdfDocument {
-  const text = note.text.trim();
-  const said: Block[] =
-    text === ''
-      ? []
-      : text.split(/\n\s*\n/).map((part) => paragraph(part.split('\n').map((line) => [{ type: 'text', text: line }])));
+export function buildAdfDescription(note: Note, locale: string | undefined, issueText: IssueText = {}): AdfDocument {
+  const options = { ...issueText, ...(locale === undefined ? {} : { locale }) };
   // The note block of every tracker, without its fence: ADF draws a code block of its own.
   const block = buildNoteBlock(note).split('\n').slice(1, -1).join('\n');
+  // FRU-744: a template of the destination writes the words above the block in place of today's, a
+  // paragraph for each run of lines, with the marks of `inline`. One that comes out empty is today's.
+  const prose: Block[] =
+    templatedDescription(note, options) !== undefined
+      ? templatedAdf(note, options)
+      : [...saidOf(note), paragraph(buildIssueMetadata(note, options).map(inline))];
 
   return {
     type: 'doc',
     version: 1,
     content: [
-      ...said,
-      paragraph(buildIssueMetadata(note, { ...(locale === undefined ? {} : { locale }) }).map(inline)),
+      ...prose,
       paragraph([[{ type: 'text', text: teamWords(locale).caption }]]),
       { type: 'codeBlock', attrs: { language: 'json' }, content: [{ type: 'text', text: block }] },
     ],
   };
+}
+
+/**
+ * The paragraphs of a template of the destination (FRU-744). The words of the template are read with
+ * the marks of `inline`, and so is the element, which the worker writes as code. Every other value is
+ * plain text: the text, the page, the name of a visitor never become a link or a mark of Jira.
+ */
+function templatedAdf(note: Note, options: DescriptionOptions): Block[] {
+  const template = options.template?.description ?? '';
+  const values = templateValues(note, options);
+  const paragraphs: Inline[][][] = [[]];
+  for (const parts of renderTemplateLines(template, values)) {
+    if (parts.every((part) => part.text.trim() === '')) {
+      paragraphs.push([]);
+      continue;
+    }
+    const lines: Inline[][] = [[]];
+    for (const part of parts) {
+      if (part.variable === undefined || part.variable === 'element') {
+        lines.at(-1)?.push(...inline(part.text));
+        continue;
+      }
+      part.text.split('\n').forEach((piece, index) => {
+        if (index > 0) lines.push([]);
+        if (piece !== '') lines.at(-1)?.push({ type: 'text', text: piece });
+      });
+    }
+    paragraphs.at(-1)?.push(...lines);
+  }
+
+  return paragraphs.filter((lines) => lines.some((line) => line.length > 0)).map(paragraph);
+}
+
+/** The words of the note, a paragraph for each run of lines, as plain text. */
+function saidOf(note: Note): Block[] {
+  const text = note.text.trim();
+
+  return text === ''
+    ? []
+    : text.split(/\n\s*\n/).map((part) => paragraph(part.split('\n').map((line) => [{ type: 'text', text: line }])));
 }
 
 type Node = { type?: unknown; text?: unknown; content?: unknown };

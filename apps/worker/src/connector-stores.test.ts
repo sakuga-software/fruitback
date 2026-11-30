@@ -41,13 +41,13 @@ function wanted(filter: unknown): string[] {
  * another workspace would then find a team to write to, and the test would see the note there.
  */
 function linearOf(organisations: Record<string, string>) {
-  const issues = new Map<string, { teamId: string; description: string }[]>(
+  const issues = new Map<string, { teamId: string; description: string; title?: string }[]>(
     Object.values(organisations).map((name) => [name, []]),
   );
   mockMethod(globalThis, 'fetch', async (_url: unknown, init: { body: string; headers: Record<string, string> }) => {
     const organisation = organisations[init.headers.Authorization ?? ''];
     if (organisation === undefined) return Response.json({ errors: [{ message: 'no' }] }, { status: 401 });
-    const kept = issues.get(organisation) as { teamId: string; description: string }[];
+    const kept = issues.get(organisation) as { teamId: string; description: string; title?: string }[];
     const { query, variables } = JSON.parse(init.body) as { query: string; variables: Record<string, unknown> };
     const operation = /Fruitback\w+/.exec(query)?.[0];
 
@@ -93,8 +93,8 @@ function linearOf(organisations: Record<string, string>) {
       return Response.json({ data: { issueLabelCreate: { issueLabel: { id: `label_${name}`, name } } } });
     }
     if (operation === 'FruitbackCreateIssue') {
-      const input = variables.input as { teamId: string; description: string };
-      kept.push({ teamId: input.teamId, description: input.description });
+      const input = variables.input as { teamId: string; description: string; title?: string };
+      kept.push({ teamId: input.teamId, description: input.description, title: input.title });
       const identifier = `${organisation.toUpperCase()}-${kept.length}`;
 
       return Response.json({
@@ -476,9 +476,9 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const path = (connector: string) => `${acme.base}/connectors/${connector}/settings`;
 
     for (const [connector, capabilities] of [
-      [acme.connector, ['replies']],
+      [acme.connector, ['replies', 'template', 'details']],
       [rest.id, []],
-      [slack.id, []],
+      [slack.id, ['template', 'details']],
     ] as const) {
       const read = await call(env, 'GET', path(connector), { token: acme.token });
       assert.equal(read.status, 200, await read.clone().text());
@@ -488,21 +488,26 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const kinds = ((await listed.json()) as { connectors: { kind: string; capabilities: string[] }[] }).connectors;
     // Two connectors made in the same millisecond come in either order: compared by kind.
     assert.deepEqual(Object.fromEntries(kinds.map((each) => [each.kind, each.capabilities])), {
-      linear: ['replies'],
+      linear: ['replies', 'template', 'details'],
       rest: [],
-      slack: [],
+      slack: ['template', 'details'],
     });
 
-    // Slack posts no reply back, and this worker applies no template yet: both are refused on save.
+    // Slack posts no reply back, and this worker applies no capture yet: both are refused on save.
     const replies = await call(env, 'POST', path(slack.id), { token: acme.token, body: { showComments: false } });
     assert.equal(replies.status, 400);
     assert.deepEqual(await replies.json(), { error: 'setting-not-taken', setting: 'replies' });
     const template = await call(env, 'POST', path(acme.connector), {
       token: acme.token,
-      body: { template: { title: '{{note.first_line}}' } },
+      body: { capture: { join: true, area: 'element' } },
     });
     assert.equal(template.status, 400);
-    assert.deepEqual(await template.json(), { error: 'setting-not-taken', setting: 'template' });
+    assert.deepEqual(await template.json(), { error: 'setting-not-taken', setting: 'capture' });
+    const address = await call(env, 'POST', path(rest.id), {
+      token: acme.token,
+      body: { details: { viewport: false } },
+    });
+    assert.deepEqual(await address.json(), { error: 'setting-not-taken', setting: 'details' });
     const state = await call(env, 'POST', path(acme.connector), {
       token: acme.token,
       body: { places: { team_design: { state: 'state_todo' } } },
@@ -572,6 +577,53 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
       await memberOf(env, acme.workspace.id, person, role);
       assert.equal((await call(env, 'GET', path, { token })).status, status, role);
     }
+  });
+});
+
+describe('the template and the details of a destination (FRU-744)', () => {
+  it('refuses a variable the list does not have, with its name, and a line that opens a block', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const save = (body: unknown) =>
+      call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, { token: acme.token, body });
+
+    const unknown = await save({ template: { title: '{{note.first_line}}', description: 'By {{author}}' } });
+    assert.equal(unknown.status, 400);
+    assert.deepEqual(await unknown.json(), { error: 'unknown-variable', field: 'description', variable: 'author' });
+    const logic = await save({ template: { title: '{{#if note}}' } });
+    assert.deepEqual(await logic.json(), { error: 'unknown-variable', field: 'title', variable: '#if note' });
+    const fence = await save({ template: { description: '{{note}}\n```json\n{}' } });
+    assert.equal(fence.status, 400);
+    assert.deepEqual(await fence.json(), { error: 'invalid-settings' });
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings, DEFAULT_CONNECTOR_SETTINGS);
+  });
+
+  it('writes the issue with the template and the boxes, and the note is read back from its block', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const saved = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+      token: acme.token,
+      body: {
+        place: 'team_design',
+        template: { title: '[{{site}}] {{note.first_line}}', description: '{{note}}\n\nComponent · {{component}}' },
+        details: { component: false },
+      },
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+
+    assert.equal((await acme.write('The price wraps.')).status, 201);
+    const issue = linear.get('acme')?.at(-1) as { title?: string; description: string };
+    assert.equal(issue.title, '[https://staging.acme.dev] The price wraps.');
+    // The box empties the variable, and the line of the component goes.
+    assert.ok(issue.description.startsWith('The price wraps.\n\n'), issue.description);
+    assert.ok(!issue.description.includes('Component ·'), issue.description);
+    assert.deepEqual(
+      (await acme.read()).map(([, text]) => text),
+      ['The price wraps.'],
+      'the block is read back',
+    );
   });
 });
 
