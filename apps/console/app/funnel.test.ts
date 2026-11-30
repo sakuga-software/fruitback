@@ -174,6 +174,21 @@ describe('the steps of the browser (FRU-756)', () => {
     );
   });
 
+  it('makes no id for a $identify that a « Refuse » stopped during the wait for /analytics (#b51d28)', async () => {
+    const { funnel, state, jar } = aPage('granted');
+    let answer = () => {};
+    state.asking = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const first = funnel.identify('acc_alice');
+    state.consent = 'denied';
+    funnel.forget();
+    answer();
+    await first;
+    assert.equal(jar.has(FUNNEL_ID_COOKIE), false, 'an id was written for a step that did not leave');
+    assert.deepEqual(state.cookies, []);
+  });
+
   it('forgets the id at « Refuse », and sends nothing after it', async () => {
     const { funnel, state, jar } = aPage('granted');
     await funnel.capture('setup_opened', { from: 'direct' });

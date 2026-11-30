@@ -126,7 +126,7 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
   const post = async (
     event: string,
     distinctId: () => string,
-    properties: Record<string, unknown>,
+    properties: () => Record<string, unknown>,
   ): Promise<boolean> => {
     if (!seams.granted()) return false;
     const asked = generation;
@@ -137,7 +137,7 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
     try {
       return await seams.send(
         `${target.host}/i/v0/e/`,
-        JSON.stringify(eventBody(target, event, distinctId(), properties, seams.now())),
+        JSON.stringify(eventBody(target, event, distinctId(), properties(), seams.now())),
       );
     } catch {
       // A step that does not leave is lost, and the page goes on: nothing is kept to send again.
@@ -148,18 +148,27 @@ export function createBrowserFunnel(seams: Seams = browserSeams()) {
   return {
     /** Sends a step of the browser, after « Accept » only. */
     capture(event: string, properties: Record<string, unknown> = {}): Promise<void> {
-      return post(event, () => identified ?? idOfBrowser(), properties).then(() => undefined);
+      return post(
+        event,
+        () => identified ?? idOfBrowser(),
+        () => properties,
+      ).then(() => undefined);
     },
     /** Says once, after « Accept », that the id of this browser is `account`. */
     identify(account: string): Promise<void> {
       if (identified === account || identifying === account || !seams.granted()) return Promise.resolve();
-      const anonymous = idOfBrowser();
       identifying = account;
       const asked = generation;
 
       // Known only once `$identify` left (finding 7de365 of Kentō): a send that did not happen is tried at the next
       // `/console/me` or « Accept ».
-      return post('$identify', () => account, { $anon_distinct_id: anonymous }).then((sent) => {
+      // The id is read, or made, when the step leaves: after the checks of `post`, never before its wait
+      // (finding b51d28 of Kentō).
+      return post(
+        '$identify',
+        () => account,
+        () => ({ $anon_distinct_id: idOfBrowser() }),
+      ).then((sent) => {
         if (asked !== generation) return;
         if (identifying === account) identifying = undefined;
         if (sent) identified = account;
