@@ -160,10 +160,15 @@ function formatBrowser(note: Note): string {
   return [note.env?.userAgent, note.env?.platform, note.env?.locale].filter(Boolean).join(' · ');
 }
 
+/** The file of a component and its line, `src/a.tsx:42`, or `''` when the build gave none. */
+function fileOf(source: NonNullable<Note['source']>): string {
+  return [source.file, source.line].filter((part) => part !== undefined).join(':');
+}
+
 /** The component of a note and its file, as the line « Component » writes them. */
-function formatComponent(note: Note): string {
-  const location = [note.source?.file, note.source?.line].filter((part) => part !== undefined).join(':');
-  const component = note.source?.component ? `\`${note.source.component}\`` : null;
+function formatComponent(source: NonNullable<Note['source']>): string {
+  const location = fileOf(source);
+  const component = source.component ? `\`${source.component}\`` : null;
 
   return [component, location ? `\`${location}\`` : null].filter(Boolean).join(' — ');
 }
@@ -178,12 +183,8 @@ export function templateValues(
 ): Record<TemplateVariable, string> {
   const words = teamWords(locale);
   const shown = (line: Parameters<typeof detailShown>[1], value: string) => (detailShown(details, line) ? value : '');
-  let site = '';
-  try {
-    site = new URL(note.page.url).origin;
-  } catch {
-    site = '';
-  }
+  // The schema of a note holds an address of http or https: it always has an origin.
+  const site = new URL(note.page.url).origin;
 
   return {
     note: note.text.trim(),
@@ -193,7 +194,7 @@ export function templateValues(
     'page.title': note.page.title ?? '',
     element: shown('element', `\`${anchorSelectorPath(note.anchor)}\` (\`<${note.anchor.tag}>\`)`),
     component: shown('component', note.source?.component ?? ''),
-    file: shown('component', [note.source?.file, note.source?.line].filter((part) => part !== undefined).join(':')),
+    file: shown('component', note.source === undefined ? '' : fileOf(note.source)),
     reporter: shown('reporter', formatReporter(words, note.reporter)),
     viewport: shown('viewport', `${note.viewport.width}×${note.viewport.height}${formatDpr(note.viewport.dpr)}`),
     browser: shown('browser', formatBrowser(note)),
@@ -213,8 +214,8 @@ export function buildIssueMetadata(note: Note, { locale, details }: DescriptionO
     lines.push(`**${words.element}** · \`${anchorSelectorPath(note.anchor)}\` (\`<${note.anchor.tag}>\`)`);
   }
 
-  if ((note.source?.component || note.source?.file) && detailShown(details, 'component')) {
-    lines.push(`**${words.component}** · ${formatComponent(note)}`);
+  if (note.source !== undefined && (note.source.component || note.source.file) && detailShown(details, 'component')) {
+    lines.push(`**${words.component}** · ${formatComponent(note.source)}`);
   }
 
   if (detailShown(details, 'viewport')) {
@@ -289,7 +290,7 @@ export function issueProse(note: Note, options: DescriptionOptions = {}): string
  */
 export function templatedDescription(note: Note, options: DescriptionOptions = {}): string | undefined {
   const template = options.template?.description;
-  if (template === undefined || template.trim() === '') return undefined;
+  if (template === undefined) return undefined;
   const rendered = renderTemplate(template, templateValues(note, options));
 
   return rendered === '' ? undefined : rendered;
