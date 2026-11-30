@@ -51,13 +51,12 @@ export function partSeconds(files: readonly string[], seconds: (file: string) =>
  * against. The suite requires none (`ci-e2e-shards.test.ts`), so a new spec brings its seconds with it.
  */
 export function unmeasured(files: readonly string[], durations: Readonly<Record<string, number>>): string[] {
-  return files
-    .filter((file) => {
-      const seconds = durations[file];
+  return files.filter((file) => !measured(durations[file])).toSorted();
+}
 
-      return seconds === undefined || !Number.isFinite(seconds) || seconds <= 0;
-    })
-    .toSorted();
+/** Seconds that a run measured: a finite number above 0. The guard and the model read them alike. */
+function measured(seconds: number | undefined): seconds is number {
+  return seconds !== undefined && Number.isFinite(seconds) && seconds > 0;
 }
 
 /**
@@ -68,10 +67,15 @@ export function modelSeconds(
   files: readonly string[],
   durations: Readonly<Record<string, number>>,
 ): (file: string) => number {
-  const known = files.map((file) => durations[file]).filter((each): each is number => each !== undefined);
+  const known = files.map((file) => durations[file]).filter(measured);
   const mean = known.length === 0 ? 1 : known.reduce((sum, each) => sum + each, 0) / known.length;
 
-  return (file) => durations[file] ?? mean;
+  // A 0, a negative or a NaN counts as the mean, as `unmeasured` names it: never as a free file.
+  return (file) => {
+    const seconds = durations[file];
+
+    return measured(seconds) ? seconds : mean;
+  };
 }
 
 /** `files` in `parts` parts, by their `durations` in seconds. The files of each part are sorted. */

@@ -105,6 +105,21 @@ describe('the parts of the E2E suite', () => {
     assert.deepEqual(unmeasured([], { 'a.spec.ts': 1 }), []);
   });
 
+  it('counts a file written as 0, below 0 or not a number as the mean, as the guard names it', () => {
+    const seconds = modelSeconds(['a.spec.ts', 'b.spec.ts', 'z.spec.ts', 'n.spec.ts', 'm.spec.ts'], {
+      'a.spec.ts': 30,
+      'b.spec.ts': 10,
+      'z.spec.ts': 0,
+      'n.spec.ts': -2,
+      'm.spec.ts': Number.NaN,
+    });
+    // The mean of the files that a run measured, 20, never 0 and never a mean pulled down by them.
+    assert.deepEqual(
+      ['a.spec.ts', 'b.spec.ts', 'z.spec.ts', 'n.spec.ts', 'm.spec.ts', 'new.spec.ts'].map(seconds),
+      [30, 10, 20, 20, 20, 20],
+    );
+  });
+
   it('places a new spec file, that no run measured, as the mean of the others', () => {
     const files = ['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'new.spec.ts'];
     const parts = partsOf(files, { 'a.spec.ts': 30, 'b.spec.ts': 10, 'c.spec.ts': 20 }, 2, 1);
