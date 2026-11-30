@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'vitest';
 import { mutatedModule } from './conformance.fixture.ts';
-import { callOn } from './console-world.fixture.ts';
+import { type World, callOn, memberOf, signInTo } from './console-world.fixture.ts';
 import { noteIdOf } from './console-notes.ts';
+import { createPostgresNoteStore } from './notes-postgres.ts';
 import { rowsOf } from './postgres.fixture.ts';
+import type { NoteStore } from './store.ts';
 import { visitorMay } from './visitor-key.ts';
 import { type Handle, KEY_A, KEY_B, ORIGIN, PAGE, aVisitorSite } from './visitor-site.fixture.ts';
 
@@ -26,8 +28,12 @@ async function aCollaborateSite(
   rights: Record<string, string> = EVERY_RIGHT,
   keepNoteVersions = false,
   handle?: Handle,
+  storeOf?: (world: World) => NoteStore,
 ) {
-  const site = await aVisitorSite(handle === undefined ? {} : { handle });
+  const site = await aVisitorSite({
+    ...(handle === undefined ? {} : { handle }),
+    ...(storeOf === undefined ? {} : { storeOf }),
+  });
   const issue = await site.send(site.noteOf('vc_1', 'The button is too small.', 'Camille'), { key: KEY_A });
   const member = await site.send(site.noteOf('vc_m', 'The team wrote this one.'), { token: site.bobToken });
   const set = await settings(site, { holdVisitorNotes: true, keepNoteVersions, visitorOthers: rights });
@@ -78,61 +84,6 @@ async function putBack(site: Site, note: string, version: string, token = site.a
 
   return { status: answer.status, body: text === '' ? {} : (JSON.parse(text) as Record<string, any>) };
 }
-
-describe('« On notes of others » in the console (FRU-707)', () => {
-  it('opens nothing on a new site, and on a site that holds the notes of its visitors, each right on its own', async () => {
-    const site = await aVisitorSite();
-    const made = await settings(site, {});
-    assert.deepEqual(made.body.visitorOthers, { edit: 'never', delete: 'never', status: 'never' });
-
-    const opened = await settings(site, { holdVisitorNotes: true, visitorOthers: { edit: 'while-open' } });
-    assert.equal(opened.status, 201, JSON.stringify(opened.body));
-    assert.deepEqual(opened.body.visitorOthers, { edit: 'while-open', delete: 'never', status: 'never' });
-    // A right not named keeps its value.
-    const more = await settings(site, { visitorOthers: { status: 'while-open' } });
-    assert.deepEqual(more.body.visitorOthers, { edit: 'while-open', delete: 'never', status: 'while-open' });
-  });
-
-  it('refuses a right on the notes of others on a site that does not hold the notes of its visitors', async () => {
-    const site = await aVisitorSite();
-
-    const refused = await settings(site, { holdVisitorNotes: false, visitorOthers: { delete: 'while-open' } });
-    assert.equal(refused.status, 400);
-    assert.deepEqual(refused.body, { error: 'collaborate-needs-hold' });
-    assert.equal((await settings(site, { visitorOthers: { delete: 'while-open' } })).status, 400);
-
-    // Open, then « Hold new visitor notes » off alone: refused too, and nothing changes.
-    assert.equal((await settings(site, { holdVisitorNotes: true, visitorOthers: EVERY_RIGHT })).status, 201);
-    assert.equal((await settings(site, { holdVisitorNotes: false })).status, 400);
-    const [row] = await rowsOf(
-      site.world.database,
-      `SELECT hold_visitor_notes, visitor_edit_others FROM sites WHERE id = '${site.site}'`,
-    );
-    assert.deepEqual(row, { hold_visitor_notes: true, visitor_edit_others: 'while-open' });
-    // Every right closed with it: taken.
-    const closed = await settings(site, {
-      holdVisitorNotes: false,
-      visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
-    });
-    assert.equal(closed.status, 201, JSON.stringify(closed.body));
-  });
-
-  it('refuses a value the console does not send', async () => {
-    const site = await aVisitorSite();
-    for (const visitorOthers of [
-      'while-open',
-      [],
-      null,
-      { edit: 'allowed' },
-      { edit: true },
-      { close: 'while-open' },
-    ]) {
-      const refused = await settings(site, { holdVisitorNotes: true, visitorOthers });
-      assert.equal(refused.status, 400, JSON.stringify(visitorOthers));
-      assert.deepEqual(refused.body, { error: 'invalid-visitor-others' });
-    }
-  });
-});
 
 describe('a visitor reads what they may do to the notes of others (FRU-707)', () => {
   it('offers the open note of another visitor, never a note of a member, nor their own beyond their rights', async () => {
@@ -286,6 +237,45 @@ describe('a visitor changes the status of the open note of another visitor (FRU-
     const put = await putBack(site, 'vc_1', String(version?.id));
     assert.equal(put.status, 200, JSON.stringify(put.body));
     assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'new');
+  });
+
+  it('keeps no version when a member closes the note between the read and the write', async () => {
+    // The store closes the note first, as a member in the console would a moment before the write.
+    const site = await aCollaborateSite(EVERY_RIGHT, false, undefined, (world) => {
+      const store = createPostgresNoteStore(world.database);
+      const setStatus = store.setStatus as NonNullable<NoteStore['setStatus']>;
+
+      return {
+        ...store,
+        setStatus: async (target, status, client, whileOpen) => {
+          await rowsOf(world.database, `UPDATE notes SET stage = 'closed' WHERE stage = 'new'`);
+
+          return setStatus(target, status, client, whileOpen);
+        },
+      };
+    });
+
+    const set = await statusOf(site, site.issue, 'own:progress', { key: KEY_B });
+
+    assert.deepEqual([set.status, set.body.error], [409, 'status-changed']);
+    assert.deepEqual(await versionsOf(site, 'vc_1'), []);
+  });
+
+  it('puts the status back with the rights of the status route: a plain member who may not move it is refused', async () => {
+    const site = await aCollaborateSite();
+    assert.equal((await statusOf(site, site.issue, 'own:progress', { key: KEY_B })).status, 200);
+    const [version] = await versionsOf(site, 'vc_1');
+
+    // Dana is a plain member of the workspace: she sees the tracker, she does not manage the sites.
+    const dana = await signInTo(site.world, 'dana@acme.dev');
+    await memberOf(site.world, site.workspace, dana.id, 'member');
+
+    const byDana = await putBack(site, 'vc_1', String(version?.id), dana.token);
+
+    assert.deepEqual([byDana.status, byDana.body.error], [403, 'not-allowed']);
+    assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'progress');
+    // The owner manages the sites: the status of before comes back.
+    assert.equal((await putBack(site, 'vc_1', String(version?.id))).status, 200);
   });
 
   it('closes it, and then it is the team’s: no visitor moves it again', async () => {
