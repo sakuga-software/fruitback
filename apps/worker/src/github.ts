@@ -415,6 +415,11 @@ const createdIssueSchema = z.object({
   html_url: z.string().min(1),
   // FRU-749: the labels GitHub set. It drops a label the App may not set, with no error.
   labels: z.array(z.union([z.string(), z.object({ name: z.string() })])).optional(),
+  // FRU-747: who GitHub assigned. It drops an assignee it does not take, with no error.
+  assignees: z
+    .array(z.object({ login: z.string() }))
+    .nullable()
+    .optional(),
 });
 
 /** A `422` of GitHub, as its `errors` say it: « Validation Failed: assignees invalid ». */
@@ -826,25 +831,30 @@ export function createIssueStore({
 
       for (const name of labels) await ensureLabel(repository, name);
 
-      // FRU-749: the labels and the milestone of the place. The labels of the read stay beside them. A
-      // milestone GitHub does not know is refused with `422`: the issue is created again without it.
+      // FRU-747: the assignee of the place, a login. FRU-749: its labels, beside the labels of the read,
+      // and its milestone. GitHub refuses a person or a milestone it does not know with `422`: the issue
+      // is created again without the last setting, and the destination says so.
       const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
       const settings = place?.settings ?? {};
+      const assignee = settings.assignee;
       const own = (settings.labels ?? []).filter((name) => !labels.includes(name));
+      let sent = false;
       let kept: readonly string[] = [];
       const created = createdIssueSchema.safeParse(
         await createWithSettings(
-          askedSettings({ ...settings, labels: own }, ['labels', 'milestone']),
-          (sent) => {
-            kept = sent;
+          askedSettings({ ...settings, labels: own }, ['assignee', 'labels', 'milestone']),
+          (asked) => {
+            kept = asked;
+            sent = asked.includes('assignee');
 
             return call(repository, `/repos/${repository}/issues`, {
               method: 'POST',
               body: {
                 title: buildIssueTitle(note, policy.issueText),
                 body: buildIssueDescription(note, { ...policy.issueText, locale: policy.locale }),
-                labels: sent.includes('labels') ? [...labels, ...own] : labels,
-                ...(sent.includes('milestone') ? { milestone: Number(settings.milestone) } : {}),
+                labels: asked.includes('labels') ? [...labels, ...own] : labels,
+                ...(sent ? { assignees: [assignee] } : {}),
+                ...(asked.includes('milestone') ? { milestone: Number(settings.milestone) } : {}),
               },
             });
           },
@@ -853,6 +863,12 @@ export function createIssueStore({
           validationCause,
         ),
       );
+      // GitHub drops an assignee the App may not set, and answers `201` (« Create an issue »): the issue
+      // is unassigned, which the destination says as a refusal.
+      const assigned = created.success ? created.data.assignees : undefined;
+      if (sent && assigned != null && !assigned.some((each) => each.login.toLowerCase() === assignee?.toLowerCase())) {
+        await place?.refused('assignee', `GitHub did not assign ${assignee}`);
+      }
       if (!created.success) throw new StoreError('GitHub returned no issue');
       // GitHub drops a label the App may not set, and answers `201`: the destination says it.
       const set = (created.data.labels ?? []).map((label) =>

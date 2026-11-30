@@ -19,7 +19,9 @@ import {
   type PlaceDefaults,
   type PlaceOptions,
   type PlaceSetting,
+  type TrackerPerson,
   MAX_OPTIONS,
+  MAX_PEOPLE,
   askedSettings,
   createWithSettings,
   isReadLabel,
@@ -691,9 +693,9 @@ export async function createNoteIssue(
   /** FRU-744: the template and the boxes of the destination. Absent: today's issue. */
   issueText: IssueText = {},
   /**
-   * FRU-745, FRU-749: the settings of the place (the state, the labels, the priority, the milestone),
-   * and what to call when Linear refuses one. The issue is then created again without it: the note is
-   * never lost for a setting.
+   * FRU-745, FRU-747, FRU-749: the settings of the place (the state, the assignee, the labels, the
+   * priority, the milestone), and what to call when Linear refuses one. The issue is then created again
+   * without it: the note is never lost for a setting.
    */
   place?: PlaceDefaults,
 ): Promise<CreatedWithFiles> {
@@ -712,6 +714,7 @@ export async function createNoteIssue(
   // labels of the place join the labels of the read, which stay: a read finds the notes by them.
   const fields: [PlaceSetting, string, unknown][] = [
     ['state', 'stateId', settings.state],
+    ['assignee', 'assigneeId', settings.assignee],
     ['labels', 'labelIds', [...labelIds, ...(settings.labels ?? []).filter((id) => !labelIds.includes(id))]],
     ['priority', 'priority', settings.priority === undefined ? undefined : Number(settings.priority)],
     ['milestone', 'projectMilestoneId', settings.milestone],
@@ -1524,6 +1527,46 @@ export async function listLinearStates(apiKey: string, teamIds: readonly string[
   return states
     .sort((a, b) => teamIds.indexOf(a.teamId) - teamIds.indexOf(b.teamId) || a.position - b.position)
     .map(({ position: _position, ...state }) => state);
+}
+
+const MEMBERS_QUERY = `
+  query FruitbackMembers($team: String!, $after: String) {
+    team(id: $team) {
+      members(first: 250, after: $after) {
+        nodes { id name displayName active }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+`;
+
+/**
+ * The people an issue of `teamId` can be assigned to (FRU-747): the active members of the team, every
+ * page, `MAX_PEOPLE` at most, in Linear's order. `detail` is the display name, when it differs from
+ * the name. Throws a `StoreError` for a key Linear refuses, and `LinearInputRefused` for a team it
+ * does not find.
+ */
+export async function listLinearMembers(apiKey: string, teamId: string): Promise<TrackerPerson[]> {
+  type MemberNode = { id?: unknown; name?: unknown; displayName?: unknown; active?: unknown };
+  const people: TrackerPerson[] = [];
+  let after: string | undefined;
+  for (let page = 0; page < MAX_PAGES && people.length < MAX_PEOPLE; page += 1) {
+    const data = await graphql<{ team?: { members?: { nodes?: MemberNode[]; pageInfo?: PageInfo } } }>(
+      { apiKey, teamId },
+      MEMBERS_QUERY,
+      { team: teamId, ...(after === undefined ? {} : { after }) },
+      READ_TIMEOUT_MS,
+    );
+    for (const { id, name, displayName, active } of data.team?.members?.nodes ?? []) {
+      if (typeof id !== 'string' || typeof name !== 'string' || active === false) continue;
+      const detail = typeof displayName === 'string' && displayName !== name ? { detail: `@${displayName}` } : {};
+      people.push({ id, name, ...detail });
+    }
+    after = nextOf(data.team?.members?.pageInfo);
+    if (after === undefined) break;
+  }
+
+  return people.slice(0, MAX_PEOPLE);
 }
 
 /** FRU-749: the priorities of Linear, by the number its API takes. 0, « No priority », is the default. */

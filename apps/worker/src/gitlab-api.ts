@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { parseTargetUrl } from './rest-connector.ts';
-import { MAX_OPTIONS, type PlaceOptions, type TrackerOption, isReadLabel } from './destination-settings.ts';
+import {
+  type PlaceOptions,
+  type TrackerOption,
+  type TrackerPerson,
+  isReadLabel,
+  MAX_OPTIONS,
+  MAX_PEOPLE,
+} from './destination-settings.ts';
 import { StoreError } from './store.ts';
 import { TrackerKeyForbidden, TrackerKeyRefused } from './trackers/plugin.ts';
 
@@ -8,7 +15,8 @@ import { TrackerKeyForbidden, TrackerKeyRefused } from './trackers/plugin.ts';
  * The REST API v4 of GitLab (FRU-623), on gitlab.com or on an instance that a team hosts.
  *
  * Read in the documentation of GitLab on 2026-11-08: « REST API troubleshooting » (the statuses),
- * « Issues API », « Notes API », « Project markdown uploads API », « Projects API », « Users API ».
+ * « Issues API », « Notes API », « Project markdown uploads API », « Projects API », « Users API ». FRU-747 read
+ * « Group and project members API » on 2026-11-30.
  *
  * **The token is an access token**: a project access token, a group access token or a personal one,
  * with the `api` scope and the Reporter role at least. GitLab ignores the labels of an issue that a
@@ -286,4 +294,43 @@ export async function listGitlabOptions(http: Http, target: GitlabTarget, projec
   });
 
   return { labels, milestones };
+}
+
+const memberSchema = z.object({
+  id: z.number().int().positive(),
+  username: z.string(),
+  name: z.string(),
+  state: z.string().optional(),
+});
+
+/** The most members a page of GitLab gives. */
+const MEMBERS_PAGE = 100;
+
+/**
+ * The people an issue of `project` can be assigned to (FRU-747): its members, the ones of its groups
+ * with them (`GET /projects/:id/members/all`), active, every page, `MAX_PEOPLE` at most. The id is
+ * GitLab's number, which `assignee_ids` takes; `detail` is the username. A project the token does not
+ * reach throws `GitlabResponseError` (`403`, `404`).
+ */
+export async function listGitlabMembers(http: Http, target: GitlabTarget, project: string): Promise<TrackerPerson[]> {
+  if (!GITLAB_PROJECT_ID.test(project)) throw new StoreError('Not a GitLab project');
+  const people: TrackerPerson[] = [];
+  for (let page = 1; people.length < MAX_PEOPLE; page += 1) {
+    let following: string | null = null;
+    const params = new URLSearchParams({ per_page: String(MEMBERS_PAGE), page: String(page) });
+    const answer = await gitlabCall(http, target, `/projects/${project}/members/all?${params}`, {}, (headers) => {
+      following = headers.get('x-next-page');
+    });
+    if (!Array.isArray(answer)) throw new StoreError('GitLab returned no list of members');
+    for (const row of answer) {
+      const member = memberSchema.safeParse(row);
+      if (!member.success || (member.data.state !== undefined && member.data.state !== 'active')) continue;
+      people.push({ id: String(member.data.id), name: member.data.name, detail: `@${member.data.username}` });
+    }
+    // As for the projects: `x-next-page`, and the size of the page when a proxy drops it.
+    const more = following === null ? answer.length >= MEMBERS_PAGE : (following as string).trim() !== '';
+    if (!more) break;
+  }
+
+  return people.slice(0, MAX_PEOPLE);
 }

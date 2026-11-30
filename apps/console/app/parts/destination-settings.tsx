@@ -15,7 +15,6 @@ import {
   type Connector,
   type ConnectorSettings,
   type Destination,
-  type PlaceSettings,
   type SettingRefusal,
   UNREACHABLE,
   call,
@@ -36,6 +35,13 @@ const REFUSED_SETTING: Record<SettingRefusal['setting'], string> = {
   labels: msg('the labels'),
   priority: msg('the priority'),
   milestone: msg('the milestone'),
+};
+
+/** What the panel says of a setting of the place the worker refused on save, by its error. */
+const PLACE_REFUSED: Readonly<Record<string, string>> = {
+  'unknown-state': msg('This status is no longer in the team. Choose another, then save.'),
+  // FRU-747.
+  'unknown-assignee': msg('This person can no longer be assigned here. Choose another, then save.'),
 };
 
 /** The words of each box of the details, and what its line says (frame B of the board). */
@@ -117,14 +123,8 @@ function refusedWords(setting: SettingRefusal['setting'], kind: Connector['kind'
   return REFUSED_SETTING[setting];
 }
 
-/** The settings of a place with no empty field: what the worker keeps. */
-function placeOf(settings: PlaceSettings): PlaceSettings {
-  return Object.fromEntries(
-    Object.entries(settings).filter(
-      ([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0),
-    ),
-  ) as PlaceSettings;
-}
+/** A person of a place, as `GET …/connectors/<id>/people` answers it (FRU-747). */
+type Person = { id: string; name: string; detail?: string };
 
 /** The note of example of the preview: test data, as the board draws it. */
 const EXAMPLE = createNote({
@@ -225,32 +225,26 @@ export function DestinationSettings({
   const [reads, setReads] = useState(0);
   const takesState = takes.includes('state');
   const arrival = ARRIVAL[connector.kind] ?? (ARRIVAL.linear as ArrivalWords);
-  // FRU-749: the labels, the priority and the milestone of the place, and what the tool offers for them.
-  const takesLabels = takes.includes('labels');
-  const takesPriority = takes.includes('priority');
-  const takesMilestone = takes.includes('milestone');
-  const takesOptions = takesLabels || takesPriority || takesMilestone;
-  const [labels, setLabels] = useState<string[]>([...(own.labels ?? [])]);
-  const [priority, setPriority] = useState(own.priority ?? '');
-  const [milestone, setMilestone] = useState(own.milestone ?? '');
-  const [options, setOptions] = useState<PlaceOptions | 'loading' | 'failed'>('loading');
-  const [optionReads, setOptionReads] = useState(0);
+  // FRU-747: the assignee, and the people of the place, read from the tracker when the panel opens.
+  const takesAssignee = takes.includes('assignee');
+  const [assignee, setAssignee] = useState(own.assignee ?? '');
+  const [people, setPeople] = useState<Person[] | 'loading' | 'failed'>('loading');
+  const [peopleReads, setPeopleReads] = useState(0);
   useEffect(() => {
-    if (!takesOptions) return;
+    if (!takesAssignee || key === '') return;
     let current = true;
-    setOptions('loading');
-    void call<PlaceOptions>('GET', `${base}/connectors/${connector.id}/options?place=${encodeURIComponent(key)}`).then(
-      (answer) => {
-        if (current) setOptions(answer.ok ? answer.data : 'failed');
-      },
-    );
+    setPeople('loading');
+    void call<{ people: Person[] }>(
+      'GET',
+      `${base}/connectors/${connector.id}/people?place=${encodeURIComponent(key)}`,
+    ).then((answer) => {
+      if (current) setPeople(answer.ok ? answer.data.people : 'failed');
+    });
 
     return () => {
       current = false;
     };
-  }, [takesOptions, base, connector.id, key, optionReads]);
-  const loaded = typeof options === 'object';
-  const tags = TAGS.includes(connector.kind);
+  }, [takesAssignee, base, connector.id, key, peopleReads]);
   useEffect(() => {
     if (!takesState) return;
     let current = true;
@@ -285,20 +279,59 @@ export function DestinationSettings({
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
 
-  /** The settings of this place to keep, or `null`: none, the default of the tool. */
+  // A list that did not load keeps the value of before: nothing of it is sent.
+  // FRU-749: the labels, the priority and the milestone of the place, and what the tool offers for them.
+  const takesLabels = takes.includes('labels');
+  const takesPriority = takes.includes('priority');
+  const takesMilestone = takes.includes('milestone');
+  const takesOptions = takesLabels || takesPriority || takesMilestone;
+  const [labels, setLabels] = useState<string[]>([...(own.labels ?? [])]);
+  const [priority, setPriority] = useState(own.priority ?? '');
+  const [milestone, setMilestone] = useState(own.milestone ?? '');
+  const [options, setOptions] = useState<PlaceOptions | 'loading' | 'failed'>('loading');
+  const [optionReads, setOptionReads] = useState(0);
+  useEffect(() => {
+    if (!takesOptions) return;
+    let current = true;
+    setOptions('loading');
+    void call<PlaceOptions>('GET', `${base}/connectors/${connector.id}/options?place=${encodeURIComponent(key)}`).then(
+      (answer) => {
+        if (current) setOptions(answer.ok ? answer.data : 'failed');
+      },
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [takesOptions, base, connector.id, key, optionReads]);
+  const loaded = typeof options === 'object';
+  const tags = TAGS.includes(connector.kind);
+  const stateChanged = takesState && Array.isArray(states) && state !== (own.state ?? '');
+  const assigneeChanged = takesAssignee && Array.isArray(people) && assignee !== (own.assignee ?? '');
+  // FRU-749: a list that did not load keeps the value of before: nothing of it is sent.
+  const labelsChanged = takesLabels && loaded && !same(labels, own.labels ?? []);
+  const priorityChanged = takesPriority && loaded && priority !== (own.priority ?? '');
+  const milestoneChanged = takesMilestone && loaded && milestone !== (own.milestone ?? '');
+
   /**
-   * The settings of this place to keep. A list that did not load keeps the value of before: nothing of
-   * it changes. FRU-749 adds the labels, the priority and the milestone beside the state.
+   * The settings of this place to keep, or `null`: none, the default of the tool. The worker keeps a
+   * place whole, so the settings this panel did not change go back as they are.
    */
-  function placeToKeep(): PlaceSettings {
-    const settled = (takes: boolean, ready: boolean) => takes && ready;
-    return placeOf({
-      ...own,
-      ...(settled(takesState, Array.isArray(states)) ? { state: state === '' ? undefined : state } : {}),
-      ...(settled(takesLabels, loaded) ? { labels } : {}),
-      ...(settled(takesPriority, loaded) ? { priority: priority === '' ? undefined : priority } : {}),
-      ...(settled(takesMilestone, loaded) ? { milestone: milestone === '' ? undefined : milestone } : {}),
-    });
+  function placeToKeep(): Record<string, unknown> | null {
+    const next: Record<string, unknown> = { ...own };
+    for (const [field, value, changed] of [
+      ['state', state, stateChanged],
+      ['assignee', assignee, assigneeChanged],
+      ['labels', labels, labelsChanged],
+      ['priority', priority, priorityChanged],
+      ['milestone', milestone, milestoneChanged],
+    ] as const) {
+      if (!changed) continue;
+      if (value === '' || (Array.isArray(value) && value.length === 0)) delete next[field];
+      else next[field] = value;
+    }
+
+    return Object.keys(next).length === 0 ? null : next;
   }
 
   /** The template to keep, or `null`: both fields empty, the issue of today. */
@@ -343,10 +376,9 @@ export function DestinationSettings({
       ...(takes.includes('replies') && showComments !== connector.settings.showComments ? { showComments } : {}),
       ...(takes.includes('template') && !same(template, connector.settings.template) ? { template } : {}),
       ...(takes.includes('details') && !same(kept, connector.settings.details) ? { details: kept } : {}),
-      // A list of states that did not load keeps the state of before: nothing of it is sent.
-      ...(same(placeToKeep(), placeOf(own))
-        ? {}
-        : { places: { [key]: Object.keys(placeToKeep()).length === 0 ? null : placeToKeep() } }),
+      ...(stateChanged || assigneeChanged || labelsChanged || priorityChanged || milestoneChanged
+        ? { places: { [key]: placeToKeep() } }
+        : {}),
     };
     // `call` answers a failure and does not reject: `UNREACHABLE` all the same if it ever does.
     const saved = await call<{ settings: ConnectorSettings }>(
@@ -375,8 +407,88 @@ export function DestinationSettings({
         saved,
         saved.error === 'unknown-state'
           ? arrival.unknown
-          : (UNKNOWN_OPTION[saved.error] ?? msg('These settings did not change. Try again.')),
+          : (PLACE_REFUSED[saved.error ?? ''] ??
+              UNKNOWN_OPTION[saved.error ?? ''] ??
+              msg('These settings did not change. Try again.')),
       ),
+    );
+  }
+
+  /** The status of arrival (FRU-745): a list of the states of the team, or why it did not load. */
+  function stateField() {
+    if (!takesState) return null;
+    if (states === 'failed') {
+      return (
+        <div className="flex flex-col items-start gap-[8px]" data-states-failed>
+          <Problem>{t(arrival.failed, { tool })}</Problem>
+          <Button tone="outline" onClick={() => setReads((count) => count + 1)}>
+            {t('Try again')}
+          </Button>
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <Choice
+          label={t(arrival.label)}
+          value={state}
+          onChange={setState}
+          disabled={states === 'loading'}
+          options={[
+            { value: '', label: t('The default of {tool}', { tool }) },
+            ...(Array.isArray(states) ? states : []).map((each) => ({
+              value: each.id,
+              label: `${each.name} → ${t(STAGE_NAMES[each.stage])}`,
+            })),
+            // The state kept and removed from the team since: said, to be changed.
+            ...(Array.isArray(states) && state !== '' && !states.some((each) => each.id === state)
+              ? [{ value: state, label: t(arrival.removed) }]
+              : []),
+          ]}
+          hint={t(
+            'A status of another stage moves the note at once: a note that arrives in « Todo » is « To do », and leaves the new notes.',
+          )}
+        />
+        {arrival.hint === undefined ? null : <p className="text-hint text-muted">{t(arrival.hint)}</p>}
+      </>
+    );
+  }
+
+  /** The assignee (FRU-747): a list of the people of the place, or why it did not load. */
+  function assigneeField() {
+    if (!takesAssignee) return null;
+    if (people === 'failed') {
+      return (
+        <div className="flex flex-col items-start gap-[8px]" data-people-failed>
+          <Problem>{t('The people of {tool} did not load. The assignee stays as it is.', { tool })}</Problem>
+          <Button tone="outline" onClick={() => setPeopleReads((count) => count + 1)}>
+            {t('Try again')}
+          </Button>
+        </div>
+      );
+    }
+
+    return (
+      <div data-settings-assignee>
+        <Choice
+          label={t('Assignee')}
+          value={assignee}
+          onChange={setAssignee}
+          disabled={people === 'loading'}
+          options={[
+            { value: '', label: t('Nobody') },
+            ...(Array.isArray(people) ? people : []).map((person) => ({
+              value: person.id,
+              label: person.detail === undefined ? person.name : `${person.name} · ${person.detail}`,
+            })),
+            // The person kept, and gone from the place since: said, to be changed.
+            ...(Array.isArray(people) && assignee !== '' && !people.some((person) => person.id === assignee)
+              ? [{ value: assignee, label: t('A person no longer in {tool}', { tool }) }]
+              : []),
+          ]}
+        />
+      </div>
     );
   }
 
@@ -415,39 +527,16 @@ export function DestinationSettings({
             )}
           </p>
         </Callout>
-        {takesState ? (
+        {takesState || takesAssignee || NO_ARRIVAL.includes(connector.kind) ? (
           <section className="flex flex-col gap-[8px]" data-settings-state>
             <h3 className="text-small leading-auto font-semibold">{t('When an issue arrives')}</h3>
-            {states === 'failed' ? (
-              <div className="flex flex-col items-start gap-[8px]" data-states-failed>
-                <Problem>{t(arrival.failed, { tool })}</Problem>
-                <Button tone="outline" onClick={() => setReads((count) => count + 1)}>
-                  {t('Try again')}
-                </Button>
-              </div>
-            ) : (
-              <Choice
-                label={t(arrival.label)}
-                value={state}
-                onChange={setState}
-                disabled={states === 'loading'}
-                options={[
-                  { value: '', label: t('The default of {tool}', { tool }) },
-                  ...(Array.isArray(states) ? states : []).map((each) => ({
-                    value: each.id,
-                    label: `${each.name} → ${t(STAGE_NAMES[each.stage])}`,
-                  })),
-                  // The state kept and removed from the team since: said, to be changed.
-                  ...(Array.isArray(states) && state !== '' && !states.some((each) => each.id === state)
-                    ? [{ value: state, label: t(arrival.removed) }]
-                    : []),
-                ]}
-                hint={t(
-                  'A status of another stage moves the note at once: a note that arrives in « Todo » is « To do », and leaves the new notes.',
-                )}
-              />
-            )}
-            {arrival.hint === undefined ? null : <p className="text-hint text-muted">{t(arrival.hint)}</p>}
+            {stateField()}
+            {NO_ARRIVAL.includes(connector.kind) ? (
+              <p className="text-hint text-muted" data-settings-no-state>
+                {t('{tool} has no status to arrive in: an issue opens. The stage follows its state.', { tool })}
+              </p>
+            ) : null}
+            {assigneeField()}
           </section>
         ) : null}
         {takesOptions ? (
@@ -541,14 +630,6 @@ export function DestinationSettings({
                 ) : null}
               </>
             )}
-          </section>
-        ) : null}
-        {NO_ARRIVAL.includes(connector.kind) ? (
-          <section className="flex flex-col gap-[8px]" data-settings-no-state>
-            <h3 className="text-small leading-auto font-semibold">{t('When an issue arrives')}</h3>
-            <p className="text-hint text-muted">
-              {t('{tool} has no status to arrive in: an issue opens. The stage follows its state.', { tool })}
-            </p>
           </section>
         ) : null}
         {takes.includes('replies') ? (

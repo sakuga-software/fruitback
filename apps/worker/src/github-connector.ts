@@ -12,7 +12,14 @@ import {
   githubFetch,
   signAppJwt,
 } from './github.ts';
-import { MAX_OPTIONS, type PlaceOptions, type TrackerOption, isReadLabel } from './destination-settings.ts';
+import {
+  type PlaceOptions,
+  type TrackerOption,
+  type TrackerPerson,
+  isReadLabel,
+  MAX_OPTIONS,
+  MAX_PEOPLE,
+} from './destination-settings.ts';
 import { open, seal } from './secrets.ts';
 import { type NoteStore, StoreError } from './store.ts';
 
@@ -496,4 +503,45 @@ export async function listGithubOptions(
   });
 
   return { labels, milestones };
+}
+
+const assigneesSchema = z.array(z.object({ login: z.string().min(1) }));
+
+/**
+ * The people an issue of `repository` can be assigned to (FRU-747), as `GET /repos/{owner}/{repo}/assignees`
+ * lists them, every page, `MAX_PEOPLE` at most. The token is the one a note of that repository uses:
+ * it reaches that repository alone. A repository the installation does not cover (`403`, `404`) is a
+ * `GithubRepositoryRefused`. GitHub gives a login and no name: the login is both.
+ */
+export async function listGithubAssignees(
+  app: GithubApp,
+  installation: number,
+  repository: string,
+): Promise<TrackerPerson[]> {
+  const people: TrackerPerson[] = [];
+  for (let page = 1; people.length < MAX_PEOPLE; page += 1) {
+    const token = await app.token(installation, repository);
+    let answer: unknown;
+    try {
+      answer = await githubFetch(
+        `/repos/${repository}/assignees?${new URLSearchParams({ per_page: String(PER_PAGE), page: String(page) })}`,
+        { token },
+        app.api,
+      );
+    } catch (error) {
+      if (!(error instanceof GithubResponseError) || error.rateLimited) throw error;
+      if (error.status === 401) app.drop(installation, repository, token);
+      if (error.status === 403 || error.status === 404) {
+        app.drop(installation, repository, token);
+        throw new GithubRepositoryRefused(`GitHub responded ${error.status} for this repository`);
+      }
+      throw error;
+    }
+    const read = assigneesSchema.safeParse(answer);
+    if (!read.success) throw new StoreError('GitHub returned no list of assignees');
+    people.push(...read.data.map(({ login }) => ({ id: login, name: login })));
+    if (read.data.length < PER_PAGE) break;
+  }
+
+  return people.slice(0, MAX_PEOPLE);
 }

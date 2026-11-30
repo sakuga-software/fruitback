@@ -49,11 +49,12 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
   // FRU-745: the status of arrival of a Linear place. FRU-746: of a Jira project (a transition after
-  // the create), a ClickUp list (a status) and an Asana project (a section).
-  // FRU-749: the labels, the priority and the milestone that each tool takes (« What each tool takes »).
-  linear: ['replies', 'state', 'template', 'details', 'labels', 'priority', 'milestone'],
-  github: ['template', 'details', 'labels', 'milestone'],
-  gitlab: ['template', 'details', 'labels', 'milestone'],
+  // the create), a ClickUp list (a status) and an Asana project (a section). FRU-747: the assignee of
+  // Linear, GitHub and GitLab. FRU-749: the labels, the priority and the milestone that each tool takes
+  // (« What each tool takes »).
+  linear: ['replies', 'state', 'assignee', 'template', 'details', 'labels', 'priority', 'milestone'],
+  github: ['assignee', 'template', 'details', 'labels', 'milestone'],
+  gitlab: ['assignee', 'template', 'details', 'labels', 'milestone'],
   jira: ['state', 'template', 'details', 'labels', 'priority'],
   clickup: ['state', 'template', 'details', 'labels', 'priority'],
   asana: ['state', 'template', 'details', 'labels'],
@@ -103,6 +104,16 @@ export type DestinationSettings = {
   places?: Readonly<Record<string, PlaceSettings>>;
   refused?: Readonly<Record<string, SettingRefusal>>;
 };
+
+/**
+ * A person of a place, as the tracker lists the people an issue can be assigned to (FRU-747). `id` is
+ * what the tracker takes to assign: the id of a Linear user, the login of GitHub, the id of a GitLab
+ * user. `detail` tells two people of one name apart (`@login`).
+ */
+export type TrackerPerson = { id: string; name: string; detail?: string };
+
+/** The most people a list of a place answers: past it, a person is not offered. */
+export const MAX_PEOPLE = 1_000;
 
 /**
  * The settings of the place of one creation, and how to say that the tracker refused one of them

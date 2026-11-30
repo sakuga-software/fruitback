@@ -6034,6 +6034,34 @@ type PlaceSettings = {
 - **GitHub and GitLab have no status of arrival.** Their panel says it in one line under « When an
   issue arrives » (frame C). Slack draws nothing there.
 
+**What FRU-747 built:**
+
+- **`assignee` joins the list of Linear, GitHub and GitLab.** The panel of a place reads its people
+  from `GET …/connectors/<id>/people?place=<key>` when it opens, and offers them after « Nobody »: the
+  active members of a Linear team, the assignable people of a GitHub repository (`GET
+  /repos/{owner}/{repo}/assignees`, with the token a note of that repository uses), and the active
+  members of a GitLab project with the ones of its groups (`GET /projects/:id/members/all`). The id
+  kept is what the tracker takes to assign: the id of a Linear user, a GitHub login, a GitLab number.
+- **The route answers a place a site of the workspace sends to, and no other** (`404`): a workspace
+  cannot read the people of a team or a repository it does not send to. The save checks the assignee
+  against the same list (`400 unknown-assignee`).
+- **A plugin lists people with `people(access, place)`** (`TrackerPlugin`), and its store reads
+  `places[…].assignee` from the policy. GitLab has it; Jira, ClickUp and Asana follow (FRU-748).
+- **One way to drop a refused setting, for every tracker** (`createWithSettings`,
+  `destination-settings.ts`). The issue is created with every setting of the place; when the tracker
+  refuses the input, again without the last one, then the one before. The first creation that goes
+  through blames the setting it left out last. A creation with no setting that is refused too is a
+  refusal of the place, the `502` of before. With a state and an assignee both refused, the state is
+  blamed first, and the assignee at a later note, once the state is changed.
+- **A person the tracker leaves out with no error is a refusal too.** GitHub drops an assignee the
+  App may not set (« Create an issue »), and GitLab can leave out a user who is not a member; both
+  answer `201`. The answer of the creation is read, and an assignee missing from it makes the place
+  « Action required », with no second creation. A login GitHub does not know is a `422`, and Linear
+  refuses a user it does not find with `INPUT_ERROR`. Read in the documentation of each tool, not
+  measured on a real one: the tests use the fakes of the repository.
+- **A batch of notes** (FRU-124) keeps the issues of today: no state and no assignee, as since
+  FRU-745.
+
 **What FRU-749 built:**
 
 - **`labels`, `priority` and `milestone` join the lists of the kinds that take them**: Linear all

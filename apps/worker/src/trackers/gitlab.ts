@@ -6,6 +6,7 @@ import {
   gitlabLabel,
   isAcceptableGitlabToken,
   listGitlabOptions,
+  listGitlabMembers,
   listGitlabProjects,
   parseGitlabUrl,
   readGitlabProject,
@@ -81,6 +82,10 @@ export const plugin: TrackerPlugin | undefined = {
   // FRU-749: the labels and the milestones of the project.
   async options(access, place) {
     return listGitlabOptions(reach(), await targetOf(access), place);
+  },
+  // FRU-747: the members of the project, for its assignee.
+  async people(access, place) {
+    return listGitlabMembers(reach(), await targetOf(access), place);
   },
   store(access, { connector, stages }) {
     return createGitlabStore({
