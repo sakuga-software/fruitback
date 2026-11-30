@@ -710,17 +710,20 @@ export async function createNoteIssue(
     ...(parentId === undefined ? {} : { parentId }),
   };
   const settings = place?.settings ?? {};
+  // The labels of the place that the read does not hold. Only they are asked, as in the other stores:
+  // to leave out a label of the read changes nothing, and costs one more create (review #244a8e).
+  const own = (settings.labels ?? []).filter((id) => !labelIds.includes(id));
   // Each setting of the place, as a field of `IssueCreateInput`. The last one is left out first. The
   // labels of the place join the labels of the read, which stay: a read finds the notes by them.
   const fields: [PlaceSetting, string, unknown][] = [
     ['state', 'stateId', settings.state],
     ['assignee', 'assigneeId', settings.assignee],
-    ['labels', 'labelIds', [...labelIds, ...(settings.labels ?? []).filter((id) => !labelIds.includes(id))]],
+    ['labels', 'labelIds', [...labelIds, ...own]],
     ['priority', 'priority', settings.priority === undefined ? undefined : Number(settings.priority)],
     ['milestone', 'projectMilestoneId', settings.milestone],
   ];
   const asked = askedSettings(
-    settings,
+    { ...settings, labels: own },
     fields.map(([setting]) => setting),
   );
 

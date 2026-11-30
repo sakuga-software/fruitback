@@ -1083,6 +1083,26 @@ describe('the labels, the priority and the milestone of a Linear place (FRU-749)
       'a read still finds the note',
     );
   });
+
+  it('does not ask a label of the place that the labels of the read hold already (review #244a8e)', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    // `label_fruitback` is a label of the read. A save refuses it; settings written elsewhere can hold it.
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector, {
+      places: { team_design: { state: 'state_removed', labels: ['label_fruitback'] } },
+    });
+    const creates = () =>
+      vi.mocked(globalThis.fetch).mock.calls.filter(([, init]) => String(init?.body).includes('FruitbackCreateIssue'))
+        .length;
+
+    assert.equal((await acme.write('A label of the read.')).status, 201);
+    // One create refused for the state, then one without it. No create that leaves out a label that
+    // changes nothing.
+    assert.equal(creates(), 2);
+    assert.deepEqual(linear.get('acme')?.[0]?.labelIds, ['label_fruitback', `label_fruitback:${acme.site.id}`]);
+    assert.equal((await acme.accounts.sealedKey(acme.connector))?.settings.refused?.team_design?.setting, 'state');
+  });
 });
 
 describe('the sites that take a reply, by where their notes go (FRU-257)', () => {
