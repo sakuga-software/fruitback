@@ -394,6 +394,38 @@ describe('a workspace connects Jira (FRU-622)', () => {
       [{ identifier: 'DES-1', stage: 'new' }],
     );
 
+    // FRU-746: the key of a Jira place is `<cloud>/<project>`, with a slash, as the panel sends it
+    // (`placeKey(place)` of the console): the read, the save and the note all take that key (review of
+    // #1031, #ab8277).
+    const states = await callOn(
+      env,
+      'GET',
+      `${base}/connectors/${connector?.id}/states?place=${encodeURIComponent(PLACE)}`,
+      {
+        token,
+      },
+    );
+    assert.equal(states.status, 200, await states.clone().text());
+    assert.deepEqual(
+      ((await states.json()) as { states: { id: string; teamId: string }[] }).states.map(({ id, teamId }) => ({
+        id,
+        teamId,
+      })),
+      [
+        { id: '10000', teamId: PLACE },
+        { id: '3', teamId: PLACE },
+        { id: '10001', teamId: PLACE },
+      ],
+    );
+    const saved = await callOn(env, 'POST', `${base}/connectors/${connector?.id}/settings`, {
+      token,
+      body: { place: PLACE, places: { [PLACE]: { state: '3' } } },
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+    const moved = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
+    assert.equal(moved.status, 201, await moved.clone().text());
+    assert.equal(jira.state.issues[1]?.status.name, 'In Progress');
+
     // Somebody revokes the app at Atlassian: the next note says it on the connector.
     jira.state.valid.clear();
     const refused = await callOn(env, 'POST', '/feedback', { origin: SITE, body: note(site.id) });
