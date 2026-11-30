@@ -412,6 +412,24 @@ describe('the store of a connector, built for the request that asks for it (FRU-
     return asked;
   }
 
+  it('gives an address the capture of its connector only where the files reach it (FRU-750)', async () => {
+    const capture = { join: true, area: 'window' } as const;
+    const accounts = {
+      sealedKey: async () => ({
+        kind: 'rest' as const,
+        sealed: seal('https://hooks.acme.dev/fruitback', SECRETS_KEY),
+        workspaceId: 'ws_a',
+        settings: { ...DEFAULT_CONNECTOR_SETTINGS, capture },
+      }),
+    } as unknown as AccountStore;
+    const storeOf = (filesReachable: boolean) =>
+      createConnectorStores(accounts, SECRETS_KEY, Date.now, undefined, { filesReachable })('con_r', 'ws_a', own);
+
+    assert.deepEqual((await storeOf(true)).capture, capture);
+    // A worker that cannot sign the address of a file sends none: its store says no capture either.
+    assert.equal((await storeOf(false)).capture, undefined);
+  });
+
   it('reads the row at each request: a key that changed is used at once, and the old one never again', async () => {
     const asked = askedKeys();
     const { held, accounts } = row({ key: 'lin_api_the_first_key', workspaceId: 'ws_a' });

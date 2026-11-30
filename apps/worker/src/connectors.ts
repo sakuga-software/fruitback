@@ -455,8 +455,10 @@ export function createConnectorStores(
         receiving = replies ? { ...told, reply: own.reply as NonNullable<NoteStore['reply']> } : told;
       }
       // FRU-750: the capture by default of an address or a channel, which takes files as links or posts.
-      if (kept.settings.capture !== undefined) receiving = { ...receiving, capture: kept.settings.capture };
-      if (filesReachable) return receiving;
+      // Only where the files reach it: a store that takes no file says no capture (`NoteStore.capture`).
+      if (filesReachable) {
+        return kept.settings.capture === undefined ? receiving : { ...receiving, capture: kept.settings.capture };
+      }
       // Takes no file, and never queues one: the route refuses files before it (`409`), and a call
       // that would still bring some sends the note alone, with no file said to wait (raised in review).
       const { attachments: _files, ...noFiles } = receiving;
