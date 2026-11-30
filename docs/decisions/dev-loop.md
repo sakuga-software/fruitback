@@ -348,6 +348,156 @@ The spec passed on the last one, and that is not a weak spec. A script registere
 world from `registerContentScripts`, so the `world` in the entrypoint does not reach the browser.
 `worlds.test.ts` finds the main-world files by that declaration, so it is the check that fails.
 
+## The e2e tool of the extensions (FRU-740)
+
+### The rules, in short
+
+- **The tool lives in `tools/ext-e2e`**, in this repository, and its API names nothing of Fruitback:
+  a site, a person and a worker come from the spec. It can leave the repository later.
+- **New specs of the extension use the tool. The 66 specs that exist move to it when a ticket
+  touches them.** Nobody rewrites them in one go.
+- **The real popup and the side panel are opened by `Extensions.triggerAction`**, the click on the
+  icon. The Chromium of CI has it: Playwright 1.64.1, Chromium 156. The popup in a tab stays as the
+  fallback for a Chromium that lacks it, and the spec knows which one it got.
+- **Playwright hands over neither surface as a `Page` on its own context.** A second connection does:
+  `chromium.connectOverCDP` on the port of the same browser (`--remote-debugging-port=0`, the port is
+  in `DevToolsActivePort` of the profile). It lists only the targets that exist when it connects:
+  connect after the popup opens.
+- **The storage of the extension goes through `Extensions.getStorageItems` and `setStorageItems`
+  on a target of the extension** (its service worker, or one of its pages), never on the session of
+  the browser.
+- **Host access changes during a spec through the API of `chrome://extensions`**
+  (`chrome.developerPrivate`), and only for a host that the copy of the manifest declares. Withhold
+  it for the refusal path, grant it again, and the extension receives `permissions.onRemoved` and
+  `onAdded`. Nothing answers the browser's prompt: grant first, then click.
+- **Never `runtime.reload` an extension loaded with `--load-extension`.** It does not come back.
+- **Firefox is measured, not promised.** Safari stays outside the automation.
+
+### The decisions (2026-11-30)
+
+The orchestrator answered the four questions of the ticket:
+
+1. **Where the tool lives**: `tools/ext-e2e`, in the monorepo, with no dependency on Fruitback in
+   its API, so that it can be taken out later.
+2. **Firefox**: not a priority. It is measured in step 1, and nothing is promised.
+3. **Migration**: as we go. New specs use the tool. The old ones move when a ticket touches them.
+4. **The Chromium of CI**: keep the popup in a tab as the fallback, measure `triggerAction`, and
+   raise Playwright in a ticket of its own if the measure is good. The measure below found that CI
+   already has it: its image is `mcr.microsoft.com/playwright:v1.64.1-noble`, with Chromium 156.
+
+### Step 1: the measures
+
+Each measure is a run of a spike in `tools/ext-e2e/spikes/`: a probe extension that knows nothing of
+Fruitback, written at run time (`probe.ts`), and one script per browser. Each measure prints one
+line of JSON with what it saw.
+
+```bash
+node tools/ext-e2e/spikes/chromium.ts <output folder> [port]   # 30 s, headless
+node tools/ext-e2e/spikes/firefox.ts <output folder> [port]    # 7 s, headless
+```
+
+Chromium ran on three platforms on 2026-11-30, with the same results except where the tables say so:
+
+- macOS arm64, Chromium 156.0.8078.4, the one of `@playwright/test` 1.64.1;
+- the image of the CI job `e2e-shard`, `mcr.microsoft.com/playwright:v1.64.1-noble`, Chrome
+  156.0.8078.80, in x86_64 (the architecture of `ubuntu-latest`, under emulation) and in arm64.
+
+Firefox ran on macOS arm64 with the Firefox of the same Playwright, 157.0.
+
+#### `Extensions.triggerAction` in the Chromium of CI: it works
+
+| What                                        | Measured                                                                                                    |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| The call, headless, with no flag            | the real popup opens, a target of type `page`                                                               |
+| `--enable-unsafe-extension-debugging`       | not needed: the same result with or without it                                                              |
+| The popup has `activeTab`                   | yes: `tabs.query` in it reads the address of the site, which only the click grants                          |
+| 20 openings in a row, twice per run, 5 runs | 200 openings, 0 failures; medians 57 to 70 ms, at most 308 ms; the first opening of a browser 267 to 326 ms |
+| In `context.pages()`                        | no                                                                                                          |
+
+The comment of `e2e/bench.ts` that says the Chromium of CI has no `triggerAction` dates from
+Playwright 1.58.2, and is no longer true.
+
+#### The side panel as a `Page`: it works, through a second connection
+
+| What                                                                           | Measured                                                 |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `sidePanel.setPanelBehavior({ openPanelOnActionClick })`, then `triggerAction` | the panel opens, a target of type `page`                 |
+| In `context.pages()`, or as a `page` event of the context                      | no                                                       |
+| In `connectOverCDP(...).contexts()[0].pages()`                                 | yes, with the site and the blank tab                     |
+| On that `Page`: a locator, `evaluate`, a click, a screenshot                   | each works                                               |
+| The real popup on that connection                                              | a `Page` too, and a Playwright click in it works         |
+| A popup that opens after the connection                                        | not listed by that connection; a new connection lists it |
+
+`tabs.query` in the panel read no address of the tab, where the popup read one: the click that opens
+the panel did not grant `activeTab` to the panel's page.
+
+#### The storage through CDP: it works on a target of the extension
+
+| The session the call goes to               | `getStorageItems` and `setStorageItems` answer   |
+| ------------------------------------------ | ------------------------------------------------ |
+| the browser (what was tried on 2026-11-28) | `No associated browser context.`                 |
+| a page or the tab of the site              | `Extension not found.`                           |
+| the service worker of the extension        | the data; a value set there, the worker reads it |
+| a page of the extension (its options page) | the data                                         |
+
+The flag `--enable-unsafe-extension-debugging` changes nothing. `Extensions.loadUnpacked` answers an
+id, but no service worker starts within 2 s, and `getStorageItems` on that id answers `No associated
+browser context.` The tool loads the extension by `--load-extension`, as today.
+
+#### A host permission given during a spec: through `chrome://extensions`, not the prompt
+
+| What                                                                                              | Measured                                                                                            |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `permissions.request` in the real popup, no gesture                                               | `This function must be called during a user gesture`                                                |
+| The same with `userGesture: true`                                                                 | pending after 5 s on macOS; on Linux the popup closes, as in Chrome when the prompt takes the focus |
+| `runtime.reload` of the copy, its manifest rewritten or unchanged                                 | the extension is gone: `ERR_BLOCKED_BY_CLIENT`, no service worker                                   |
+| `developerPrivate.reload`                                                                         | the same                                                                                            |
+| Host in the copy's `host_permissions`, `updateExtensionConfiguration({ hostAccess: 'ON_CLICK' })` | `contains` false: the refusal path                                                                  |
+| Then `addHostPermission`                                                                          | `contains` true                                                                                     |
+| Then `removeHostPermission`, then `hostAccess: 'ON_ALL_SITES'`                                    | false, then true; each call 2 to 28 ms (28 under x86_64 emulation)                                  |
+| The worker, during those four calls                                                               | `onRemoved`, `onAdded`, `onRemoved`, `onAdded`                                                      |
+| An optional host (`optional_host_permissions`), the same calls                                    | no effect: `contains` stays false                                                                   |
+| A request left pending, then `addHostPermission`                                                  | the request stays pending; `contains` turns true                                                    |
+| A click on the same button after the grant                                                        | `granted` at once, with no prompt                                                                   |
+
+The calls run in a tab of `chrome://extensions` of the test's own browser, with `page.evaluate`: it
+is the state a person sets in « Site access ». The prompt itself is never answered here. Only a real
+cursor on a real screen answers it: the Xvfb bench that Mathieu measured on 2026-11-28 (comment on
+FRU-740), chosen for the full journey.
+
+#### Firefox through WebDriver BiDi: it loads, it reads, it does not click
+
+Playwright drives Firefox through its own protocol, which has no call for an extension. The spike
+starts the same binary with `--remote-debugging-port` and speaks BiDi to it with Node's
+`WebSocket`, in about a hundred lines.
+
+| What                                                               | Measured on Firefox 157.0                                            |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `webExtension.install` of a folder (`type: 'path'`)                | installed in 106 to 152 ms, no `.xpi` needed                         |
+| `browsingContext.create`                                           | no answer in 15 s: the spike uses the tab Firefox opened             |
+| The address of the extension                                       | fixed by the preference `extensions.webextensions.uuids`             |
+| Navigate to `moz-extension://…/popup.html`, no flag                | refused: `not allowed in this context`                               |
+| The same with `-remote-allow-system-access`                        | loaded; `script.evaluate` runs in it                                 |
+| `permissions.request`, no gesture or `userActivation: true`        | `permissions.request may only be called from a user input handler`   |
+| `input.performActions` (a real click) or `captureScreenshot` there | `The command does not support browsing contexts in privileged scope` |
+
+On Firefox 158, Mathieu measured on 2026-11-28 that a real click works there, and that with
+`extensions.webextOptionalPermissionPrompts` set to `false` it grants the host with no prompt. That
+was not measured again: no Firefox 158 is on the machine, and none was installed for this.
+
+### What changes in the plan
+
+- `ext.popup()` opens the real popup by `triggerAction` and hands it over as a `Page` of a second
+  connection. The tab stays as the fallback, and the spec reads which one it got.
+- `ext.sidePanel()` is a `Page` the same way, and `inPanel()` with its JavaScript in strings goes.
+- `ext.storage` stays in the plan, through CDP on the service worker. The comment of 2026-11-28
+  removed it; it failed on the session of the browser only.
+- `ext.grant()` and `ext.revoke()` work for the hosts the copy declares. Answering the prompt is not
+  part of the tool.
+- Firefox waits for a Playwright that ships Firefox 158 or later, then it is measured again.
+
+The tickets of steps 2 to 8 are in Linear, linked to FRU-740.
+
 ## The public demonstration (FRU-79)
 
 ### The rules, in short
