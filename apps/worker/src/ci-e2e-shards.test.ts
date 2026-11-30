@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'vitest';
-import { CI_WORKERS, filesOfShard, partSeconds, partsOf, shardOf } from '../../../e2e/shards.ts';
+import {
+  CI_WORKERS,
+  filesOfShard,
+  modelSeconds,
+  partSeconds,
+  partsOf,
+  shardOf,
+  unmeasured,
+} from '../../../e2e/shards.ts';
 import { durationsOf, median, secondsOf } from '../../../tools/ci/e2e-durations.ts';
 
 /**
@@ -41,17 +49,50 @@ describe('the parts of the E2E suite', () => {
     assert.deepEqual(filesOfShard(`2/${PARTS}`, E2E), partsOf(SPECS, DURATIONS, PARTS, CI_WORKERS)[1]);
   });
 
-  it('gives the parts about the same time, where --shard gave one twice the time of another', () => {
-    const seconds = (file: string) => DURATIONS[file] ?? 0;
-    const times = partsOf(SPECS, DURATIONS, PARTS, 4).map((part) => partSeconds(part, seconds, 4));
-    // The control: by the count of files, in the order of the paths, as `--shard` cuts by count.
-    const sorted = SPECS.toSorted();
+  /**
+   * The parts of `specs`, each by its time in the model, and the control: by the count of files, in the
+   * order of the paths, as `--shard` cuts by count. A file no run measured counts as the mean, as in
+   * `partsOf`: it takes time on CI. Counted as 0, seven specs merged without their duration made one
+   * part look 16 s short, and the next new spec turned this suite red (FRU-743).
+   */
+  function partsAndControl(specs: readonly string[]): { times: number[]; byCount: number[] } {
+    const seconds = modelSeconds(specs, DURATIONS);
+    const times = partsOf(specs, DURATIONS, PARTS, 4).map((part) => partSeconds(part, seconds, 4));
+    const sorted = specs.toSorted();
     const size = Math.ceil(sorted.length / PARTS);
     const byCount = Array.from({ length: PARTS }, (_, i) =>
       partSeconds(sorted.slice(i * size, (i + 1) * size), seconds, 4),
     );
+
+    return { times, byCount };
+  }
+
+  it('gives the parts about the same time, where --shard gave one twice the time of another', () => {
+    const { times, byCount } = partsAndControl(SPECS);
     assert.ok(Math.max(...times) / Math.min(...times) < 1.1, `parts of ${times.map(Math.round).join(', ')} s`);
     assert.ok(Math.max(...times) < Math.max(...byCount), `${Math.max(...times)} s against ${Math.max(...byCount)} s`);
+  });
+
+  it('keeps the parts about the same time with one more spec file that no run measured yet', () => {
+    const { times, byCount } = partsAndControl([...SPECS, 'not-measured-yet.spec.ts']);
+    assert.ok(Math.max(...times) / Math.min(...times) < 1.1, `parts of ${times.map(Math.round).join(', ')} s`);
+    assert.ok(Math.max(...times) < Math.max(...byCount), `${Math.max(...times)} s against ${Math.max(...byCount)} s`);
+  });
+
+  it('measures every spec file of e2e/ in durations.json, or the parts are cut on a guess', () => {
+    // Before, only the balance above saw a spec with no seconds, and only once several of them had
+    // moved it past 10 %: seven came in unseen, and the eighth turned it red (FRU-743). A new spec
+    // writes its seconds in the same pull request, measured on CI or from a spec of the same kind.
+    assert.deepEqual(unmeasured(SPECS, DURATIONS), [], 'write the seconds of these spec files in e2e/durations.json');
+  });
+
+  it('names each spec file that durations.json does not measure', () => {
+    // The control of the guard above: a planted file with no seconds is named, and only it.
+    assert.deepEqual(unmeasured(['b.spec.ts', 'a.spec.ts', 'c.spec.ts'], { 'a.spec.ts': 12, 'c.spec.ts': 0 }), [
+      'b.spec.ts',
+    ]);
+    assert.deepEqual(unmeasured(['z.spec.ts', 'y.spec.ts'], {}), ['y.spec.ts', 'z.spec.ts']);
+    assert.deepEqual(unmeasured([], { 'a.spec.ts': 1 }), []);
   });
 
   it('places a new spec file, that no run measured, as the mean of the others', () => {
