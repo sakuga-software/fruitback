@@ -14,7 +14,9 @@ import {
   buildIssueMetadata,
   buildIssueTitle,
   buildNoteBlock,
+  issueProse,
   parseNoteFromDescription,
+  templateValues,
 } from './markdown-description.ts';
 import { minimalNoteFixture, noteFixture } from './note.fixture.ts';
 
@@ -89,6 +91,66 @@ describe('the edges of a template (FRU-744, mutation of #1022)', () => {
     assert.equal(renderTemplate('C · {{component}}\nD', { component: '   ' }), 'D');
     assert.equal(renderTemplate('Hi {{author}}', {}), '');
     assert.equal(renderTemplate('{{author}} {{note}}', { note: 'x' }), 'x');
+  });
+});
+
+describe('the values of the variables (FRU-744, mutation of #1022)', () => {
+  /** The value the line « Element » writes, after its word. */
+  const elementOf = (note: typeof NOTE) => buildIssueMetadata(note)[1]?.split(' · ').slice(1).join(' · ');
+
+  it('writes each one from the note, the browser only when its box is ticked', () => {
+    const note = noteFixture({ text: '  First line\n\nThe rest.  ', reporter: { name: 'Ana', verified: true } });
+    assert.deepEqual(templateValues(note, { details: { browser: true } }), {
+      note: 'First line\n\nThe rest.',
+      'note.first_line': 'First line',
+      'page.url': 'https://preview.acme.test/pricing?tab=annual',
+      'page.path': '/pricing',
+      'page.title': 'Pricing — Acme',
+      element: elementOf(note),
+      component: 'CheckoutCta',
+      file: 'src/components/checkout-cta.tsx:42',
+      reporter: 'Ana (verified)',
+      viewport: '1440×900 @2×',
+      browser: 'Mozilla/5.0 · macOS · fr-FR',
+      site: 'https://preview.acme.test',
+      client: 'acme',
+    });
+  });
+
+  it('writes nothing for what the note does not have, and for an unticked box', () => {
+    const minimal = minimalNoteFixture();
+    assert.deepEqual(templateValues(minimal), {
+      note: '',
+      'note.first_line': '',
+      'page.url': 'https://acme.test/',
+      'page.path': '/',
+      'page.title': '',
+      element: elementOf(minimal),
+      component: '',
+      file: '',
+      reporter: 'Anonymous',
+      viewport: '390×844',
+      browser: '',
+      site: 'https://acme.test',
+      client: '',
+    });
+    const none = Object.fromEntries(DETAIL_LINES.map((line) => [line, false]));
+    const values = templateValues(NOTE, { details: none });
+    assert.deepEqual(
+      [values.element, values.component, values.file, values.reporter, values.viewport, values.browser],
+      ['', '', '', '', '', ''],
+    );
+    assert.ok(
+      !buildIssueMetadata(NOTE, { details: { component: false } }).some((line) => line.startsWith('**Component**')),
+    );
+  });
+
+  it('writes a title on one line however many spaces and lines the template gives it', () => {
+    assert.equal(buildIssueTitle(noteFixture({ text: 'A\n\nB' }), { template: { title: '{{note}}' } }), 'A B');
+  });
+
+  it('writes the words of today for a template of spaces only', () => {
+    assert.deepEqual(issueProse(NOTE, { template: { description: '   ' } }), issueProse(NOTE));
   });
 });
 

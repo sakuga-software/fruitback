@@ -47,8 +47,8 @@
         "mutants": 40
       },
       "src/issue-text.ts": {
-        "score": 0,
-        "mutants": 0
+        "score": 100,
+        "mutants": 72
       }
     }
   },
