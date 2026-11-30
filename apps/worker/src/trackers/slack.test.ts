@@ -199,6 +199,10 @@ describe('the message of a note in Slack (FRU-624)', () => {
     assert.equal(text.includes('CheckoutCta'), false, text);
     // Absent, the message of today.
     assert.deepEqual(slackMessage(delivery, {}), slackMessage(delivery));
+    // A template that comes out empty is today's words and lines, never an empty section (#1022).
+    const empty = { template: { description: '{{component}}' }, details: { component: false } };
+    assert.deepEqual(slackMessage(delivery, empty), slackMessage(delivery, { details: { component: false } }));
+    assert.ok(JSON.stringify(slackMessage(delivery, empty).blocks).includes('The price wraps.'));
   });
 
   it('posts a verified note by default, and every note when the connector says so', () => {

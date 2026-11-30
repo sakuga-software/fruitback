@@ -1,4 +1,4 @@
-import { type IssueText, type Note, buildIssueTitle, detailShown, issueProse } from '@fruitback/shared';
+import { type IssueText, type Note, buildIssueTitle, detailShown, templatedDescription } from '@fruitback/shared';
 import { StoreError } from '../store.ts';
 import {
   type Http,
@@ -104,10 +104,8 @@ export function slackMessage(
   const { details } = issueText;
   const titled = issueText.template?.title === undefined ? '' : buildIssueTitle(note, { ...issueText, maxLength: 150 });
   const page = titled || note.page.title?.trim() || note.page.path || note.page.url;
-  const described =
-    issueText.template?.description === undefined || issueText.template.description.trim() === ''
-      ? undefined
-      : (issueProse(note, issueText)[0] ?? '');
+  // A template that comes out empty is today's words and lines (review of #1022).
+  const described = templatedDescription(note, issueText);
   const text = described ?? note.text;
   const words = text.length > SECTION_MAX ? `${text.slice(0, SECTION_MAX)}…` : text;
   const element =

@@ -113,6 +113,14 @@ describe('the boxes of the technical details (FRU-744)', () => {
   });
 });
 
+describe('a template that comes out empty (FRU-744, review of #1022)', () => {
+  it('writes the words and the lines of today, never an issue with no text', () => {
+    const options = { template: { description: '{{component}}' }, details: { component: false } };
+    assert.equal(buildIssueDescription(NOTE, options), buildIssueDescription(NOTE, { details: { component: false } }));
+    assert.ok(buildIssueDescription(NOTE, options).startsWith('The price wraps under the button'));
+  });
+});
+
 describe('the block of the note never changes (FRU-744)', () => {
   const templates = [
     undefined,

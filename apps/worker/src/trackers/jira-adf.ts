@@ -3,8 +3,8 @@ import {
   type Note,
   buildIssueMetadata,
   buildNoteBlock,
-  issueProse,
   parseNoteFromDescription,
+  templatedDescription,
   teamWords,
 } from '@fruitback/shared';
 
@@ -62,12 +62,12 @@ export function buildAdfDescription(note: Note, locale: string | undefined, issu
   const options = { ...issueText, ...(locale === undefined ? {} : { locale }) };
   // The note block of every tracker, without its fence: ADF draws a code block of its own.
   const block = buildNoteBlock(note).split('\n').slice(1, -1).join('\n');
-  const template = issueText.template?.description;
   // FRU-744: a template of the destination writes the words above the block in place of today's, a
-  // paragraph for each run of lines, with the marks of `inline`.
+  // paragraph for each run of lines, with the marks of `inline`. One that comes out empty is today's.
+  const templated = templatedDescription(note, options);
   const prose: Block[] =
-    template !== undefined && template.trim() !== ''
-      ? (issueProse(note, options)[0] ?? '')
+    templated !== undefined
+      ? templated
           .split(/\n\s*\n/)
           .filter((part) => part.trim() !== '')
           .map((part) => paragraph(part.split('\n').map(inline)))
