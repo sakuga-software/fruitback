@@ -19,6 +19,7 @@ const PAGES = [
   // FRU-686: Notes has the head of 48 px of its mockup, « Notes » at 14 px beside its tabs:
   // console-notes.spec.ts measures it. FRU-691: Members has it too, console-members.spec.ts.
   // FRU-738: Connectors has it too, console-connectors-table.spec.ts.
+  // FRU-759: « To approve » has it too, console-approve.spec.ts.
   '/admin',
   '/admin/workspaces',
   '/admin/users',

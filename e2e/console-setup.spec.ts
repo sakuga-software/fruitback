@@ -756,6 +756,21 @@ test.describe('the states of the setup, against the mockup (FRU-239)', () => {
     expect(await violations(page)).toEqual([]);
   });
 
+  test('a way back from Linear that failed says why, even when the connectors cannot be read (FRU-753)', async ({
+    page,
+  }) => {
+    // The stub answers no list of connectors: « Where the notes go » has nothing to draw.
+    await stubWorker(page, { as: 'sited' });
+    await page.goto(`${CONSOLE}/setup?linear=declined`);
+    await expect(page.getByRole('heading', { name: `${CURRENT}Put it on the site` })).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveText(
+      'You declined access in Linear, so it is not connected. Press Connect to try again.',
+    );
+    await expect(page.getByRole('radiogroup', { name: 'Where the notes go' })).toHaveCount(0);
+    // The word of the way back is read once, and leaves the address.
+    await expect(page).toHaveURL(`${CONSOLE}/setup`);
+  });
+
   test('« Put it on the site »: the two cards, the site itself, and the boxes of the mockup at 1440 px', async ({
     page,
   }) => {

@@ -72,6 +72,9 @@ export type Visibility = 'members' | 'everyone';
 export type Writers = 'members' | 'anyone';
 /** What a visitor may do to a note of their own (FRU-703): change its text, or take it back. */
 export type VisitorRight = 'never' | 'while-open';
+
+/** FRU-706: how a visitor with no account is recognised, as the worker stores it. */
+export type VisitorIdentity = 'browser' | 'signed' | 'email';
 /** FRU-704: the notes a visitor leaves on a site in an hour, as the worker takes them. `0` is « No limit ». */
 export const VISITOR_NOTE_LIMITS = [0, 5, 10, 20, 50] as const;
 export type VisitorNoteLimit = (typeof VISITOR_NOTE_LIMITS)[number];
@@ -139,6 +142,18 @@ export type Site = {
   keepNoteVersions?: boolean;
   /** FRU-704: « Deleted notes », the days a note its visitor deleted is kept. A worker of before sends nothing. */
   deletedNotesKeepDays?: DeletedNoteKeep;
+  /**
+   * FRU-706: « How a visitor is recognised »: the key of their browser, or a token the backend of the
+   * site signs. A worker of before sends nothing: the browser, what it did.
+   */
+  visitorIdentity?: VisitorIdentity;
+  /**
+   * FRU-706: whether the site has a key its backend signs visitors with (`set`), none yet (`none`), or
+   * whether this instance keeps none (`unavailable`). Never the key: the worker gives it once.
+   */
+  identityKey?: 'set' | 'none' | 'unavailable';
+  /** FRU-705: whether this instance can ask a visitor for a confirmed address (it sends e-mail). */
+  confirmedEmail?: 'available' | 'unavailable';
   destination?: Destination;
   destinations?: Destination[];
   /**
@@ -294,6 +309,8 @@ export type Connector = {
   attention?: ConnectorAttention;
   /** Absent from a worker of before FRU-102: the panel then has no settings to show. */
   settings?: ConnectorSettings;
+  /** FRU-743: what the panel « Settings » of each of its places shows. Absent or empty: no panel. */
+  capabilities?: DestinationSetting[];
   /**
    * Its health, read with the list (FRU-714). Absent: a worker of before, or one whose deliveries did
    * not answer; the screen then reads the deliveries of each connector that receives, as before.
@@ -306,8 +323,85 @@ export type Connector = {
  * when the last send arrived, absent when none did.
  */
 export type ConnectorHealth = { failing: number; notes?: number; lastDeliveredAt?: string };
-/** What a workspace sets on a tracker (FRU-102): the replies, and the stages some states take. */
-export type ConnectorSettings = { showComments: boolean; stages: Record<string, Stage> };
+/**
+ * What a workspace sets on a tracker (FRU-102): the replies, and the stages some states take. Since
+ * FRU-743, the settings of its places too, each one optional: `worker.md`, « The settings of a
+ * destination ». `refused` is the worker's: what the tracker refused, by place, until a save.
+ */
+export type ConnectorSettings = {
+  showComments: boolean;
+  stages: Record<string, Stage>;
+  template?: { title?: string; description?: string };
+  details?: Partial<Record<'element' | 'component' | 'viewport' | 'browser' | 'reporter', boolean>>;
+  capture?: { join: boolean; area: 'element' | 'window' };
+  places?: Record<string, PlaceSettings>;
+  refused?: Record<string, SettingRefusal>;
+};
+/** The settings of one place of a tracker (FRU-743): ids at the tracker. */
+export type PlaceSettings = {
+  state?: string;
+  assignee?: string;
+  labels?: string[];
+  priority?: string;
+  milestone?: string;
+};
+/** A setting the tracker refused for a place (FRU-743): the issues arrive without it since `since`. */
+export type SettingRefusal = {
+  setting: 'state' | 'assignee' | 'labels' | 'priority' | 'milestone';
+  cause: string;
+  since: string;
+  count: number;
+};
+/**
+ * A setting the panel « Settings » of a place can show (FRU-743). A connector lists the ones its kind
+ * takes and its worker applies; an empty list, or a worker of before, has no panel.
+ */
+export type DestinationSetting =
+  | 'replies'
+  | 'state'
+  | 'template'
+  | 'details'
+  | 'capture'
+  | 'assignee'
+  | 'labels'
+  | 'priority'
+  | 'milestone';
+/** The key of a place in `places` and `refused`, as the worker writes it: `<team>` or `<team>/<project>`. */
+export function placeKey(place: Pick<Destination, 'teamId' | 'projectId'>): string | undefined {
+  if (place.teamId === undefined) return undefined;
+
+  return place.projectId === undefined ? place.teamId : `${place.teamId}/${place.projectId}`;
+}
+/** The refusal of the tracker for this place, or `undefined`: none. */
+export function refusalOf(connector: Connector | undefined, place: Destination): SettingRefusal | undefined {
+  const key = placeKey(place);
+
+  return key === undefined ? undefined : connector?.settings?.refused?.[key];
+}
+
+/** Whether a place has a panel « Settings »: its connector takes a setting this worker applies. */
+export function hasSettings(connector: Connector | undefined, place: Destination): boolean {
+  return (
+    connector?.settings !== undefined && (connector.capabilities ?? []).length > 0 && placeKey(place) !== undefined
+  );
+}
+
+/**
+ * How many settings a place has away from the defaults (FRU-743), for its row: the ones of its
+ * connector, then its own.
+ */
+export function settingsCount(settings: ConnectorSettings | undefined, key: string | undefined): number {
+  if (settings === undefined) return 0;
+  const own = key === undefined ? undefined : settings.places?.[key];
+
+  return (
+    (settings.showComments ? 0 : 1) +
+    (settings.template === undefined ? 0 : 1) +
+    (settings.details === undefined ? 0 : 1) +
+    (settings.capture === undefined ? 0 : 1) +
+    Object.keys(own ?? {}).length
+  );
+}
 /**
  * The session a Claude Code routine started for a call (FRU-594): what Fruitback calls the notes of
  * the call, never their text, and the address of the session on claude.ai.

@@ -19,6 +19,7 @@ import {
   type Role,
   type Site,
   VISIBILITIES,
+  VISITOR_IDENTITIES,
   VISITOR_RIGHTS,
   type VisitorRight,
   DEFAULT_DELETED_NOTE_KEEP,
@@ -34,6 +35,7 @@ import {
   DEFAULT_CONNECTOR_SETTINGS,
   readConnectorSettings,
 } from './accounts.ts';
+import { destinationSettingsOf } from './destination-settings.ts';
 
 /**
  * A row of the accounts as the worker reads it, whatever database answered it (FRU-141).
@@ -97,6 +99,9 @@ export function siteOf(row: Record<string, unknown>, destinations: Destination[]
   const deletedNotesKeepDays: DeletedNoteKeep = isOneOf(row.deleted_notes_keep_days, DELETED_NOTE_KEEPS)
     ? row.deleted_notes_keep_days
     : DEFAULT_DELETED_NOTE_KEEP;
+  // FRU-706: a value that is not one of the list is the key of the browser, the default.
+  const visitorIdentity = isOneOf(row.visitor_identity, VISITOR_IDENTITIES) ? row.visitor_identity : 'browser';
+  const identityKey = typeof row.identity_key === 'string' && row.identity_key !== '' ? row.identity_key : undefined;
 
   return {
     id: row.id,
@@ -111,6 +116,8 @@ export function siteOf(row: Record<string, unknown>, destinations: Destination[]
     holdVisitorNotes,
     keepNoteVersions,
     deletedNotesKeepDays,
+    visitorIdentity,
+    ...(identityKey === undefined ? {} : { identityKey }),
     destinations,
   };
 }
@@ -195,7 +202,7 @@ export function connectorSettingsOf(value: unknown): ConnectorSettings {
   } catch {
     parsed = undefined;
   }
-  if (typeof parsed !== 'object' || parsed === null) return DEFAULT_CONNECTOR_SETTINGS;
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return DEFAULT_CONNECTOR_SETTINGS;
   const { showComments, stages } = parsed as Record<string, unknown>;
   // Entry by entry: one entry that is not an exception does not take the others with it.
   const entries = typeof stages === 'object' && stages !== null ? Object.entries(stages) : [];
@@ -203,7 +210,12 @@ export function connectorSettingsOf(value: unknown): ConnectorSettings {
     entries.filter(([state, stage]) => readConnectorSettings({ stages: { [state]: stage } }) !== undefined),
   ) as ConnectorSettings['stages'];
 
-  return { showComments: typeof showComments === 'boolean' ? showComments : true, stages: kept };
+  return {
+    showComments: typeof showComments === 'boolean' ? showComments : true,
+    stages: kept,
+    // FRU-743: each field of a destination on its own, as the exceptions above.
+    ...destinationSettingsOf(parsed as Record<string, unknown>),
+  };
 }
 
 export function connectorOf(row: Record<string, unknown> | undefined): Connector | undefined {

@@ -2,10 +2,13 @@ import { handleHeld } from './console-held.ts';
 import type { HeldNote, HeldNotes } from './held-notes.ts';
 import type { NoteVersions } from './note-versions.ts';
 import type { DeletedNotes } from './deleted-notes.ts';
+import type { PlaceSite } from './oauth-flow.ts';
 import type { HeldSent } from './feedback-routes.ts';
 import type { NoteIssue } from '@fruitback/shared';
 import type { DoneNoticeSeams } from './done-notices.ts';
+import { randomBytes } from 'node:crypto';
 import { isOneOf } from './one-of.ts';
+import { seal } from './secrets.ts';
 import { json } from './http.ts';
 import { handleNotes } from './console-notes.ts';
 import type { ReplyToNote } from './console-replies.ts';
@@ -40,7 +43,9 @@ import {
   type Site,
   VISIBILITIES,
   WRITERS,
+  VISITOR_IDENTITIES,
   VISITOR_RIGHTS,
+  type VisitorIdentity,
   type VisitorRight,
   VISITOR_NOTE_LIMITS,
   DELETED_NOTE_KEEPS,
@@ -120,6 +125,8 @@ export type ConsoleApiContext = {
   done?: DoneNoticeSeams;
   /** FRU-704: the notes of visitors that wait for a member. Absent: the queue is empty. */
   heldNotes?: HeldNotes;
+  /** FRU-705: whether this worker confirms the address of a visitor (it sends e-mail and signs the link). */
+  confirmsEmail?: boolean;
   /** FRU-704: sends a note a member approved to its place. Absent: an approval answers `502`. */
   sendHeld?: (held: HeldNote) => Promise<HeldSent>;
   /** FRU-704: the versions of the notes. Absent: the page of a note shows none. */
@@ -243,6 +250,28 @@ function deletedNoteKeepOf(value: unknown): DeletedNoteKeep | undefined {
   return isOneOf(value, DELETED_NOTE_KEEPS) ? value : undefined;
 }
 
+function visitorIdentityOf(value: unknown): VisitorIdentity | undefined {
+  return isOneOf(value, VISITOR_IDENTITIES) ? value : undefined;
+}
+
+/**
+ * FRU-706: the key of a site, as the console shows it: there is one (`set`), there is none yet
+ * (`none`), or this worker cannot keep one (`unavailable`, no `FRUITBACK_SECRETS_KEY` to seal it with).
+ * Never the key: it is shown once, in the answer of `POST …/sites/<id>/identity-key`.
+ */
+type IdentityKeyState = 'set' | 'none' | 'unavailable';
+
+function identityKeyState(site: Site, keeps: boolean): IdentityKeyState {
+  if (!keeps) return 'unavailable';
+
+  return site.identityKey === undefined ? 'none' : 'set';
+}
+
+/** A key of a site (FRU-706): 32 random bytes in base64url, 43 characters, as a secret of HS256 takes it. */
+function newIdentityKey(): string {
+  return randomBytes(32).toString('base64url');
+}
+
 /** The fields of a site the console shows, and the client id a script tag names. */
 type SiteView = {
   id: string;
@@ -262,6 +291,12 @@ type SiteView = {
   keepNoteVersions: boolean;
   /** FRU-704: « Deleted notes », the days a note its visitor deleted is kept, as it is stored. */
   deletedNotesKeepDays: DeletedNoteKeep;
+  /** FRU-706: « How a visitor is recognised », as it is stored. */
+  visitorIdentity: VisitorIdentity;
+  /** FRU-706: whether the site has a key its backend signs visitors with. Never the key. */
+  identityKey: IdentityKeyState;
+  /** FRU-705: whether this worker can ask a visitor for a confirmed address: it sends e-mail. */
+  confirmedEmail: 'available' | 'unavailable';
   destination?: Destination;
   destinations?: Destination[];
 };
@@ -272,7 +307,7 @@ type SiteView = {
  * `destination` is the first of `destinations`: where a note goes when nobody chose. It stays for a
  * console that knows one destination for a site.
  */
-function siteView(site: Site, seesTracker: boolean): SiteView {
+function siteView(site: Site, seesTracker: boolean, keeps: boolean, mails = false): SiteView {
   const [first] = site.destinations;
 
   return {
@@ -287,6 +322,10 @@ function siteView(site: Site, seesTracker: boolean): SiteView {
     holdVisitorNotes: site.holdVisitorNotes,
     keepNoteVersions: site.keepNoteVersions,
     deletedNotesKeepDays: site.deletedNotesKeepDays,
+    visitorIdentity: site.visitorIdentity,
+    // WARNING: a state, never `site.identityKey`, which is the sealed key.
+    identityKey: identityKeyState(site, keeps),
+    confirmedEmail: mails ? 'available' : 'unavailable',
     ...(seesTracker && first !== undefined ? { destination: first, destinations: site.destinations } : {}),
   };
 }
@@ -390,6 +429,20 @@ export async function placeOf(
   if (kept === undefined) throw new UnknownPlace();
 
   return kept;
+}
+
+/**
+ * How a connection that step 3 of the setup started becomes the destination of its site (FRU-753):
+ * the place is checked as `placeOf` checks one from the popup, then written as the one destination of
+ * the site, which must be of the workspace. Given to the callbacks of Linear and of the GitHub App.
+ */
+export function placeSiteFor(context: TrackerContext): PlaceSite {
+  return async (workspace, site, connector, teamId) => {
+    const place = await placeOf(context, workspace, { connector, teamId }).catch(() => undefined);
+    if (place === undefined) return false;
+
+    return context.accounts.setDestinations(workspace, site, [place]);
+  };
 }
 
 /**
@@ -957,7 +1010,7 @@ export async function handleConsoleApi(
         : [undefined, undefined];
 
     return sites.map((site) => ({
-      ...siteView(site, seesTracker),
+      ...siteView(site, seesTracker, context.secretsKey !== undefined, context.confirmsEmail === true),
       ...(notes === undefined ? {} : (notes.get(site.id) ?? noNotes())),
       ...(undelivered === undefined ? {} : { undelivered: undelivered.get(site.id) ?? 0 }),
     }));
@@ -1047,6 +1100,22 @@ export async function handleConsoleApi(
     if (body?.deletedNotesKeepDays !== undefined && deletedNotesKeepDays === undefined) {
       return json(400, { error: 'invalid-deleted-notes-keep-days' }, headers);
     }
+    // FRU-706: absent, a new site knows a visitor by their browser and a site that exists keeps what it had.
+    // `signed` takes a site that has its key already: a site whose visitors nobody can sign recognises
+    // nobody, and the console makes the key first (`…/identity-key`).
+    const visitorIdentity = body?.visitorIdentity === undefined ? undefined : visitorIdentityOf(body.visitorIdentity);
+    if (body?.visitorIdentity !== undefined && visitorIdentity === undefined) {
+      return json(400, { error: 'invalid-visitor-identity' }, headers);
+    }
+    if (visitorIdentity === 'signed') {
+      if (context.secretsKey === undefined) return json(400, { error: 'identity-keys-unavailable' }, headers);
+      const known = (await context.accounts.sites(workspaceId as string)).find((each) => each.origin === origin);
+      if (known?.identityKey === undefined) return json(400, { error: 'identity-key-required' }, headers);
+    }
+    // FRU-705: « A confirmed e-mail » takes a worker that sends the link.
+    if (visitorIdentity === 'email' && context.confirmsEmail !== true) {
+      return json(400, { error: 'identity-email-unavailable' }, headers);
+    }
 
     const site = await context.accounts.addSite(workspaceId as string, {
       origin,
@@ -1059,6 +1128,7 @@ export async function handleConsoleApi(
       ...(holdVisitorNotes === undefined ? {} : { holdVisitorNotes }),
       ...(keepNoteVersions === undefined ? {} : { keepNoteVersions }),
       ...(deletedNotesKeepDays === undefined ? {} : { deletedNotesKeepDays }),
+      ...(visitorIdentity === undefined ? {} : { visitorIdentity }),
     });
     context.funnel?.step({
       event: 'site_added',
@@ -1071,7 +1141,7 @@ export async function handleConsoleApi(
     return json(
       201,
       {
-        ...siteView(site, allowed('see-tracker')),
+        ...siteView(site, allowed('see-tracker'), context.secretsKey !== undefined, context.confirmsEmail === true),
         ...(context.noteIndex === undefined ? {} : noNotes()),
         ...(context.noteIndex !== undefined && allowed('see-tracker') ? { undelivered: 0 } : {}),
       },
@@ -1133,6 +1203,24 @@ export async function handleConsoleApi(
     const removed = await context.accounts.removeSite(workspaceId as string, removal[1] as string);
 
     return removed ? new Response(null, { status: 204, headers }) : json(404, { error: 'not-found' }, headers);
+  }
+
+  // FRU-706: the key the backend of a site signs its visitors with. A new one replaces the one before,
+  // and is in this answer only: the worker keeps it sealed, and no route gives it again.
+  const identityKey = /^\/sites\/([A-Za-z0-9_-]+)\/identity-key$/.exec(rest);
+  if (identityKey !== null) {
+    if (request.method !== 'POST') return json(405, { error: 'method-not-allowed' }, headers);
+    if (!allowed('manage-sites')) return forbidden();
+    if (context.secretsKey === undefined) return json(404, { error: 'identity-keys-unavailable' }, headers);
+    const key = newIdentityKey();
+    const kept = await context.accounts.setSiteIdentityKey(
+      workspaceId as string,
+      identityKey[1] as string,
+      seal(key, context.secretsKey),
+    );
+    if (!kept) return json(404, { error: 'not-found' }, headers);
+
+    return json(201, { key }, { ...headers, 'Cache-Control': 'no-store' });
   }
 
   // Where the notes of a site go (FRU-121): a connector of this workspace, or the worker's own store.

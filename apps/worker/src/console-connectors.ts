@@ -3,13 +3,14 @@ import { json } from './http.ts';
 import { readJsonObject } from './bounded-body.ts';
 import {
   type Account,
+  type AccountStore,
   type Action,
   type Connector,
   type ConnectorAttention,
   type ConnectorSettings,
-  readConnectorSettings,
   workspaceName,
 } from './accounts.ts';
+import { CAPABILITIES, type DestinationSetting, readSettingsPatch } from './destination-settings.ts';
 import { noteConnectorCall } from './connector-health.ts';
 import {
   type GithubApp,
@@ -73,6 +74,7 @@ function connectorView(connector: Connector): {
   createdAt: string;
   attention?: ConnectorAttention;
   settings: ConnectorSettings;
+  capabilities: readonly DestinationSetting[];
 } {
   return {
     id: connector.id,
@@ -82,6 +84,8 @@ function connectorView(connector: Connector): {
     ...(connector.name === undefined ? {} : { name: connector.name }),
     createdAt: connector.createdAt,
     settings: connector.settings,
+    // FRU-743: what the panel « Settings » of each of its places can show. Empty: it has no panel.
+    capabilities: CAPABILITIES[connector.kind],
     // Absent for a connector that works: the console draws « Needs attention » from this field only.
     ...(connector.attention === undefined ? {} : { attention: connector.attention }),
   };
@@ -315,9 +319,11 @@ export async function handleConnectors(
     if (!linearOAuthReady(context) || context.kv === undefined || context.publicUrl === undefined) {
       return json(404, CONNECTORS_UNAVAILABLE, headers);
     }
+    const from = await setupSiteOf(request, workspaceId as string, context.accounts);
+    if (from === 'unknown') return json(404, { error: 'site-not-found' }, headers);
     const url = await linearTicket(
       { kv: context.kv, publicUrl: context.publicUrl },
-      { workspace: workspaceId as string, account: account.id },
+      { workspace: workspaceId as string, account: account.id, ...from },
     );
 
     return json(201, { url }, headers);
@@ -370,9 +376,11 @@ export async function handleConnectors(
     if (!githubAppReady(context) || context.kv === undefined || context.publicUrl === undefined) {
       return json(404, CONNECTORS_UNAVAILABLE, headers);
     }
+    const from = await setupSiteOf(request, workspaceId as string, context.accounts);
+    if (from === 'unknown') return json(404, { error: 'site-not-found' }, headers);
     const url = await githubAppTicket(
       { kv: context.kv, publicUrl: context.publicUrl },
-      { workspace: workspaceId as string, account: account.id },
+      { workspace: workspaceId as string, account: account.id, ...from },
     );
 
     return json(201, { url }, headers);
@@ -407,27 +415,40 @@ export async function handleConnectors(
     return due ? new Response(null, { status: 204, headers }) : json(404, { error: 'not-found' }, headers);
   }
 
-  // What a workspace sets on a tracker (FRU-102): the replies, and the exceptions to the stages.
-  const tuned = /^\/connectors\/([A-Za-z0-9_-]+)\/(settings|states)$/.exec(rest);
-  if (tuned !== null) {
-    const id = tuned[1] as string;
-    const writes = tuned[2] === 'settings';
-    if (request.method !== (writes ? 'POST' : 'GET')) return json(405, { error: 'method-not-allowed' }, headers);
+  // What a workspace sets on a connector and its places (FRU-102, FRU-743), for every kind: each kind
+  // takes the settings of `CAPABILITIES` and no other. The states are a Linear's only.
+  const settingsPath = /^\/connectors\/([A-Za-z0-9_-]+)\/settings$/.exec(rest);
+  if (settingsPath !== null) {
+    const id = settingsPath[1] as string;
+    if (request.method !== 'GET' && request.method !== 'POST') {
+      return json(405, { error: 'method-not-allowed' }, headers);
+    }
     if (!allowed('manage-workspace')) return forbidden();
     const kept = await context.accounts.sealedKey(id);
-    // A connector of another workspace answers like one that does not exist, and so does an address
-    // that only receives: it has no replies and no states.
+    // A connector of another workspace answers like one that does not exist.
+    if (kept === undefined || kept.workspaceId !== workspaceId) return json(404, { error: 'not-found' }, headers);
+    const capabilities = CAPABILITIES[kept.kind];
+    if (request.method === 'GET') return json(200, { settings: kept.settings, capabilities }, headers);
+
+    const read = readSettingsPatch(await readJsonObject(request), kept.kind);
+    if ('error' in read) return json(400, read, headers);
+    const set = await context.accounts.setConnectorSettings(workspaceId as string, id, read.patch);
+    if (set === 'not-found') return json(404, { error: 'not-found' }, headers);
+    if (set === 'too-many-places') return json(400, { error: 'too-many-places' }, headers);
+
+    return json(200, { settings: set, capabilities }, headers);
+  }
+
+  const tuned = /^\/connectors\/([A-Za-z0-9_-]+)\/states$/.exec(rest);
+  if (tuned !== null) {
+    const id = tuned[1] as string;
+    if (request.method !== 'GET') return json(405, { error: 'method-not-allowed' }, headers);
+    if (!allowed('manage-workspace')) return forbidden();
+    const kept = await context.accounts.sealedKey(id);
+    // A connector of another workspace answers like one that does not exist, and so does one of
+    // another kind: only a Linear has states here.
     if (kept === undefined || kept.workspaceId !== workspaceId || kept.kind !== 'linear') {
       return json(404, { error: 'not-found' }, headers);
-    }
-
-    if (writes) {
-      const settings = readConnectorSettings(await readJsonObject(request));
-      if (settings === undefined) return json(400, { error: 'invalid-settings' }, headers);
-      const set = await context.accounts.setConnectorSettings(workspaceId as string, id, settings);
-      if (!set) return json(404, { error: 'not-found' }, headers);
-
-      return json(200, { settings }, headers);
     }
 
     // The states of the teams the sites of this workspace send to through this connector: those are
@@ -555,4 +576,22 @@ export async function handleConnectors(
   }
 
   return undefined;
+}
+
+/**
+ * The site of the setup that starts a connection (FRU-753): `{ site }` in the body, a site of this
+ * workspace. The connection becomes its destination at the callback, which checks it again. No body,
+ * or no `site`: a connection of « Connectors », which changes no site. `unknown`: a site that is not
+ * of this workspace, which starts nothing.
+ */
+async function setupSiteOf(
+  request: Request,
+  workspace: string,
+  accounts: Pick<AccountStore, 'site'>,
+): Promise<{ site?: string } | 'unknown'> {
+  const site = (await readJsonObject(request))?.site;
+  if (site === undefined) return {};
+  if (typeof site !== 'string' || site === '') return 'unknown';
+
+  return (await accounts.site(workspace, site)) === undefined ? 'unknown' : { site };
 }

@@ -1,31 +1,23 @@
 import { type Dispatch, type SetStateAction, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { onceConsented, setupOpened } from '../funnel';
-import { API, type Me, type Site, type Workspace, call, myInvitations, readSite, saveLanguage } from '../api';
+import { API, saveLanguage } from '../api';
 import { adoptLanguage, t } from '../i18n';
 import { adoptAppearance } from '../appearance';
 import { InstallOptions } from '../install-options';
-import {
-  type SetupCalls,
-  type Stage,
-  firstWorkspace,
-  leaveFor,
-  noted,
-  resolveStage,
-  siteNow,
-  siteStage,
-} from '../setup-stage';
+import { SETUP_CALLS } from '../setup-calls';
+import { type Stage, firstWorkspace, leaveFor, noted, resolveStage, siteNow, siteStage } from '../setup-stage';
 import { BrowserFrame, Button, EntryPage, Lead, Problem, Step, type StepState, Steps, Title } from '../ui';
 import { useLocale } from '../use-locale';
 import { Account, Ask, Sent, Unnamed } from '../parts/setup-account';
 import { FirstNoteIn, PutDone, PutOnSite } from '../parts/setup-install';
+import { RETURN_KEYS, connectorReturnOf } from '../parts/setup-destination';
 import { SiteForm, SiteSummary } from '../parts/setup-site';
 import { SitePreview } from '../site-preview';
 import { instanceOf } from '../instance';
 import { ReadProblem } from '../read-problem';
 import { forgetSetupAddress, setupAddress } from '../setup-address';
 import { siteLabel } from '../site-address';
-import { NEW_SITE } from '../setup-stage';
 
 /** Whether this console calls Fruitback Cloud: the build holds no flag, the host of the worker decides. */
 const CLOUD = instanceOf(API).cloud;
@@ -45,23 +37,7 @@ export { InstallOptions };
 
 const SITE = 'https://fruitback.com';
 
-/** What the setup asks of the worker, and the lock of the browser. Where it goes: `setup-stage.ts`. */
-const CALLS: SetupCalls = {
-  // Quiet: a person who is not signed in gets the first step, not the notice of a session that ended.
-  me: () => call<Me>('GET', '/console/me', undefined, { quiet: true }),
-  invitations: myInvitations,
-  sites: (workspace) => call<{ sites: Site[] }>('GET', `/console/workspaces/${workspace.id}/sites?limit=1`),
-  site: (workspace, site) => readSite(workspace.id, site),
-  createWorkspace: (name) => call<Workspace>('POST', '/console/workspaces', { name }),
-  // Said, not left to the worker: the sentence of step 2 names these two values (FRU-610).
-  addSite: (workspace, url) => call<Site>('POST', `/console/workspaces/${workspace.id}/sites`, { url, ...NEW_SITE }),
-  // No lock outside a secure context (`http` on a host other than localhost): two tabs can then each
-  // make one. docs/decisions/console.md says so.
-  alone: (task) =>
-    typeof navigator === 'undefined' || navigator.locks === undefined
-      ? task()
-      : navigator.locks.request('fruitback:first-workspace', task),
-};
+const CALLS = SETUP_CALLS;
 
 /** The state of a step whose step before is in `before`: the one to do now, or one to come. */
 function stepAfter(before: StepState): StepState {
@@ -152,7 +128,7 @@ function useFirstNote(stage: Stage, setStage: Dispatch<SetStateAction<Stage>>): 
 export default function Setup() {
   useLocale();
   const navigate = useNavigate();
-  const [search] = useSearchParams();
+  const [search, setSearch] = useSearchParams();
   // FRU-635: the address of the site that came with the visit, read once: `?site=`, or the one kept
   // in this tab before a sign-in with a provider.
   const [known] = useState(() => setupAddress(search));
@@ -160,6 +136,14 @@ export default function Setup() {
   const [from] = useState<'landing' | 'direct'>(() => (search.has('site') ? 'landing' : 'direct'));
   // FRU-756: the setup opened, once per tab, and after « Accept » only: now, or at the « Accept ».
   useEffect(() => onceConsented(() => setupOpened(from)), [from]);
+  // FRU-753: the way back of a connection that step 3 started, read once, then taken out of the address.
+  const [returned] = useState(() => connectorReturnOf(search));
+  useEffect(() => {
+    if (!RETURN_KEYS.some((key) => search.has(key))) return;
+    const kept = new URLSearchParams(search);
+    for (const key of RETURN_KEYS) kept.delete(key);
+    setSearch(kept, { replace: true });
+  }, [search, setSearch]);
   const [stage, setStage] = useState<Stage>({ kind: 'loading' });
   // Kept above the stages: « Use another address » gives the form back with the address in it.
   const [email, setEmail] = useState('');
@@ -335,7 +319,9 @@ export default function Setup() {
 
           <Step state={third} number={3} title={t('Put it on the site')} currentPrefix={prefix}>
             {stage.kind === 'install' && finished ? <PutDone site={stage.site} /> : null}
-            {stage.kind === 'install' && !finished ? <PutOnSite workspace={stage.workspace} site={stage.site} /> : null}
+            {stage.kind === 'install' && !finished ? (
+              <PutOnSite workspace={stage.workspace} site={stage.site} returned={returned} />
+            ) : null}
             {stage.kind === 'install' ? null : (
               <p className="mt-0.5 text-small text-muted">{t('The extension, or a script tag.')}</p>
             )}

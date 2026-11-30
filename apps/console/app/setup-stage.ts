@@ -124,6 +124,31 @@ export function firstWorkspace(calls: SetupCalls, account: Account, name?: strin
 }
 
 /**
+ * The workspace that the page « Connect » makes before it connects a browser (FRU-754): the first one
+ * of an account that has none, as the setup makes it, so the popup finds a workspace to add a site
+ * to. The page « Connect » opens only for a sign-in that the extension started.
+ *
+ * An account that has a workspace by now gets it back, and nothing is made: the page read the request
+ * before, and a press after an answer that failed finds the workspace that the first press made.
+ *
+ * `undefined`: nothing is made, and nothing is known. The setup rule applies: an invitation waits
+ * (they came to join one), or the invitations could not be read (they may have). The browser is then
+ * connected as before, and the page leads to the setup.
+ */
+export async function connectWorkspace(calls: SetupCalls, account: Account): Promise<Made | undefined> {
+  const me = await calls.me();
+  if (!me.ok) return undefined;
+  const [held] = me.data.workspaces;
+  if (held !== undefined) return { workspace: held };
+  // A worker with no invitations at all answers 404: nobody can have been invited there.
+  const invitations = await calls.invitations();
+  if (!invitations.ok && invitations.status !== 404) return undefined;
+  if (invitations.ok && invitations.data.length > 0) return undefined;
+
+  return firstWorkspace(calls, account);
+}
+
+/**
  * Where the setup of this person is: read from the worker at each visit, so it resumes anywhere.
  * `signedIn` hears the account, for the language of the person. `known`: the address of a site that
  * came with the visit (FRU-635), added once the person is signed in.

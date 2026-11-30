@@ -30,6 +30,35 @@ describe('the names a team-mode site is told to use', () => {
   it('tells a site the event this extension actually fires', () => {
     assert.ok(snippet?.includes(`'${EXTENSION_EVENT}'`), `the snippet does not listen for ${EXTENSION_EVENT}`);
   });
+
+  // FRU-757: without it, the button of the site's widget opens the list of the page, never the panel.
+  it('tells a site to pass the side panel of the extension to init, when the extension has one', () => {
+    assert.ok(
+      snippet?.includes('...(extension.openSidebar === undefined ? {} : { openSidebar: extension.openSidebar })'),
+      'the snippet does not pass extension.openSidebar to init',
+    );
+  });
+});
+
+/**
+ * What the main world puts on a team-mode page (FRU-757). The entrypoint binds `browser` and `window`
+ * at import, so the object is read in the source, as below.
+ */
+describe('the API that the extension announces to a team-mode site', () => {
+  const page = readFileSync(fileURLToPath(new URL('../entrypoints/page.content.ts', import.meta.url)), 'utf8');
+  const api = /const api: FruitbackExtensionApi = \{([\s\S]*?)\n    \};/.exec(page)?.[1];
+
+  it('is found where this test reads it', () => {
+    assert.ok(
+      api !== undefined && api.includes('transport: createRelayTransport('),
+      'no API object in page.content.ts',
+    );
+  });
+
+  it('carries the side panel of the widget the extension mounts, the same function', () => {
+    assert.match(api ?? '', /^\s*openSidebar,$/m);
+    assert.match(page, /\n {8}openSidebar,\n/);
+  });
 });
 
 /**
