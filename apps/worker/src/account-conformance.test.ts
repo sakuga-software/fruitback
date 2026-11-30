@@ -976,6 +976,24 @@ const VIOLATIONS: Violation<AccountStore>[] = [
       to: '.where(sql`true`)',
     },
   },
+  {
+    breaks: 'keeps the answer of a person to the funnel with their account alone, and the owner reads it (FRU-755)',
+    by: 'writes the answer of one person on every account',
+    replace: {
+      after: 'async setAnalyticsConsent(person, consent, now) {',
+      from: '.where(eq(user.id, person))',
+      to: '.where(sql`true`)',
+    },
+  },
+  {
+    breaks: 'answers the first date of a way and the first note of a site once, and nothing for a site gone (FRU-755)',
+    by: 'answers every note of a site as its first',
+    replace: {
+      after: 'async markFirstNote(site, now) {',
+      from: '.where(and(eq(sites.id, site), isNull(sites.first_note_at)))',
+      to: '.where(eq(sites.id, site))',
+    },
+  },
 ];
 
 describeControls('AccountStore', accountCases, VIOLATIONS, PGLITE, async (change) => {

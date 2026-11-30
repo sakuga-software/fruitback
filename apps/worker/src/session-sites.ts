@@ -11,6 +11,7 @@ import {
 } from './accounts.ts';
 import type { Kv } from './kv.ts';
 import { addSessionSite } from './session-site-add.ts';
+import type { Funnel } from './analytics.ts';
 import { previewPattern, proofState } from './domain-proof.ts';
 import { readBearerToken, verifyIdentityToken } from './identity.ts';
 import { type NoteIndex, noNotes } from './notes-index.ts';
@@ -37,6 +38,8 @@ export type SiteWrites = {
   kv: Kv;
   /** `sessionWrites` of `app.ts`, bound to this request: the person of the session, now. */
   session: () => Promise<SessionIdentity | undefined>;
+  /** The funnel of the Cloud (FRU-755). Absent: no step is sent. */
+  funnel?: Funnel;
 };
 
 export async function handleSessionSites(
@@ -61,7 +64,12 @@ export async function handleSessionSites(
     const session = await writes.session();
     if (session === undefined) return json(401, { error: 'identity-required' }, headers);
     if (session.account !== true) return json(403, { error: 'account-required' }, headers);
-    const added = await addSessionSite(request, { accounts, kv: writes.kv, account: session.subject });
+    const added = await addSessionSite(request, {
+      accounts,
+      kv: writes.kv,
+      account: session.subject,
+      ...(writes.funnel === undefined ? {} : { funnel: writes.funnel }),
+    });
 
     return json(added.status, added.body, headers);
   }

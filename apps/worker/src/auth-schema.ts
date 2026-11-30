@@ -52,6 +52,12 @@ export const user = pgTable(
     // each write. Empty: the default look. An additional field of `user` in `authOptions`, which no
     // request to better-auth gives.
     appearance: jsonb('appearance'),
+    // The consent of the person to the funnel of the Cloud (FRU-755): `granted`, `denied`, or empty
+    // for no answer, and when it was given. The console writes it (`POST /console/me/analytics-consent`);
+    // `analytics.ts` reads it. Additional fields of `user` in `authOptions`, which no request to
+    // better-auth gives.
+    analyticsConsent: text('analyticsConsent'),
+    analyticsConsentAt: instant('analyticsConsentAt'),
     // The administrator of the instance (FRU-261): `role` is `admin` for one, NULL for the others.
     // The four columns are the ones of the admin plugin of better-auth, which the worker does not
     // mount: additional fields of `user` in `authOptions`. `instance-admin.ts` says who reads them.

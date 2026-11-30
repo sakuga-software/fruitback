@@ -112,6 +112,7 @@ import { changedTaskFields, ownStatusName } from './note-events.ts';
 import { queueTaskEvents } from './note-events-postgres.ts';
 import { StoreError } from './store.ts';
 import { keptAppearanceOf } from './appearance.ts';
+import { readAnalyticsConsent } from './analytics.ts';
 import { applySettingsPatch, noteRefusal } from './destination-settings.ts';
 import { MAX_LABELS, type TaskChange, type TaskLabel } from './task-fields.ts';
 
@@ -1107,6 +1108,43 @@ export function createPostgresAccountStore(database: Database): AccountStore {
           .set({ appearance: appearance ?? null, updatedAt: new Date() })
           .where(eq(user.id, person)),
       );
+    },
+
+    async analyticsConsentOf(person) {
+      const rows = await run((db) =>
+        db.select({ consent: user.analyticsConsent }).from(user).where(eq(user.id, person)),
+      );
+
+      return readAnalyticsConsent(rows[0]?.consent);
+    },
+
+    async setAnalyticsConsent(person, consent, now) {
+      await run((db) =>
+        db
+          .update(user)
+          .set({
+            analyticsConsent: consent ?? null,
+            analyticsConsentAt: consent === undefined ? null : new Date(now),
+            updatedAt: new Date(now),
+          })
+          .where(eq(user.id, person)),
+      );
+    },
+
+    async ownerConsentOf(workspace) {
+      const [row] = await run((db) =>
+        db
+          .select({ account: member.userId, consent: user.analyticsConsent })
+          .from(member)
+          .innerJoin(user, eq(user.id, member.userId))
+          .where(and(eq(member.organizationId, workspace), eq(member.role, 'owner')))
+          .orderBy(asc(member.createdAt), asc(member.id))
+          .limit(1),
+      );
+      if (row === undefined) return undefined;
+      const consent = readAnalyticsConsent(row.consent);
+
+      return { account: row.account, ...(consent === undefined ? {} : { consent }) };
     },
 
     async setName(person, name) {
@@ -3308,12 +3346,38 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       const column = channel === 'extension' ? sites.extension_seen_at : sites.script_seen_at;
       // The hour in the condition: two readers in the same moment write once, and a date an hour old
       // or less is not written again.
+      const set = channel === 'extension' ? { extension_seen_at: now } : { script_seen_at: now };
+      // FRU-755: the first date of the way, by a statement of its own. A row is answered to one of two
+      // readers in the same moment: the second reads the date of the first once the row is free.
+      const first = await run((db) =>
+        db
+          .update(sites)
+          .set(set)
+          .where(and(eq(sites.id, site), isNull(column)))
+          .returning({ id: sites.id }),
+      );
+      if (first.length > 0) return true;
       await run((db) =>
         db
           .update(sites)
-          .set(channel === 'extension' ? { extension_seen_at: now } : { script_seen_at: now })
-          .where(and(eq(sites.id, site), or(isNull(column), lt(column, now - SEEN_EVERY_MS)))),
+          .set(set)
+          .where(and(eq(sites.id, site), lt(column, now - SEEN_EVERY_MS))),
       );
+
+      return false;
+    },
+
+    async markFirstNote(site, now) {
+      // As the first date of `markSiteSeen`: one reader of two in the same moment gets the row.
+      const first = await run((db) =>
+        db
+          .update(sites)
+          .set({ first_note_at: now })
+          .where(and(eq(sites.id, site), isNull(sites.first_note_at)))
+          .returning({ id: sites.id }),
+      );
+
+      return first.length > 0;
     },
 
     async siteSeen(workspace, site) {

@@ -169,7 +169,8 @@ clear unless this list says otherwise:
   `postgres`, which is the default. A note sent to a tracker leaves its id there, and at most 64
   characters of its text in the index (below).
 - The accounts: the address of each person, the name they gave, the id each provider gives them,
-  their language, the look of the console they chose; the workspaces, their members and roles, the sites and the address of each site.
+  their language, the look of the console they chose, their answer to the banner of the funnel of
+  the Cloud; the workspaces, their members and roles, the sites and the address of each site.
   No password, and no token of a provider.
 - The sessions, of the extension and of the console: SHA-256 digests of each code and token, never
   the token, with the name and the dates of each.
@@ -2115,6 +2116,45 @@ identity is asked for (`openid email profile`).
   browser. Until the first `/console/me` of that next person answers, the page can show the copy
   left by an account whose session ended without a sign-out: it is a look, and no data of that
   account.
+
+### The funnel of Fruitback Cloud (FRU-755)
+
+Decision of Mathieu, 2026-11-28: PostHog, in its EU region, on the Cloud only. `analytics.ts` holds
+the rules; `docs/privacy.md` says what is sent.
+
+- A self-hosted worker sends nothing, a key set or not. A step leaves only when
+  `FRUITBACK_POSTHOG_KEY` is set and the host of `FRUITBACK_PUBLIC_URL` is the host of the Cloud
+  (`funnelOn`, through `isCloudWorker` of `pair-page.ts`): test:`sends nothing and gives no target from a self-hosted worker with a key`, and its control
+  test:`gives the target and sends the steps from the worker of the Cloud with a key`. `GET /analytics` answers `404` there, so a self-hosted
+  console loads nothing of PostHog. The boot says it in one line, and never writes the key.
+- No identifier leaves without the consent of the person. With no answer, or `denied`, a step
+  carries a random id used once and `$process_person_profile: false`, and no id of an account or of
+  a workspace: test:`sends no account id and no workspace id without the consent, and the account
+  id with it`, and test:`names the account and its workspace when the person consented, and nobody
+  when not`. A step of a site takes the consent of the owner of its workspace (test:`takes the
+  consent of the owner of the workspace for a step of a site`). Whatever the consent, no step
+  carries an e-mail, a name, the text of a note, an address of a page or of a site, or anything of a
+  visitor: each step has one property, its kind, written in `propertiesOf`.
+- A person writes their own answer, and nobody else's. `POST /console/me/analytics-consent`
+  writes the account of the cookie, from the console, and takes `granted`, `denied` or `null`, and
+  nothing else (`400 invalid-consent`): test:`keeps the answer of the person on their account alone,
+  answers it with /console/me, and refuses another value`. better-auth takes it from no request
+  (`input: false`). The answer is a preference, and no right: it opens nothing.
+- PostHog can neither slow nor fail a request. A step is sent after the answer, with a timeout of
+  2 s, and a failure is one line in the log: test:`answers every route when PostHog is down`, and
+  test:`returns before PostHog answers, and says a failure or a send past 2 s in one line of the log`.
+  Nothing is queued or sent again, so a PostHog that is down loses steps, and only steps.
+- The keys. The key of the project is public: PostHog takes events with it and reads nothing.
+  `GET /analytics` gives it to any origin, with no cookie. The personal key
+  (`FRUITBACK_POSTHOG_PERSONAL_KEY`) is a secret of the worker, and is never sent to a browser: it
+  deletes a person and their events in PostHog when an administrator deletes the account
+  (test:`deletes in PostHog an account an administrator deleted, with the personal key`). Mathieu
+  makes it with the one right to delete persons, on the one project.
+- The steps are counted once where a step is a first: the first date of a way on a site, and the
+  date of the first note of a site, are written by an `UPDATE` that takes a row with no date, so two
+  readers in the same moment count one (test:`answers the first date of a way and the first note of
+  a site once, and nothing for a site gone (FRU-755)`). A visitor that sends the `Origin` of a site
+  can make the step `widget_first_seen` of that site come early, once: it says nothing of anyone.
 
 ### The other addresses of an account (FRU-450)
 

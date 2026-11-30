@@ -61,6 +61,8 @@ export async function seeSite(
   way: Channel,
   confirm: () => Promise<boolean>,
   now: number,
+  /** FRU-755: called once, when the date written is the first of this way on the site. */
+  firstSeen?: () => void,
 ): Promise<void> {
   const key = `${site}:${way}`;
   if (now - (written.get(key) ?? Number.NEGATIVE_INFINITY) < SEEN_EVERY_MS) return;
@@ -71,7 +73,7 @@ export async function seeSite(
 
       return;
     }
-    await accounts.markSiteSeen(site, way, now);
+    if (await accounts.markSiteSeen(site, way, now)) firstSeen?.();
     remember(written, key, now);
     refused.delete(key);
   } catch (error) {

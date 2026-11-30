@@ -85,6 +85,19 @@ export type WorkerEnv = {
   /** `1` stops the question to GitHub about the last release (FRU-520). See `release.ts`. */
   FRUITBACK_NO_UPDATE_CHECK?: string;
   /**
+   * The project key of PostHog, which is public (FRU-755). **On Fruitback Cloud only**: a worker whose
+   * `FRUITBACK_PUBLIC_URL` is not the Cloud's sends nothing with it, and says so at boot. Absent,
+   * the funnel is off. See `analytics.ts`.
+   */
+  FRUITBACK_POSTHOG_KEY?: string;
+  /** Where the events go (FRU-755): an https:// address with no path. `https://eu.i.posthog.com` by default. */
+  FRUITBACK_POSTHOG_HOST?: string;
+  /**
+   * A personal key of PostHog that can delete persons only (FRU-755), as `<project id>:<key>`. With
+   * it, a deleted account is deleted in PostHog too. Absent, the worker deletes nothing there.
+   */
+  FRUITBACK_POSTHOG_PERSONAL_KEY?: string;
+  /**
    * Whether this worker keeps tasks (FRU-651): `on`, the default, or `off`. With `off`, a site needs a
    * destination: a note of a site with none is refused, and the notes kept before are read-only.
    */
@@ -297,6 +310,11 @@ const configSchema = z.object({
   consoleUrl: z.string().min(1).optional(),
   /** How the worker sends e-mail, or absent when it sends none (FRU-98). */
   mail: z.custom<TemSettings | undefined>().optional(),
+  /**
+   * Where the funnel sends its events, or absent when no key is set (FRU-755). Set on a worker that
+   * is not the Cloud, it sends nothing: `funnelOn` of `analytics.ts` asks the host too.
+   */
+  posthog: z.custom<PostHogSettings | undefined>().optional(),
   /** The worker's public address, with no slash at the end (FRU-97). */
   publicUrl: z.string().min(1).optional(),
   /** The OAuth client Google signs people in with, through better-auth, or absent (FRU-135). */
@@ -529,6 +547,7 @@ export function readConfig(env: WorkerEnv): ConfigResult {
     databaseSchema: readDatabaseSchema(env.FRUITBACK_DATABASE_SCHEMA) ?? DEFAULT_DATABASE_SCHEMA,
     consoleUrl: readConsoleUrl(env.FRUITBACK_CONSOLE_URL),
     mail: readMail(env),
+    posthog: readPostHog(env),
     publicUrl: readConsoleUrl(env.FRUITBACK_PUBLIC_URL),
     google: env.FRUITBACK_GOOGLE_OAUTH ? parseOAuthClient(env.FRUITBACK_GOOGLE_OAUTH) : undefined,
     linearOAuth: env.FRUITBACK_LINEAR_OAUTH ? parseLinearOAuth(env.FRUITBACK_LINEAR_OAUTH) : undefined,
@@ -681,6 +700,18 @@ export function readConfig(env: WorkerEnv): ConfigResult {
         'FRUITBACK_MAIL_FROM and FRUITBACK_SCALEWAY_TEM (both, as an address and <project id>:<secret key>, or neither)',
       ],
     };
+  }
+
+  // FRU-755. A host that is not an https:// address with no path is refused, never replaced by the
+  // default: a typo would send the events to a place nobody chose.
+  if (env.FRUITBACK_POSTHOG_HOST?.trim() && readPostHogHost(env.FRUITBACK_POSTHOG_HOST) === undefined) {
+    return { ok: false, missing: [POSTHOG_HOST_REFUSED] };
+  }
+  if (
+    env.FRUITBACK_POSTHOG_PERSONAL_KEY?.trim() &&
+    readPostHogDeletion(env.FRUITBACK_POSTHOG_PERSONAL_KEY) === undefined
+  ) {
+    return { ok: false, missing: [POSTHOG_PERSONAL_KEY_REFUSED] };
   }
 
   if (env.FRUITBACK_PUBLIC_URL && result.data.publicUrl === undefined) {
@@ -838,6 +869,54 @@ function readConsoleUrl(value: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The region of PostHog the funnel sends to when `FRUITBACK_POSTHOG_HOST` is empty (FRU-755). */
+export const DEFAULT_POSTHOG_HOST = 'https://eu.i.posthog.com';
+
+/** Why a value of `FRUITBACK_POSTHOG_HOST` stops the worker (FRU-755). */
+export const POSTHOG_HOST_REFUSED = `FRUITBACK_POSTHOG_HOST (an https:// address with no path, ${DEFAULT_POSTHOG_HOST} by default)`;
+
+/** Why a value of `FRUITBACK_POSTHOG_PERSONAL_KEY` stops the worker (FRU-755). The value is not quoted. */
+export const POSTHOG_PERSONAL_KEY_REFUSED =
+  'FRUITBACK_POSTHOG_PERSONAL_KEY (<project id>:<personal key>, the number of the project of PostHog and a key that can delete its persons)';
+
+/**
+ * Where the funnel sends (FRU-755): the key of the project, its host, and the project and the key
+ * that delete persons.
+ */
+export type PostHogSettings = { key: string; host: string; deletion?: { project: string; key: string } };
+
+/** `<project id>:<personal key>`, or `undefined`. */
+function readPostHogDeletion(value: string): { project: string; key: string } | undefined {
+  const found = /^(\d+):(\S+)$/.exec(value.trim());
+
+  return found === null ? undefined : { project: found[1] as string, key: found[2] as string };
+}
+
+/** An https:// address with no path, user or query, as its origin; `undefined` for anything else. */
+function readPostHogHost(value: string): string | undefined {
+  try {
+    const url = new URL(value.trim());
+    const bare = url.pathname === '/' && url.search === '' && url.hash === '' && url.username === '';
+
+    return url.protocol === 'https:' && bare ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readPostHog(env: WorkerEnv): PostHogSettings | undefined {
+  const key = env.FRUITBACK_POSTHOG_KEY?.trim();
+  if (!key) return undefined;
+  const host = env.FRUITBACK_POSTHOG_HOST?.trim() ? readPostHogHost(env.FRUITBACK_POSTHOG_HOST) : DEFAULT_POSTHOG_HOST;
+  // A host that is refused is said by `readConfig`, with its reason.
+  if (host === undefined) return undefined;
+  const deletion = env.FRUITBACK_POSTHOG_PERSONAL_KEY?.trim()
+    ? readPostHogDeletion(env.FRUITBACK_POSTHOG_PERSONAL_KEY)
+    : undefined;
+
+  return { key, host, ...(deletion === undefined ? {} : { deletion }) };
 }
 
 function readMail(env: WorkerEnv): TemSettings | undefined {
