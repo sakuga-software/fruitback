@@ -214,9 +214,17 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
   by a link (`useCarryOn`) or a provider (`connect-return.ts`), leads back to the question, never to
   the answer: the mockup says « it connects in the same move », and the page says « Sign in, then
   check the word and connect it ». A request that expired, is unknown, or was answered by another
-  account says « This request no longer works »; one answered in another tab is read again. An
-  account with no workspace can connect: its browser reads nothing until it has one, and the page
-  sends it to the setup. « Use another address » under the question signs out, for a browser that
+  account says « This request no longer works »; one answered in another tab is read again. **An
+  account with no workspace gets its first one at « Connect »** (FRU-754), before the answer, as the
+  setup makes it (`connectWorkspace` of `setup-stage.ts`: `firstWorkspace` under the same lock, named
+  after the address, with the short name of FRU-715 that the worker reads in the name): the popup then
+  adds the site and turns it on, and the person never sees the setup. The page « Connect » opens only
+  for a request of the extension, so the setup stays the way of who starts from the console or the
+  landing. The rule of the setup holds: with an invitation that waits, or invitations that cannot be
+  read, nothing is made, the browser connects as before, and the page sends to the setup. A workspace
+  that could not be made connects nothing, and says why. `e2e/connect-first-workspace.spec.ts` walks
+  it with the real extension, from the welcome page to a site turned on from the popup, and checks
+  that no page of the setup opened. « Use another address » under the question signs out, for a browser that
   holds the session of somebody else. `e2e/console-connect.spec.ts` holds each state on a worker of
   stubs; `e2e/console-connect-worker.spec.ts` the whole path on a worker with accounts.
 - **The setup is one screen, and resumes where the worker says the person is** (FRU-239, screen 01 of
