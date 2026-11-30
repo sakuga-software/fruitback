@@ -82,6 +82,7 @@ import {
   createOfferedDestinations,
   destinationToSend,
   offeredDestinations,
+  placeToOpenOn,
 } from './destinations.ts';
 import { type FruitbackMessages, createTranslator, languageOf } from './messages.ts';
 import {
@@ -1075,9 +1076,7 @@ export function init(given: FruitbackOptions): Fruitback {
     // FRU-750: what the connector of the place the composer opens on sets: the element, the visible
     // window, or none. That place is the one the composer chooses: the one remembered, or the first.
     const offered = destinations.get();
-    const remembered = config.get().destination;
-    const opensOn = (offered.find((place) => place.id === remembered) ?? offered[0])?.id;
-    const joined = captureToJoin(readerIdentity.capture, offered, opensOn);
+    const joined = captureToJoin(readerIdentity.capture, offered, placeToOpenOn(offered, config.get().destination));
     if (joined === 'none') return undefined;
     const box = element.getBoundingClientRect();
     const width = view.innerWidth;

@@ -83,6 +83,14 @@ function boxesOf(details: ConnectorSettings['details']): DetailLine[] {
   return DETAIL_LINES.filter((line) => detailShown(details, line));
 }
 
+/**
+ * The capture kept, `undefined` for the element joined: the composer of before, whatever the worker
+ * stored for it (FRU-750, raised in review). A save that changes nothing then sends nothing.
+ */
+function keptCapture(capture: ConnectorSettings['capture']): ConnectorSettings['capture'] {
+  return capture?.join === true && capture.area === 'element' ? undefined : capture;
+}
+
 /** Whether two settings are the same, absent and `null` alike: the panel sends a change only. */
 function same(one: unknown, other: unknown): boolean {
   return JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
@@ -235,7 +243,7 @@ export function DestinationSettings({
       ...(takes.includes('replies') && showComments !== connector.settings.showComments ? { showComments } : {}),
       ...(takes.includes('template') && !same(template, connector.settings.template) ? { template } : {}),
       ...(takes.includes('details') && !same(kept, connector.settings.details) ? { details: kept } : {}),
-      ...(takes.includes('capture') && !same(captureToKeep(), connector.settings.capture)
+      ...(takes.includes('capture') && !same(captureToKeep(), keptCapture(connector.settings.capture))
         ? { capture: captureToKeep() }
         : {}),
       // A list of states that did not load keeps the state of before: nothing of it is sent.

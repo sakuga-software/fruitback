@@ -6,6 +6,7 @@ import {
   createOfferedDestinations,
   destinationToSend,
   offeredDestinations,
+  placeToOpenOn,
 } from './destinations.ts';
 
 describe('the places a read offers (FRU-123)', () => {
@@ -115,5 +116,17 @@ describe('the capture the composer joins by default (FRU-750)', () => {
     const places = offeredDestinations([WEB, SLACK]);
     assert.equal(captureToJoin(OFF, places, 'dst_web'), 'window');
     assert.equal(captureToJoin(OFF, places, 'dst_slack'), 'element');
+  });
+});
+
+describe('the place a composer opens on (FRU-750)', () => {
+  const WEB = { id: 'dst_web' };
+  const SLACK = { id: 'dst_slack' };
+
+  it('is the place remembered while the read offers it, else the first, else none', () => {
+    assert.equal(placeToOpenOn([WEB, SLACK], 'dst_slack'), 'dst_slack');
+    assert.equal(placeToOpenOn([WEB, SLACK], 'dst_gone'), 'dst_web');
+    assert.equal(placeToOpenOn([WEB, SLACK], undefined), 'dst_web');
+    assert.equal(placeToOpenOn([], 'dst_slack'), undefined);
   });
 });

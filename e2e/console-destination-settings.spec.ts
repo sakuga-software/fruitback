@@ -452,3 +452,20 @@ test('an owner sets the capture joined by default, and GitHub, which takes no fi
   );
   await expect(github.getByRole('switch', { name: 'Join a capture by default' })).toHaveCount(0);
 });
+
+test('a capture kept as the element joined is the default: a save that changes nothing sends none (FRU-750)', async ({
+  page,
+}) => {
+  const worker = await workerWith(
+    page,
+    { ...DEFAULTS, capture: { join: true, area: 'element' } },
+    { linear: ['replies', 'capture'] },
+  );
+  await openDestinations(page);
+
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  await expect(drawer(page).getByRole('switch', { name: 'Join a capture by default' })).toBeChecked();
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves).toEqual([{ place: 't1' }]);
+});

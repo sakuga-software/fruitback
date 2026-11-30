@@ -95,6 +95,15 @@ export function offeredDestinations(value: unknown): Destination[] {
 }
 
 /**
+ * The place a composer opens on (FRU-750, raised in review): the one remembered, when the read still
+ * offers it, else the first. The composer chooses it so at each open, and the capture by default is
+ * the one of this place: one rule for both.
+ */
+export function placeToOpenOn(offered: readonly Destination[], remembered: string | undefined): string | undefined {
+  return (offered.find((place) => place.id === remembered) ?? offered[0])?.id;
+}
+
+/**
  * The id that travels with a note, or nothing.
  *
  * Only a choice travels. The first place is where the worker sends a note that names none, so a
