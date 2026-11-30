@@ -69,6 +69,7 @@ export default function SiteDestinations() {
     <div className="max-w-[760px]">
       <SitePlaces
         base={base}
+        workspace={workspace.id}
         address={workspaceAddress(workspace)}
         site={site}
         connectors={connectors}

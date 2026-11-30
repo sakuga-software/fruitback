@@ -139,6 +139,8 @@ export function accountStoreOn(database: Database): AccountStore {
     removeSiteStatus: true,
     setNoteStatus: true,
     setTaskFields: true,
+    siteTaskDefaults: true,
+    setSiteTaskDefaults: true,
     deleteTask: true,
     createTask: true,
     readTask: true,
