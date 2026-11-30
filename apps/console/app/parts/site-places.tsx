@@ -15,6 +15,8 @@ import {
   samePlace,
   setPlaces,
   settingsCount,
+  type TaskDefaultsRead,
+  taskDefaultsCount,
 } from '../api';
 import { moment } from '../ago';
 import { ConnectorMark } from '../connector-marks';
@@ -30,6 +32,7 @@ import { ReadProblem } from '../read-problem';
 import { hostOf } from '../site-address';
 import { isPluginKind } from '../trackers/plugin.ts';
 import { DestinationSettings } from './destination-settings';
+import { TaskDefaultsPanel } from './task-defaults';
 
 /** A source in a sentence: its kind, then how it is connected. « Linear · Workspace Acme ». */
 function sourceName(source: Connector): string {
@@ -62,6 +65,7 @@ type Offer = Fetched<
  */
 export function SitePlaces({
   base,
+  workspace,
   address,
   site,
   connectors,
@@ -71,6 +75,8 @@ export function SitePlaces({
   asked,
 }: {
   base: string;
+  /** FRU-751: the id of the workspace, whose members the panel of the row « Fruitback » lists. */
+  workspace: string;
   /** The address of the workspace in the console (FRU-715): `workspaceAddress`. */
   address: string;
   site: Site;
@@ -252,6 +258,24 @@ export function SitePlaces({
     setTuned(askedPlace);
   }, [askedDone, askedPlace, ids]);
   const tunedSource = tuned === undefined ? undefined : sourceOf(tuned);
+  // FRU-751: with no place, the notes stay in Fruitback: its row reads the defaults of a task of the site.
+  const [kept, setKept] = useState<TaskDefaultsRead | 'loading' | 'failed'>('loading');
+  const [keptReads, setKeptReads] = useState(0);
+  const [keptOpen, setKeptOpen] = useState(false);
+  const inFruitback = places.length === 0;
+  useEffect(() => {
+    if (!inFruitback) return;
+    let current = true;
+    setKept('loading');
+    void call<TaskDefaultsRead>('GET', `${base}/sites/${encodeURIComponent(site.id)}/task-defaults`).then((answer) => {
+      // An answer with no list of what is gone is no answer (FRU-162): the row says it did not load.
+      if (current) setKept(answer.ok && Array.isArray(answer.data?.gone) ? answer.data : 'failed');
+    });
+
+    return () => {
+      current = false;
+    };
+  }, [inFruitback, base, site.id, keptReads]);
 
   /** The words of a place: what the worker wrote, or what the console knows while that is all there is. */
   function nameOf(each: Destination): string {
@@ -427,6 +451,55 @@ export function SitePlaces({
               )}
         </p>
       </div>
+      {inFruitback && kept !== 'loading' && (kept === 'failed' || kept.tasks) ? (
+        // Fruitback is no destination: its row is a list of its own, and « Destinations of » stays empty.
+        <ul
+          aria-label={t('Where the notes of {site} stay', { site: host })}
+          className="flex flex-col rounded-card border border-line bg-surface"
+        >
+          <li
+            className="flex flex-wrap items-center gap-x-[16px] gap-y-[6px] px-[16px] py-[12px] text-small"
+            data-place="fruitback"
+          >
+            <span className="flex min-w-0 flex-[1_1_240px] items-center gap-[8px]">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t('Fruitback')}</span>
+              <Chip>{t('Default')}</Chip>
+            </span>
+            {kept === 'failed' ? (
+              <span className="flex flex-none items-center gap-[12px]" data-task-defaults-unread>
+                <span className="text-hint text-muted">{t('The settings did not load.')}</span>
+                {/* Its own name: the section can have a « Try again » of the connectors too. */}
+                <LinkButton
+                  label={t('Read again the settings of Fruitback')}
+                  onClick={() => setKeptReads((count) => count + 1)}
+                >
+                  {t('Read again')}
+                </LinkButton>
+              </span>
+            ) : (
+              <span className="flex flex-none items-center gap-[12px]">
+                {kept.gone.length === 0 ? (
+                  <span className="text-hint text-muted" data-place-settings-count>
+                    {settingsLine(taskDefaultsCount(kept.defaults))}
+                  </span>
+                ) : (
+                  <span className="text-hint font-semibold text-danger" data-place-refused>
+                    {t('Action required')}
+                  </span>
+                )}
+                <Button
+                  tone="outline"
+                  size="panel"
+                  label={t('Settings of {place}', { place: t('Fruitback') })}
+                  onClick={() => setKeptOpen(true)}
+                >
+                  {t('Settings')}
+                </Button>
+              </span>
+            )}
+          </li>
+        </ul>
+      ) : null}
       {places.length === 0 ? null : (
         <ol
           aria-label={t('Destinations of {site}', { site: host })}
@@ -680,6 +753,16 @@ export function SitePlaces({
         </div>
       )}
       {problem === undefined ? null : <Problem>{t(problem)}</Problem>}
+      {keptOpen && typeof kept === 'object' ? (
+        <TaskDefaultsPanel
+          base={base}
+          workspace={workspace}
+          site={site.id}
+          read={kept}
+          onClose={() => setKeptOpen(false)}
+          onSaved={setKept}
+        />
+      ) : null}
       {tuned === undefined || tunedSource?.settings === undefined ? null : (
         <DestinationSettings
           key={`${tuned.connector}|${placeKey(tuned) ?? ''}`}
