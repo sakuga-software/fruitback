@@ -176,8 +176,7 @@ with no key, nothing leaves.
   fixes, and `mcpServers` with a key of one run (`fbr_…`, table `agent_run_keys`, digest only). That
   key reads the notes of its call with `get_note`, replies on them with `reply_to_note` when the
   connector says so and its member may manage the sites, and nothing else; it ends one hour after the
-  call. One call for a batch. `agent.url` is kept as the session of a routine, so the panel and the
-  line of the thread (FRU-618) show it. Tested against a local API that follows the documentation of
+  call. One call for a batch. `agent.url` is kept as the session of a routine, so the line of the thread (FRU-618) shows it. The card, the form and the panel of the console come with the recipes (FRU-593, `fru-recipes`): the worker of this ticket takes the connector through `POST …/connectors` and lists its agents in `GET …/connectors/<id>/deliveries`. Tested against a local API that follows the documentation of
   2026-11-30 (`cursor-api.fixture.ts`); no real agent was started.
   - **Choices of the agent, the most prudent where nothing decided**: Basic, as every example of the
     documentation; `verifiedOnly` off for that key, since it names its notes and the trigger chose

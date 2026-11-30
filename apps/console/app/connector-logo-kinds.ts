@@ -15,7 +15,6 @@ export const LOGO_KINDS = [
   'webhook',
   'rest',
   'claude-routine',
-  'cursor-agent',
 ] as const;
 export type LogoKind = (typeof LOGO_KINDS)[number];
 

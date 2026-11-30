@@ -519,7 +519,7 @@ test('with no connector, and with a read that failed, the screen says which of t
   await expect(page.getByText('No tracker yet. The notes stay in Fruitback.')).toBeVisible();
   await expect(rows(page)).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await expect(tiles(page)).toHaveCount(13);
+  await expect(tiles(page)).toHaveCount(12);
   await expect(page.getByRole('heading', { level: 2, name: /^Your connectors/ })).toHaveCount(0);
   // The catalogue is on the screen: no « New connector » leads to it.
   await expect(page.getByRole('button', { name: 'New connector', exact: true })).toHaveCount(0);
@@ -541,7 +541,7 @@ test('with no connector, and with a read that failed, the screen says which of t
   await expect(rows(page)).toHaveCount(2);
   await expect(page.getByRole('alert')).toHaveCount(0);
   // The control of the count above: once read, the catalogue is there.
-  await expect(tiles(page)).toHaveCount(13);
+  await expect(tiles(page)).toHaveCount(12);
 });
 
 test('a link of the settings leads to the statuses of its site (FRU-368)', async ({ page }) => {

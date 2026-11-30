@@ -32,8 +32,6 @@ export const KINDS = {
   github: { name: msg('GitHub Issues') },
   // FRU-594: what the trigger of a site calls, never where a note goes.
   'claude-routine': { name: msg('Claude Code routine') },
-  // FRU-596: a Cursor Cloud Agent, what the trigger of a site calls too.
-  'cursor-agent': { name: msg('Cursor agent') },
   // FRU-621: the connectors of a plugin, product names, the same in French. Each draws its card from
   // its file of `trackers/`.
   jira: { name: 'Jira' },
@@ -116,18 +114,12 @@ export function routineOf(connector: Pick<Connector, 'label'>): string {
   return connector.label.replace(/^Claude Code routine · /, '');
 }
 
-/** The worker names a Cursor agent after its repository: `Cursor · acme/shop` (FRU-596). */
-export function repositoryOf(connector: Pick<Connector, 'label'>): string {
-  return connector.label.replace(/^Cursor · /, '');
-}
-
 /** How a source is connected, in one line under its name. */
 export function sourceLine(connector: Connector): string {
   if (connector.kind === 'rest') return addressOf(connector);
   // FRU-621: a plugin reads its own label, or the label is the line.
   if (isPluginKind(connector.kind)) return trackerOf(connector.kind)?.sourceLine?.(connector.label) ?? connector.label;
   if (connector.kind === 'claude-routine') return t('Trigger {id}', { id: routineOf(connector) });
-  if (connector.kind === 'cursor-agent') return t('Repository {name}', { name: repositoryOf(connector) });
   if (connector.kind === 'github') return t('Installed on {account}', { account: accountOf(connector) });
   if (OAUTH_LABEL.test(connector.label)) {
     return t('Workspace {name}', { name: connector.label.replace(OAUTH_LABEL, '') });

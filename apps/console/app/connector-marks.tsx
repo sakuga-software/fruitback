@@ -13,13 +13,12 @@ import type { PluginKind } from './trackers/plugin.ts';
  * - Webhook: the `webhook` icon of Lucide 0.5 (`@iconify-json/lucide`, ISC), drawn as lines too.
  * - Claude Code routine (FRU-594): the `terminal` icon of Lucide (ISC), drawn as lines. No logo of a
  *   third party is copied: the name beside it says whose routine it is.
- * - Cursor agent (FRU-596): the `bot` icon of Lucide (ISC), drawn as lines, for the same reason.
  * - A connector of a plugin (FRU-621): the mark of its file in `trackers/`, else `PLUGGED`.
  *
  * The name beside it says the kind, so a mark is `aria-hidden` and takes no focus. It takes the colour
  * of the name: one colour for every mark, so that no logo is louder than the state of its row.
  */
-export type MarkedKind = 'linear' | 'github' | 'rest' | 'claude-routine' | 'cursor-agent' | PluginKind;
+export type MarkedKind = 'linear' | 'github' | 'rest' | 'claude-routine' | PluginKind;
 
 /** The sources that the Connectors screen lists and that do not exist yet: they have a mark too. */
 export type LaterKind = 'jira' | 'gitlab' | 'trello' | 'notion' | 'webhook';
@@ -34,11 +33,6 @@ const MARKS: Readonly<Record<Exclude<MarkedKind, PluginKind> | LaterKind, Drawn>
   },
   github: { box: 16, path: GITHUB_MARK },
   'claude-routine': { box: 24, lines: true, path: 'M4 17l6-6-6-6M12 19h8' },
-  'cursor-agent': {
-    box: 24,
-    lines: true,
-    path: 'M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2',
-  },
   rest: {
     box: 16,
     lines: true,

@@ -55,14 +55,6 @@ const CATALOGUE: readonly Entry[] = [
     // v0.8.0.
     since: '2026-11-26',
   },
-  {
-    kind: 'cursor-agent',
-    name: KINDS['cursor-agent'].name,
-    short: msg('A Cloud Agent of Cursor starts'),
-    group: 'agents',
-    // FRU-596. No `since` yet: it is the day of the release that brings the kind (`connector-news.ts`),
-    // and that release is not cut. It is written then, and the kind is new for 60 days from it.
-  },
 ];
 
 /** The long sentence of a kind that this console connects, for the tooltip of its tile. */
@@ -73,9 +65,6 @@ const DETAILS: Readonly<Partial<Record<LogoKind, string>>> = {
   rest: msg('POST each note to your own endpoint, with an address of one hour for each of its files.'),
   'claude-routine': msg(
     'Starts a routine of your team when the trigger of a site calls it. The routine reads the notes through the MCP server.',
-  ),
-  'cursor-agent': msg(
-    'Starts a Cloud Agent of Cursor on your repository when the trigger of a site calls it. It reads the notes of that call only, with a key that ends after one hour.',
   ),
   trello: msg('A card in the list you choose.'),
   notion: msg('A row in a database.'),
