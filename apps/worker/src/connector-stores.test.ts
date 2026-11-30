@@ -800,6 +800,30 @@ describe('the assignee of a Linear place (FRU-747)', () => {
     assert.equal((await people('')).status, 404);
   });
 
+  it('answers 502 when Linear no longer finds the team of a place, on the list and on save (review of #1030)', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    // A site sends to a team that Linear removed since: its members answer INPUT_ERROR.
+    assert.equal(
+      await acme.accounts.setDestinations(acme.workspace.id, acme.site.id, [
+        { connector: acme.connector, teamId: 'team_gone' },
+      ]),
+      true,
+    );
+
+    const listed = await call(env, 'GET', `${acme.base}/connectors/${acme.connector}/people?place=team_gone`, {
+      token: acme.token,
+    });
+    assert.equal(listed.status, 502, await listed.clone().text());
+    const saved = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+      token: acme.token,
+      body: { place: 'team_gone', places: { team_gone: { assignee: 'user_ana' } } },
+    });
+    assert.equal(saved.status, 502, await saved.clone().text());
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings, DEFAULT_CONNECTOR_SETTINGS);
+  });
+
   it('keeps a member of the team, and refuses a person Linear does not list for it', async () => {
     const env = await envWith();
     linearOf({ lin_api_the_key_of_acme: 'acme' });

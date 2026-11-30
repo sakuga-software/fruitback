@@ -62,8 +62,13 @@ const SEARCH_MAX_PAGES = 10;
 const LIST_MAX_PAGES = 10;
 const NOTES_AT_ONCE = 4;
 
-/** The id of a GitLab user, as `assignee_ids` takes it. */
-const GITLAB_USER_ID = /^[1-9][0-9]{0,18}$/;
+/**
+ * Whether `value` is the id of a GitLab user, as `assignee_ids` takes it: digits that a JSON number
+ * holds exactly. A longer one would reach GitLab as another number (review of #1030).
+ */
+function isGitlabUserId(value: string): boolean {
+  return /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
+}
 
 const createdSchema = z.object({
   id: z.number(),
@@ -270,7 +275,7 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
       const kept = place?.settings.assignee;
       // The id of a GitLab user is a number. Any other value is no person GitLab knows: it is not sent,
       // and the place says so (review of #1030).
-      const assignee = kept !== undefined && GITLAB_USER_ID.test(kept) ? kept : undefined;
+      const assignee = kept !== undefined && isGitlabUserId(kept) ? kept : undefined;
       if (kept !== undefined && assignee === undefined) {
         await place?.refused('assignee', `${kept} is not the id of a GitLab user`);
       }
