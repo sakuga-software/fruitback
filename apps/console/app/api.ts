@@ -696,7 +696,8 @@ async function ask<T>(
       tabAccount = id;
       endSeen = false;
       lastMe = result.data as Me;
-      // FRU-758: the answer of this browser goes to the account when the account holds another one.
+      // FRU-758: the answer of this browser fills an account that holds none (`followConsent`); an answer
+      // the account holds may be newer, and stays.
       followConsent(lastMe.account, saveConsent);
       // FRU-756: PostHog learns who the browser is once signed in, after « Accept » only.
       followAccount(id);
