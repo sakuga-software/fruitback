@@ -61,6 +61,37 @@ describe('a template of the words of an issue (FRU-744)', () => {
   });
 });
 
+describe('the edges of a template (FRU-744, mutation of #1022)', () => {
+  it('takes a template of the length allowed, and not one character more', () => {
+    assert.equal(checkTemplate('x'.repeat(200), 200), undefined);
+    assert.deepEqual(checkTemplate('x'.repeat(201), 200), { problem: 'too-long' });
+  });
+
+  it('finds a fence after a lone carriage return, and only a run of three or more', () => {
+    assert.deepEqual(checkTemplate('Words\r```', 4_000), { problem: 'fence' });
+    assert.deepEqual(checkTemplate('Words\r~~~', 4_000), { problem: 'fence' });
+    for (const template of ['`code` at the start of a line', '~ a tilde', '``two``']) {
+      assert.equal(checkTemplate(template, 4_000), undefined, template);
+    }
+  });
+
+  it('reads the end of a line of any system', () => {
+    assert.equal(renderTemplate('A\r{{component}}\rB', {}), 'A\nB');
+    assert.equal(renderTemplate('A\r\nB', {}), 'A\nB');
+  });
+
+  it('reads a variable with spaces inside its braces, in a line and as the whole line', () => {
+    assert.equal(renderTemplate('{{ note }}', { note: 'x' }), 'x');
+    assert.equal(renderTemplate('A {{ site }}', { site: 's' }), 'A s');
+  });
+
+  it('takes away a line whose values are spaces only, and writes nothing for a variable it does not know', () => {
+    assert.equal(renderTemplate('C · {{component}}\nD', { component: '   ' }), 'D');
+    assert.equal(renderTemplate('Hi {{author}}', {}), '');
+    assert.equal(renderTemplate('{{author}} {{note}}', { note: 'x' }), 'x');
+  });
+});
+
 describe('the title of an issue with a template (FRU-744)', () => {
   it('writes the template on one line, and cuts it at the length of the tool', () => {
     assert.equal(
