@@ -51,9 +51,10 @@ export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSe
   linear: ['replies', 'state', 'assignee', 'template', 'details'],
   github: ['assignee', 'template', 'details'],
   gitlab: ['assignee', 'template', 'details'],
-  jira: ['template', 'details'],
-  clickup: ['template', 'details'],
-  asana: ['template', 'details'],
+  // FRU-748: the assignee of Jira, ClickUp and Asana.
+  jira: ['assignee', 'template', 'details'],
+  clickup: ['assignee', 'template', 'details'],
+  asana: ['assignee', 'template', 'details'],
   slack: ['template', 'details'],
   rest: [],
   'claude-routine': [],

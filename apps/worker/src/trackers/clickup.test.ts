@@ -327,6 +327,64 @@ describe('a note in ClickUp (FRU-625)', () => {
   });
 });
 
+describe('the assignee of a ClickUp list (FRU-748)', () => {
+  const placed = (assignee: string, refusals: [string, string, string][]): ClientPolicy => ({
+    ...POLICY,
+    places: { '124': { assignee } },
+    settingRefused: async (place, setting, cause) => {
+      refusals.push([place, setting, cause]);
+    },
+  });
+
+  it('lists the members of the Workspace of the list, and no member of another Workspace', async () => {
+    const clickup = fakeClickup();
+    // A Workspace the token reaches, listed first, that does not hold the list.
+    clickup.state.teams.unshift({
+      id: '9002',
+      name: 'Other',
+      color: '#000000',
+      avatar: null,
+      members: [{ user: { id: 900, username: 'Outsider', email: 'out@other.test', color: '#000000' } }],
+    });
+
+    assert.deepEqual(await plugin.people?.(accessTo(clickup), '124'), [
+      { id: '183', name: 'Ana Lopez' },
+      { id: '184', name: '184' },
+    ]);
+  });
+
+  it('creates the task assigned to the person of the place', async () => {
+    const clickup = fakeClickup();
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+    await store.create(note(), { teamId: '124' }, placed('183', refusals));
+
+    assert.deepEqual(clickup.state.sentAssignees, [[183]]);
+    assert.equal(clickup.state.tasks.length, 1);
+    assert.deepEqual(refusals, []);
+  });
+
+  it('creates the task unassigned when ClickUp refuses the person or leaves them out, and says why', async () => {
+    const clickup = fakeClickup();
+    clickup.state.dropped.add(185);
+    const refusals: [string, string, string][] = [];
+    const store = plugin.store(accessTo(clickup), { connector: 'con_1' });
+
+    await store.create(note(), { teamId: '124' }, placed('999', refusals));
+    await store.create(note(), { teamId: '124' }, placed('185', refusals));
+    await store.create(note(), { teamId: '124' }, placed('ana', refusals));
+
+    assert.equal(clickup.state.tasks.length, 3, 'no note is lost for a setting');
+    // 999: refused, then the same task without it. 185: taken and left out. « ana »: never sent.
+    assert.deepEqual(clickup.state.sentAssignees, [[999], undefined, [185], undefined]);
+    assert.deepEqual(refusals, [
+      ['124', 'assignee', 'ClickUp responded 400: Assignee not found'],
+      ['124', 'assignee', 'ClickUp did not assign the user 185'],
+      ['124', 'assignee', 'ana is not the id of a ClickUp user'],
+    ]);
+  });
+});
+
 describe('a workspace connects ClickUp (FRU-625)', () => {
   const worldWith = worlds();
 
