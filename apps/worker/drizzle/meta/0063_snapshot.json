@@ -1,5 +1,5 @@
 {
-  "id": "c425d076-1c74-4c71-ac09-4ffb4ebfeda5",
+  "id": "32b1fcdf-14ab-4604-b0d9-ff5f30086388",
   "prevId": "5adbf5f3-25bb-44d3-b0be-78e6ea6d4059",
   "version": "7",
   "dialect": "postgresql",
@@ -3744,12 +3744,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "first_note_at": {
-          "name": "first_note_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
         "visitor_notes_per_hour": {
           "name": "visitor_notes_per_hour",
           "type": "integer",
@@ -3945,6 +3939,74 @@
             "site_id",
             "source",
             "key"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.workspace_former_slugs": {
+      "name": "workspace_former_slugs",
+      "schema": "",
+      "columns": {
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "until": {
+          "name": "until",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "workspace_former_slugs_by_workspace": {
+          "name": "workspace_former_slugs_by_workspace",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "workspace_former_slugs_workspace_id_fkey": {
+          "name": "workspace_former_slugs_workspace_id_fkey",
+          "tableFrom": "workspace_former_slugs",
+          "tableTo": "organization",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "workspace_former_slugs_pkey": {
+          "name": "workspace_former_slugs_pkey",
+          "columns": [
+            "slug"
           ]
         }
       },
@@ -4656,18 +4718,6 @@
         "appearance": {
           "name": "appearance",
           "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "analyticsConsent": {
-          "name": "analyticsConsent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "analyticsConsentAt": {
-          "name": "analyticsConsentAt",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
