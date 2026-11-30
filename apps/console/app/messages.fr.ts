@@ -1389,6 +1389,8 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'The statuses, the members or the labels did not load. The settings stay as they are.':
     'Les statuts, les membres ou les labels n’ont pas été lus. Les réglages restent tels quels.',
   'When a task arrives': 'Quand une tâche arrive',
+  'A label that was removed is taken off the defaults when you save.':
+    'Un label supprimé est retiré des réglages quand vous enregistrez.',
   'New, the default': 'Nouveau, par défaut',
   'A status removed from the site': 'Un statut retiré du site',
   'A person who left the workspace': 'Une personne qui a quitté l’espace',

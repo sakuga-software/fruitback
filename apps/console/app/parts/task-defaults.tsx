@@ -212,6 +212,11 @@ export function TaskDefaultsPanel({
                 options={listed.labels.map((label) => ({ value: label.id, label: label.name }))}
               />
             )}
+            {read.gone.includes('labels') ? (
+              <p className="text-hint text-muted" data-task-defaults-labels-gone>
+                {t('A label that was removed is taken off the defaults when you save.')}
+              </p>
+            ) : null}
           </section>
         )}
         <p className="text-hint text-muted">
@@ -222,7 +227,9 @@ export function TaskDefaultsPanel({
           <Button tone="ghost" onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button disabled={saving || choices === 'loading'} onClick={() => void save()}>
+          {/* Only once the lists are read: a save from a panel that did not load would send what the
+            person never saw (review of #1032). */}
+          <Button disabled={saving || listed === undefined} onClick={() => void save()}>
             {t('Save')}
           </Button>
         </div>

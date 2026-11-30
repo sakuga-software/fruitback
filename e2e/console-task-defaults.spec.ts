@@ -40,10 +40,10 @@ const member = (id: string, name: string, role: string) => ({
   user: { id, email: `${name.toLowerCase()}@acme.dev`, name },
 });
 
-type Worker = { read: Read; saves: unknown[]; failedReads: number };
+type Worker = { read: Read; saves: unknown[]; failedReads: number; failedLabels: boolean };
 
 async function workerWith(page: Page, read: Read, failedReads = 0): Promise<Worker> {
-  const worker: Worker = { read, saves: [], failedReads };
+  const worker: Worker = { read, saves: [], failedReads, failedLabels: false };
   const site = { id: 's1', origin: `https://${SITE}`, visibility: 'members' };
   const answer = (pathname: string, route: Route) => {
     const json = (body: unknown) => route.fulfill({ json: body });
@@ -66,6 +66,8 @@ async function workerWith(page: Page, read: Read, failedReads = 0): Promise<Work
     }
     if (pathname === '/console/workspaces/w1/sites/s1/statuses') return json({ statuses: STATUSES });
     if (pathname === '/console/workspaces/w1/labels') {
+      if (worker.failedLabels) return route.fulfill({ status: 502, json: { error: 'store-unavailable' } });
+
       return json({ labels: [{ id: 'lbl_bug', name: 'Bug', color: '#dc2626' }] });
     }
     if (pathname.endsWith('/list-members')) {
@@ -168,4 +170,25 @@ test('a read of the defaults that failed says so on the row, and Â« Read again Â
   await fruitback(page).getByRole('button', { name: 'Read again the settings of Fruitback' }).click();
   await expect(fruitback(page)).toContainText('1 setting');
   await expect(fruitback(page).getByRole('button', { name: 'Settings of Fruitback', exact: true })).toBeVisible();
+});
+
+test('saves nothing from a panel whose lists did not load, and says a removed label is taken off (FRU-751)', async ({
+  page,
+}) => {
+  const worker = await workerWith(page, { defaults: { labels: ['lbl_gone'] }, gone: ['labels'], tasks: true });
+  worker.failedLabels = true;
+  await page.goto(`${CONSOLE}/w/w1/sites/s1/destinations`);
+  await fruitback(page).getByRole('button', { name: 'Settings of Fruitback', exact: true }).click();
+
+  await expect(drawer(page).locator('[data-task-defaults-failed]')).toBeVisible();
+  await expect(drawer(page).getByRole('button', { name: 'Save' })).toBeDisabled();
+
+  worker.failedLabels = false;
+  await drawer(page).getByRole('button', { name: 'Try again' }).click();
+  await expect(drawer(page).locator('[data-task-defaults-labels-gone]')).toHaveText(
+    'A label that was removed is taken off the defaults when you save.',
+  );
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves).toEqual([{ status: null, assignee: null, priority: null, labels: [] }]);
 });
