@@ -52,6 +52,8 @@ type Worker = {
   invitations: number;
   /** `false`: the worker refuses to make a workspace (FRU-754). */
   creates: boolean;
+  /** `false`: the worker does not answer « Connect » and « Not now » (503). */
+  answers: boolean;
 };
 
 async function workerWith(page: Page, given: Partial<Worker> = {}): Promise<Worker> {
@@ -66,6 +68,7 @@ async function workerWith(page: Page, given: Partial<Worker> = {}): Promise<Work
     bodies: [],
     invitations: 0,
     creates: true,
+    answers: true,
     ...given,
   };
   await page.context().route(`${WORKER_ORIGIN}/**`, (route: Route) => {
@@ -116,6 +119,7 @@ async function workerWith(page: Page, given: Partial<Worker> = {}): Promise<Work
       return json({ error: 'connect-unknown' }, 404);
     }
     if (verb !== undefined) worker.sent.push(`${verb} ${id}`);
+    if (verb !== undefined && !worker.answers) return json({ error: 'unavailable' }, 503);
     if (found.state === 'expired') return json({ error: 'connect-expired' }, 410);
     // As the worker of FRU-238: a request that waits shows its word, its account and the workspaces of
     // the account; an answered one shows its state and its browser, to the account that answered.
@@ -444,6 +448,21 @@ test.describe('Connect this browser (FRU-240)', () => {
     await connect(page).click();
     await expect(page.locator('main h1')).toHaveText('Chrome is connected');
     expect(worker.sent).toEqual(['create Acme', 'create Acme', 'approve r1']);
+  });
+
+  test('a workspace made before an answer that failed is the one the next press names (FRU-754)', async ({ page }) => {
+    const worker = await workerWith(page, { workspaces: [], answers: false });
+    await open(page);
+    await connect(page).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    expect(worker.sent).toEqual(['create Acme', 'approve r1']);
+
+    // The second press makes nothing more, and names the workspace that the first press made.
+    worker.answers = true;
+    await connect(page).click();
+    await expect(page.locator('main h1')).toHaveText('Chrome is connected');
+    expect(worker.sent).toEqual(['create Acme', 'approve r1', 'approve r1']);
+    await expect(page.getByRole('status')).toHaveText('Open the popup on any site of Acme. You can close this tab.');
   });
 
   for (const role of ['owner', 'admin', 'member', 'guest'] as Role[]) {

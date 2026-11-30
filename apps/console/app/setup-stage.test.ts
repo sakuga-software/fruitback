@@ -382,11 +382,20 @@ describe('the first workspace of a browser connected from the extension (FRU-754
     assert.ok(asked.includes('create Acme'));
   });
 
-  it('makes none for an account that has one', async () => {
+  it('makes none for an account that has one, and gives that one back', async () => {
     const { calls, asked } = fake({ workspaces: [member] });
 
-    assert.equal(await connectWorkspace(calls, account), undefined);
+    assert.deepEqual(await connectWorkspace(calls, account), { workspace: member });
     assert.deepEqual(asked, ['me']);
+  });
+
+  it('gives back the workspace that a press before made, when its answer failed (Kentō #6e58fc)', async () => {
+    const { calls, asked } = fake({});
+    const made = await connectWorkspace(calls, account);
+    const again = await connectWorkspace(calls, account);
+
+    assert.deepEqual(again, made);
+    assert.equal(asked.filter((each) => each.startsWith('create')).length, 1);
   });
 
   it('makes none for somebody an invitation waits for, nor while the invitations cannot be read', async () => {
