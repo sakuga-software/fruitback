@@ -53,8 +53,48 @@ const DETAILS: Record<DetailLine, { label: string; detail: string }> = {
   reporter: { label: msg('Reported by'), detail: msg('Who wrote the note') },
 };
 
-/** A state of a team of Linear, as `GET …/connectors/<id>/states` answers it (FRU-745). */
+/**
+ * A state a note can arrive in, as `GET …/connectors/<id>/states` answers it: a state of a team of
+ * Linear (FRU-745), a status of a Jira project or of a ClickUp list, a section of an Asana project
+ * (FRU-746). `teamId` is the team, or the place of a plugin.
+ */
 type TeamState = { id: string; name: string; teamId: string; stage: Stage };
+
+/** The words of the status of arrival at each tool that takes one: Asana ranks a task in a section. */
+type ArrivalWords = { label: string; removed: string; unknown: string; failed: string; hint?: string };
+const STATUSES_FAILED = msg('The statuses of {tool} did not load. The status of arrival stays as it is.');
+const ARRIVAL: Partial<Record<Connector['kind'], ArrivalWords>> = {
+  linear: {
+    label: msg('Status of arrival'),
+    removed: msg('A status removed from the team'),
+    unknown: msg('This status is no longer in the team. Choose another, then save.'),
+    failed: STATUSES_FAILED,
+  },
+  jira: {
+    label: msg('Status of arrival'),
+    removed: msg('A status removed from the project'),
+    unknown: msg('This status is no longer in the project. Choose another, then save.'),
+    failed: STATUSES_FAILED,
+    hint: msg(
+      'Jira opens an issue in the first status of its workflow, then moves it to this one. A status that no transition leads to leaves it where it opens.',
+    ),
+  },
+  clickup: {
+    label: msg('Status of arrival'),
+    removed: msg('A status removed from the list'),
+    unknown: msg('This status is no longer in the list. Choose another, then save.'),
+    failed: STATUSES_FAILED,
+  },
+  asana: {
+    label: msg('Section of arrival'),
+    removed: msg('A section removed from the project'),
+    unknown: msg('This section is no longer in the project. Choose another, then save.'),
+    failed: msg('The sections of {tool} did not load. The section of arrival stays as it is.'),
+  },
+};
+
+/** The tools where an issue opens with no status to choose: the panel says it in one line (frame C). */
+const NO_ARRIVAL: readonly Connector['kind'][] = ['github', 'gitlab'];
 
 /** A person of a place, as `GET …/connectors/<id>/people` answers it (FRU-747). */
 type Person = { id: string; name: string; detail?: string };
@@ -157,6 +197,7 @@ export function DestinationSettings({
   /** How many times the states were asked: « Try again » asks once more (FRU-745, a finding of the review). */
   const [reads, setReads] = useState(0);
   const takesState = takes.includes('state');
+  const arrival = ARRIVAL[connector.kind] ?? (ARRIVAL.linear as ArrivalWords);
   // FRU-747: the assignee, and the people of the place, read from the tracker when the panel opens.
   const takesAssignee = takes.includes('assignee');
   const [assignee, setAssignee] = useState(own.assignee ?? '');
@@ -181,7 +222,11 @@ export function DestinationSettings({
     if (!takesState) return;
     let current = true;
     setStates('loading');
-    void call<{ states: TeamState[] }>('GET', `${base}/connectors/${connector.id}/states`).then((answer) => {
+    // A plugin reads the states of this place only (FRU-746); Linear reads the teams the sites send to.
+    void call<{ states: TeamState[] }>(
+      'GET',
+      `${base}/connectors/${connector.id}/states?place=${encodeURIComponent(key)}`,
+    ).then((answer) => {
       if (!current) return;
       setStates(answer.ok ? answer.data.states.filter((each) => each.teamId === place.teamId) : 'failed');
     });
@@ -189,7 +234,7 @@ export function DestinationSettings({
     return () => {
       current = false;
     };
-  }, [takesState, base, connector.id, place.teamId, reads]);
+  }, [takesState, base, connector.id, key, place.teamId, reads]);
   const details = Object.fromEntries(DETAIL_LINES.map((line) => [line, boxes.includes(line)])) as Record<
     DetailLine,
     boolean
@@ -296,7 +341,12 @@ export function DestinationSettings({
       return;
     }
     setProblem(
-      writeProblemOf(saved, PLACE_REFUSED[saved.error ?? ''] ?? msg('These settings did not change. Try again.')),
+      writeProblemOf(
+        saved,
+        saved.error === 'unknown-state'
+          ? arrival.unknown
+          : (PLACE_REFUSED[saved.error ?? ''] ?? msg('These settings did not change. Try again.')),
+      ),
     );
   }
 
@@ -306,7 +356,7 @@ export function DestinationSettings({
     if (states === 'failed') {
       return (
         <div className="flex flex-col items-start gap-[8px]" data-states-failed>
-          <Problem>{t('The statuses of {tool} did not load. The status of arrival stays as it is.', { tool })}</Problem>
+          <Problem>{t(arrival.failed, { tool })}</Problem>
           <Button tone="outline" onClick={() => setReads((count) => count + 1)}>
             {t('Try again')}
           </Button>
@@ -315,26 +365,29 @@ export function DestinationSettings({
     }
 
     return (
-      <Choice
-        label={t('Status of arrival')}
-        value={state}
-        onChange={setState}
-        disabled={states === 'loading'}
-        options={[
-          { value: '', label: t('The default of {tool}', { tool }) },
-          ...(Array.isArray(states) ? states : []).map((each) => ({
-            value: each.id,
-            label: `${each.name} → ${t(STAGE_NAMES[each.stage])}`,
-          })),
-          // The state kept and removed from the team since: said, to be changed.
-          ...(Array.isArray(states) && state !== '' && !states.some((each) => each.id === state)
-            ? [{ value: state, label: t('A status removed from the team') }]
-            : []),
-        ]}
-        hint={t(
-          'A status of another stage moves the note at once: a note that arrives in « Todo » is « To do », and leaves the new notes.',
-        )}
-      />
+      <>
+        <Choice
+          label={t(arrival.label)}
+          value={state}
+          onChange={setState}
+          disabled={states === 'loading'}
+          options={[
+            { value: '', label: t('The default of {tool}', { tool }) },
+            ...(Array.isArray(states) ? states : []).map((each) => ({
+              value: each.id,
+              label: `${each.name} → ${t(STAGE_NAMES[each.stage])}`,
+            })),
+            // The state kept and removed from the team since: said, to be changed.
+            ...(Array.isArray(states) && state !== '' && !states.some((each) => each.id === state)
+              ? [{ value: state, label: t(arrival.removed) }]
+              : []),
+          ]}
+          hint={t(
+            'A status of another stage moves the note at once: a note that arrives in « Todo » is « To do », and leaves the new notes.',
+          )}
+        />
+        {arrival.hint === undefined ? null : <p className="text-hint text-muted">{t(arrival.hint)}</p>}
+      </>
     );
   }
 
@@ -383,7 +436,15 @@ export function DestinationSettings({
           <div data-setting-refused={refusal.setting}>
             <Problem>
               <strong className="block">
-                {t('{tool} refused {setting}', { tool, setting: t(REFUSED_SETTING[refusal.setting]) })}
+                {t('{tool} refused {setting}', {
+                  tool,
+                  // Asana ranks a task in a section: what it refused is the section of arrival (FRU-746).
+                  setting: t(
+                    refusal.setting === 'state' && connector.kind === 'asana'
+                      ? msg('the section of arrival')
+                      : REFUSED_SETTING[refusal.setting],
+                  ),
+                })}
               </strong>
               {refusal.cause}
               {/* The words of the tracker end with no stop, as Linear writes them: the sentence after needs one. */}
@@ -407,10 +468,15 @@ export function DestinationSettings({
             )}
           </p>
         </Callout>
-        {takesState || takesAssignee ? (
+        {takesState || takesAssignee || NO_ARRIVAL.includes(connector.kind) ? (
           <section className="flex flex-col gap-[8px]" data-settings-state>
             <h3 className="text-small leading-auto font-semibold">{t('When an issue arrives')}</h3>
             {stateField()}
+            {NO_ARRIVAL.includes(connector.kind) ? (
+              <p className="text-hint text-muted" data-settings-no-state>
+                {t('{tool} has no status to arrive in: an issue opens. The stage follows its state.', { tool })}
+              </p>
+            ) : null}
             {assigneeField()}
           </section>
         ) : null}

@@ -47,14 +47,16 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
  */
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
   // FRU-744: the template and the details, for every tool that takes a description or a message.
-  // FRU-745: the status of arrival of a Linear place. FRU-747: the assignee of Linear, GitHub and GitLab.
+  // FRU-745: the status of arrival of a Linear place. FRU-746: of a Jira project (a transition after
+  // the create), a ClickUp list (a status) and an Asana project (a section). FRU-747: the assignee of
+  // Linear, GitHub and GitLab.
   linear: ['replies', 'state', 'assignee', 'template', 'details'],
   github: ['assignee', 'template', 'details'],
   gitlab: ['assignee', 'template', 'details'],
   // FRU-748: the assignee of Jira, ClickUp and Asana.
-  jira: ['assignee', 'template', 'details'],
-  clickup: ['assignee', 'template', 'details'],
-  asana: ['assignee', 'template', 'details'],
+  jira: ['state', 'assignee', 'template', 'details'],
+  clickup: ['state', 'assignee', 'template', 'details'],
+  asana: ['state', 'assignee', 'template', 'details'],
   slack: ['template', 'details'],
   rest: [],
   'claude-routine': [],
