@@ -10,6 +10,7 @@
   "composer-autosave.spec.ts": 22.8,
   "composer.spec.ts": 25.4,
   "config.spec.ts": 11.6,
+  "connect-first-workspace.spec.ts": 18,
   "console-account.spec.ts": 102.3,
   "console-admin-lists.spec.ts": 121.7,
   "console-admin-notes.spec.ts": 12.4,
