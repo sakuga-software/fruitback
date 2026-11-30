@@ -593,9 +593,13 @@ const SETTINGS = 'workspace settings';
 /**
  * The classes of an entry of the bar (FRU-684): 28 px, 8 px in, the icon 16 px and 8 px from the
  * words. Under the pointer an entry takes `hover`, a step lighter than the entry on screen.
+ *
+ * The line is as high as the font (`leading-auto`), not as the size of the font: the words clip at
+ * their box (`truncate`), and a lower line cut the « g » of « Settings » (FRU-742). The entry has a
+ * fixed height and centres its words, so they stay where they were.
  */
 const ENTRY =
-  'flex h-control-md min-w-0 items-center gap-[8px] rounded-control px-[8px] text-label leading-none whitespace-nowrap';
+  'flex h-control-md min-w-0 items-center gap-[8px] rounded-control px-[8px] text-label leading-auto whitespace-nowrap';
 /** An entry at rest. */
 const ENTRY_REST = 'font-medium text-ink-soft hover:bg-hover hover:text-ink';
 /** The entry on screen: the tint, and its words in ink and 600. */
@@ -605,9 +609,9 @@ const ENTRY_ICON = 'inline-flex flex-none text-muted';
 /** A count at the right of an entry. */
 const COUNT = 'ms-auto flex-none text-hint leading-none font-medium text-muted tabular-nums';
 
-/** The classes of the box at the top of the bar: what the bar is of. */
+/** The classes of the box at the top of the bar: what the bar is of. Its line is as high as the font, as an entry's. */
 export const RAIL_HEAD =
-  'flex h-control-lg min-w-0 flex-1 items-center gap-[8px] rounded-control px-[6px] text-left text-label leading-none font-semibold text-ink hover:bg-hover';
+  'flex h-control-lg min-w-0 flex-1 items-center gap-[8px] rounded-control px-[6px] text-left text-label leading-auto font-semibold text-ink hover:bg-hover';
 
 /**
  * The bar of the mockup (FRU-684, option A), for a workspace or for the instance (FRU-262): what it
@@ -1053,10 +1057,10 @@ function PersonMenu({ account, accountPage }: { account: Account; accountPage?: 
         >
           {name.charAt(0).toUpperCase()}
         </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-[2px]">
-          <span className="truncate text-label leading-[1.1] font-semibold text-ink">{name}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-label leading-auto font-semibold text-ink">{name}</span>
           {name === account.email ? null : (
-            <span className="truncate text-hint leading-[1.1] text-muted">{account.email}</span>
+            <span className="truncate text-hint leading-auto text-muted">{account.email}</span>
           )}
         </span>
         <span className="inline-flex flex-none text-muted">

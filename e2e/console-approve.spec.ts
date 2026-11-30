@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { type Page, type Route, expect, test } from '@playwright/test';
-import { ACME, type Role, stubWorker } from './console-workspace.ts';
+import { ACME, type Role, box, sideScroll, stubWorker, styles } from './console-workspace.ts';
 
 /**
  * The queue « To approve » of a workspace (FRU-704): the notes of visitors that wait for a member on
@@ -99,6 +99,62 @@ test('a member finds the notes to approve from the bar, approves one and rejects
   await expect(page.locator('[data-approve-empty]')).toHaveText('No note waits for approval.');
   expect(worker.posted).toEqual(['approve n1', 'reject n2']);
 });
+
+/**
+ * FRU-759: the screen has the head of Sites, Members and Connectors. It kept the large title of the
+ * console of before: 20 px, 40 px under the top and 48 px in. The head of Sites is measured in the same
+ * browser, so the two screens cannot drift apart; the content starts 24 px under the head, 20 px from
+ * each edge, as on Connectors (FRU-738).
+ */
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`the head and the spaces are the ones of Sites, at ${width} px (FRU-759)`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await workerWith(page);
+    const room = page.locator('main');
+    const head = room.locator('header').first();
+    /** Where the head and its title are, from the room of the screen, and their type. */
+    const headOf = async () => {
+      const frame = await box(room);
+      const drawn = await box(head);
+      const title = await box(head.locator('h1'));
+
+      return {
+        head: [drawn.x - frame.x, drawn.y - frame.y, drawn.width - frame.width, drawn.height],
+        title: [title.x - frame.x, title.y - frame.y],
+        ...(await styles(head.locator('h1'), ['font-size', 'font-weight', 'line-height'])),
+        ...(await styles(head, ['border-bottom-width', 'padding-left', 'padding-right'])),
+      };
+    };
+
+    await page.goto(`${CONSOLE}/w/w1/sites`);
+    await expect(head.locator('h1')).toHaveText('Sites');
+    const sites = await headOf();
+    // The control: the head of Sites is the one of the mockup of FRU-688.
+    expect(sites).toMatchObject({ head: [0, 0, 0, 48], 'font-size': '14px', 'padding-left': '20px' });
+
+    await page.goto(`${CONSOLE}/w/w1/approve`);
+    await expect(head.locator('h1')).toHaveText('To approve');
+    expect(await headOf()).toEqual(sites);
+    // No sentence under the title, as on Sites, Members and Connectors.
+    await expect(page.getByText('Notes from visitors on the sites that hold them.')).toHaveCount(0);
+
+    // The content: 24 px under the head, 20 px from each edge of the room.
+    await expect(rows(page)).toHaveCount(2);
+    const frame = await box(room);
+    const first = await box(rows(page).first());
+    expect.soft(first.y - frame.y, 'the first note, under the head').toBe(48 + 24);
+    expect.soft(first.x - frame.x, 'the first note, from the left edge').toBe(20);
+    expect.soft(frame.x + frame.width - (first.x + first.width), 'the first note, from the right edge').toBe(20);
+    // A message above the notes takes their place: 24 px under the head, 20 px in.
+    await page.getByRole('button', { name: 'Approve the note of Camille' }).click();
+    const said = await box(page.getByRole('status'));
+    expect.soft([said.x - frame.x, said.y - frame.y], 'the message of the approval').toEqual([20, 48 + 24]);
+    expect(await sideScroll(page)).toBe(0);
+  });
+}
 
 test('a late read of the bar does not set an older count of « To approve » again (FRU-733)', async ({ page }) => {
   let release = () => {};
