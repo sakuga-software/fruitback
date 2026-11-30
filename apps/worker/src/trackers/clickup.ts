@@ -12,7 +12,7 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
-import { atPlace } from '../destination-settings.ts';
+import { createWithSettings, placeDefaultsOf } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import { type FilesAnswer, type NoteStore, StoreError, type TrackerState } from '../store.ts';
 import {
@@ -299,8 +299,8 @@ function createClickupStore(
       if (list.space === undefined) throw new StoreError('ClickUp said no space of this list');
       await ensureTags(access, list.space.id, tags);
       // FRU-746: the status of arrival, by its name, as the list has it now.
-      const place = atPlace(client, policy);
-      const wanted = place.settings.state;
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const wanted = place?.settings.state;
       const status =
         wanted === undefined ? undefined : (list.statuses ?? []).find((each) => statusKey(each.status) === wanted);
       const post = async (named: string | undefined) =>
@@ -322,24 +322,22 @@ function createClickupStore(
           },
           { list: true },
         );
-      let answer: unknown;
-      let refusal: string | undefined;
-      if (status === undefined) {
-        answer = await post(undefined);
-        // A status removed from the list since it was chosen: the task opens in the first one.
-        if (wanted !== undefined) refusal = 'This status is no longer in the list';
-      } else {
-        try {
-          answer = await post(status.status);
-        } catch (error) {
-          // ClickUp refused the task with the status: the same task without it tells the status from
-          // the list. It is created: the status was refused. It is refused too: the list is.
-          if (!(error instanceof ClickupAnswered) || error.status !== 400) throw error;
-          answer = await post(undefined);
-          refusal = error.said === undefined ? error.message : `${error.message}: ${error.said}`;
-        }
+      // ClickUp refused the task with the status: the same task without it tells the status from the
+      // list. It is created: the status was refused. It is refused too: the list is.
+      const answer = await createWithSettings(
+        status === undefined ? [] : ['state'],
+        (kept) => post(kept.includes('state') ? status?.status : undefined),
+        (error) => error instanceof ClickupAnswered && error.status === 400,
+        place?.refused,
+        (error) =>
+          error instanceof ClickupAnswered && error.said !== undefined
+            ? `${error.message}: ${error.said}`
+            : String(error instanceof Error ? error.message : error),
+      );
+      // A status removed from the list since it was chosen: the task opened in the first one.
+      if (wanted !== undefined && status === undefined) {
+        await place?.refused('state', 'This status is no longer in the list');
       }
-      if (refusal !== undefined) await place.refused('state', refusal);
       const created = z.object({ id: z.string(), url: z.string().optional() }).safeParse(answer);
       if (!created.success) throw new StoreError('ClickUp returned no task');
       const issue = {

@@ -11,7 +11,7 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
-import { type PlaceSetting, atPlace } from '../destination-settings.ts';
+import { type PlaceDefaults, placeDefaultsOf } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import type { FilesAnswer } from '../store.ts';
 import { type NoteStore, StoreError, type TrackerState } from '../store.ts';
@@ -330,7 +330,7 @@ async function moveTo(
   site: Site,
   key: string,
   status: string,
-  refused: (setting: PlaceSetting, cause: string) => Promise<void>,
+  refused: PlaceDefaults['refused'],
 ): Promise<void> {
   try {
     const read = movesSchema.safeParse(
@@ -399,8 +399,8 @@ function createJiraStore(
         }),
       );
       if (!created.success) throw new StoreError('Jira returned no issue');
-      const place = atPlace(client, policy);
-      if (place.settings.state !== undefined) {
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      if (place?.settings.state !== undefined) {
         await moveTo(access, site, created.data.key, place.settings.state, place.refused);
       }
       const issue = {

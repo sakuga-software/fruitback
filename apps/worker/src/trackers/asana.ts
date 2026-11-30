@@ -12,7 +12,7 @@ import {
 } from '@fruitback/shared';
 import { z } from 'zod';
 import type { ClientConfig } from '../clients.ts';
-import { atPlace } from '../destination-settings.ts';
+import { createWithSettings, placeDefaultsOf } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import { type FilesAnswer, type NoteStore, StoreError, type TrackerState } from '../store.ts';
 import {
@@ -306,7 +306,7 @@ function createAsanaStore(
       const project = await projectOf(access, client?.teamId);
       const tag = await tagOf(access, project.workspace.gid, pageTag(project.gid, note.page.url, note.client?.id));
       // FRU-746: the section of arrival. A task that names a section joins the project through it.
-      const place = atPlace(client, policy);
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
       const post = async (section: string | undefined) =>
         asana(
           access,
@@ -331,20 +331,19 @@ function createAsanaStore(
           // With a section, a `404` may be the section's: the task without it tells them apart.
           { project: section === undefined },
         );
-      let answer: unknown;
-      const section = place.settings.state;
-      if (section === undefined) answer = await post(undefined);
-      else {
-        try {
-          answer = await post(section);
-        } catch (error) {
-          // Asana refused the task with the section: the same task without it tells the section from
-          // the project. It is created: the section was refused. It is refused too: the project is.
-          if (!(error instanceof AsanaAnswered) || (error.status !== 400 && error.status !== 404)) throw error;
-          answer = await post(undefined);
-          await place.refused('state', error.said === undefined ? error.message : `${error.message}: ${error.said}`);
-        }
-      }
+      const section = place?.settings.state;
+      // Asana refused the task with the section: the same task without it tells the section from the
+      // project. It is created: the section was refused. It is refused too: the project is.
+      const answer = await createWithSettings(
+        section === undefined ? [] : ['state'],
+        (kept) => post(kept.includes('state') ? section : undefined),
+        (error) => error instanceof AsanaAnswered && (error.status === 400 || error.status === 404),
+        place?.refused,
+        (error) =>
+          error instanceof AsanaAnswered && error.said !== undefined
+            ? `${error.message}: ${error.said}`
+            : String(error instanceof Error ? error.message : error),
+      );
       const created = z
         .object({ data: z.object({ gid: z.string(), permalink_url: z.string().optional() }) })
         .safeParse(answer);
