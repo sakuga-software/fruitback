@@ -84,7 +84,7 @@ export function WhereNotesGo({
   const [places, setPlacesNow] = useState<readonly Destination[]>(() => placesOf(site));
   const [options, setOptions] = useState<{ connector: string; kind: 'linear' | 'github'; list: Option[] }>();
   const [busy, setBusy] = useState(false);
-  // A choice written here answers the way back: the list it asked for does not open again (Kentō #9f91c1).
+  // A choice written here answers the way back: the list it asked for does not open again (Kentō, finding 9f91c1).
   const [answered, setAnswered] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(() =>
     returned === undefined || returned.word === 'connected'
