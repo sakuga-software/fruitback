@@ -139,7 +139,7 @@ export function DestinationSettings({
   const own = connector.settings.places?.[key] ?? {};
   const [state, setState] = useState(own.state ?? '');
   const [states, setStates] = useState<TeamState[] | 'loading' | 'failed'>('loading');
-  /** How many times the states were asked: « Try again » asks once more (review of #1023). */
+  /** How many times the states were asked: « Try again » asks once more (FRU-745, a finding of the review). */
   const [reads, setReads] = useState(0);
   const takesState = takes.includes('state');
   useEffect(() => {
