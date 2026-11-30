@@ -16,6 +16,8 @@ const SITE = 'staging.acme.dev';
 
 type Settings = {
   showComments: boolean;
+  template?: { title?: string; description?: string };
+  details?: Record<string, boolean>;
   stages: Record<string, string>;
   refused?: Record<string, { setting: string; cause: string; since: string; count: number }>;
 };
@@ -41,7 +43,17 @@ type Worker = {
   failNext: boolean;
 };
 
-async function workerWith(page: Page, linear: Settings = DEFAULTS): Promise<Worker> {
+/**
+ * What each kind lists in `capabilities`. FRU-744: the template and the details join Linear and Slack;
+ * a Slack absent here is a worker of before FRU-743, which lists none.
+ */
+type Takes = { linear: string[]; slack?: string[] };
+
+async function workerWith(
+  page: Page,
+  linear: Settings = DEFAULTS,
+  takes: Takes = { linear: ['replies'] },
+): Promise<Worker> {
   const worker: Worker = { linear, saves: [], failNext: false };
   const connectors = () => [
     {
@@ -50,7 +62,7 @@ async function workerWith(page: Page, linear: Settings = DEFAULTS): Promise<Work
       label: 'Linear · Ana',
       createdAt: '2026-10-01T10:00:00.000Z',
       settings: worker.linear,
-      capabilities: ['replies'],
+      capabilities: takes.linear,
     },
     {
       id: 'g1',
@@ -61,7 +73,14 @@ async function workerWith(page: Page, linear: Settings = DEFAULTS): Promise<Work
       capabilities: [],
     },
     // A worker of before FRU-743 lists no capabilities: its places have no panel.
-    { id: 's2', kind: 'slack', label: 'Slack · Acme', createdAt: '2026-10-21T10:00:00.000Z', settings: DEFAULTS },
+    {
+      id: 's2',
+      kind: 'slack',
+      label: 'Slack · Acme',
+      createdAt: '2026-10-21T10:00:00.000Z',
+      settings: DEFAULTS,
+      ...(takes.slack === undefined ? {} : { capabilities: takes.slack }),
+    },
   ];
   const site = () => ({
     id: 's1',
@@ -80,16 +99,24 @@ async function workerWith(page: Page, linear: Settings = DEFAULTS): Promise<Work
 
       return route.fulfill({ status: 502, json: { error: 'store-unavailable' } });
     }
-    const body = route.request().postDataJSON() as { place?: string; showComments?: boolean };
-    const { refused, ...kept } = worker.linear;
+    const body = route.request().postDataJSON() as Partial<Settings> & {
+      place?: string;
+      template?: Settings['template'] | null;
+      details?: Settings['details'] | null;
+    };
+    const { refused, template, details, ...kept } = worker.linear;
     const left = Object.fromEntries(Object.entries(refused ?? {}).filter(([key]) => key !== body.place));
+    const nextTemplate = body.template === undefined ? template : (body.template ?? undefined);
+    const nextDetails = body.details === undefined ? details : (body.details ?? undefined);
     worker.linear = {
       ...kept,
       ...(body.showComments === undefined ? {} : { showComments: body.showComments }),
+      ...(nextTemplate === undefined ? {} : { template: nextTemplate }),
+      ...(nextDetails === undefined ? {} : { details: nextDetails }),
       ...(Object.keys(left).length === 0 ? {} : { refused: left }),
     };
 
-    return route.fulfill({ json: { settings: worker.linear, capabilities: ['replies'] } });
+    return route.fulfill({ json: { settings: worker.linear, capabilities: takes.linear } });
   };
   // Not `async`: what this does not answer must be `undefined`, so the stub of the workspace answers it.
   const answer = (pathname: string, route: Route) => {
@@ -219,4 +246,68 @@ test('the panel of a connector links each of its places to its settings (FRU-743
   await expect(page).toHaveURL(/\/w\/w1\/sites\/s1\/destinations\?settings=c1&place=t1$/);
   await expect(drawer(page)).toBeVisible();
   await expect(drawer(page).locator('[data-setting-refused="state"]')).toBeVisible();
+});
+
+test('an owner writes the template of the title and the description, sees the preview, and ticks the details (FRU-744)', async ({
+  page,
+}) => {
+  const worker = await workerWith(page, DEFAULTS, {
+    linear: ['replies', 'template', 'details'],
+    slack: ['template', 'details'],
+  });
+  await openDestinations(page);
+
+  // Slack takes the template and the details: its place has a panel, with no replies to show.
+  await row(page, 'Slack · #qa-shop').getByRole('button', { name: 'Settings of Slack · #qa-shop' }).click();
+  const slack = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('heading', { name: 'Slack · #qa-shop', exact: true }) });
+  await expect(slack.locator('[data-settings-template]')).toBeVisible();
+  await expect(slack.locator('[data-settings-details]')).toBeVisible();
+  await expect(slack.getByText('Show Linear comments as replies')).toHaveCount(0);
+  await slack.getByRole('button', { name: 'Cancel' }).click();
+
+  await row(page, 'Linear · Web').getByRole('button', { name: 'Settings of Linear · Web' }).click();
+  const preview = drawer(page).locator('[data-preview]');
+  // Empty fields: the issue of today, with its lines.
+  await expect(drawer(page).locator('[data-preview-title]')).toHaveText(
+    'The price wraps under the button on a narrow window.',
+  );
+  await expect(preview).toContainText('Component · CartTotal — src/cart/total.tsx:18');
+
+  await drawer(page).getByRole('textbox', { name: 'Title' }).fill('[{{site}}] {{note.first_line}}');
+  await expect(drawer(page).locator('[data-preview-title]')).toHaveText(
+    '[https://shop.acme.dev] The price wraps under the button on a narrow window.',
+  );
+  await drawer(page)
+    .getByRole('textbox', { name: 'Description' })
+    .fill('{{note}}\n\nComponent · {{component}}\nBy {{author}}');
+
+  // A variable the list does not have is refused with its name, and nothing is sent.
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page).locator('[data-template-problem]')).toHaveText('« {{author}} » is not a variable.');
+  expect(worker.saves).toEqual([]);
+
+  await drawer(page)
+    .getByRole('textbox', { name: 'Description' })
+    .fill('{{note}}\n\nComponent · {{component}}\nBy {{reporter}}');
+  await expect(preview).toContainText('Component · CartTotal');
+  await expect(preview).toContainText('By Ana (verified)');
+  // An unticked box empties its variable, and the line goes from the preview.
+  await drawer(page).getByText('Component', { exact: true }).click();
+  await expect(preview).not.toContainText('Component ·');
+
+  await drawer(page).getByRole('button', { name: 'Save' }).click();
+  await expect(drawer(page)).toBeHidden();
+  expect(worker.saves).toEqual([
+    {
+      place: 't1',
+      template: {
+        title: '[{{site}}] {{note.first_line}}',
+        description: '{{note}}\n\nComponent · {{component}}\nBy {{reporter}}',
+      },
+      details: { element: true, component: false, viewport: true, browser: false, reporter: true },
+    },
+  ]);
+  await expect(row(page, 'Linear · Web')).toContainText('2 settings');
 });

@@ -1,6 +1,7 @@
 export * from './note.ts';
 export * from './issue.ts';
 export * from './markdown-description.ts';
+export * from './issue-text.ts';
 export * from './attachments.ts';
 export * from './contrast.ts';
 export * from './feedback-text.ts';

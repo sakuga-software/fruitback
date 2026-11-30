@@ -320,8 +320,8 @@ function createJiraStore(
             fields: {
               project: { id: project },
               issuetype: { id: issueType },
-              summary: buildIssueTitle(note, { maxLength: 250 }),
-              description: buildAdfDescription(note, policy.locale),
+              summary: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
+              description: buildAdfDescription(note, policy.locale, policy.issueText),
               labels,
             },
           }),

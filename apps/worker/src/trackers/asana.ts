@@ -290,8 +290,9 @@ function createAsanaStore(
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               data: {
-                name: buildIssueTitle(note, { maxLength: 250 }),
+                name: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
                 notes: buildIssueDescription(note, {
+                  ...policy.issueText,
                   ...(policy.locale === undefined ? {} : { locale: policy.locale }),
                 }),
                 projects: [project.gid],

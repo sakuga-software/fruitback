@@ -1394,6 +1394,30 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'the labels': 'les labels',
   'the priority': 'la priorité',
   'the milestone': 'le jalon',
+  // FRU-744: the template and the details of a place, in the words of `design/destination-settings/`.
+  'The selector and the tag': 'Le sélecteur et la balise',
+  'The component and its file, when the build gives them': 'Le composant et son fichier, quand le build les donne',
+  Viewport: 'Fenêtre',
+  'The size of the window': 'La taille de la fenêtre',
+  'Only when the site sends it (includeEnv)': 'Seulement quand le site l’envoie (includeEnv)',
+  'Reported by': 'Signalé par',
+  'Who wrote the note': 'Qui a écrit la note',
+  '« {variable} » is not a variable.': '« {variable} » n’est pas une variable.',
+  'A line cannot open a block of code: the block of the note comes after.':
+    'Une ligne ne peut pas ouvrir un bloc de code : le bloc de la note vient après.',
+  'Title and description': 'Titre et description',
+  Description: 'Description',
+  'Variables: {variables}. An empty variable writes nothing, and a line left empty goes. Empty fields: the issue of today.':
+    'Variables : {variables}. Une variable vide n’écrit rien, et une ligne restée vide disparaît. Champs vides : le ticket d’aujourd’hui.',
+  'Preview, with a note of example': 'Aperçu, avec une note d’exemple',
+  'Then the block of the note, always: Fruitback reads the note back from it.':
+    'Puis le bloc de la note, toujours : Fruitback y relit la note.',
+  Details: 'Détails',
+  'Technical details in the description': 'Détails techniques dans la description',
+  'An unticked box removes its line from the text your team reads. The block of the note keeps every field.':
+    'Une case décochée retire sa ligne du texte que lit votre équipe. Le bloc de la note garde tous les champs.',
+  'With a template, an unticked box empties its variable. The block of the note keeps every field.':
+    'Avec un modèle, une case décochée vide sa variable. Le bloc de la note garde tous les champs.',
   'Add a destination': 'Ajouter une destination',
   '(opens in a new tab)': '(s’ouvre dans un nouvel onglet)',
   'The connectors of this workspace did not load.': 'Les connecteurs de cet espace de travail ne se sont pas chargés.',

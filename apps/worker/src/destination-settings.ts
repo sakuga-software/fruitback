@@ -1,4 +1,13 @@
-import { NOTE_STAGES, type NoteStage } from '@fruitback/shared';
+import {
+  DETAIL_LINES,
+  type DetailLine,
+  type IssueText,
+  MAX_TEMPLATE_DESCRIPTION,
+  MAX_TEMPLATE_TITLE,
+  NOTE_STAGES,
+  type NoteStage,
+  checkTemplate,
+} from '@fruitback/shared';
 import type { ConnectorKind } from './accounts.ts';
 import { isOneOf } from './one-of.ts';
 
@@ -37,20 +46,29 @@ export type DestinationSetting = (typeof DESTINATION_SETTINGS)[number];
  * every other one on save.
  */
 export const CAPABILITIES: Readonly<Record<ConnectorKind, readonly DestinationSetting[]>> = {
-  linear: ['replies'],
-  github: [],
-  gitlab: [],
-  jira: [],
-  clickup: [],
-  asana: [],
-  slack: [],
+  // FRU-744: the template and the details, for every tool that takes a description or a message.
+  linear: ['replies', 'template', 'details'],
+  github: ['template', 'details'],
+  gitlab: ['template', 'details'],
+  jira: ['template', 'details'],
+  clickup: ['template', 'details'],
+  asana: ['template', 'details'],
+  slack: ['template', 'details'],
   rest: [],
   'claude-routine': [],
 };
 
-/** The five lines of the technical details (FRU-744). */
-export const DETAIL_LINES = ['element', 'component', 'viewport', 'browser', 'reporter'] as const;
-export type DetailLine = (typeof DETAIL_LINES)[number];
+export { DETAIL_LINES, type DetailLine, MAX_TEMPLATE_DESCRIPTION, MAX_TEMPLATE_TITLE };
+
+/** The template and the boxes a store writes an issue with (FRU-744), or `undefined`: today's issue. */
+export function issueTextOf(settings: DestinationSettings): IssueText | undefined {
+  if (settings.template === undefined && settings.details === undefined) return undefined;
+
+  return {
+    ...(settings.template === undefined ? {} : { template: settings.template }),
+    ...(settings.details === undefined ? {} : { details: settings.details }),
+  };
+}
 
 /** The settings of one place. Each field is the id of a thing at the tracker. */
 export const PLACE_SETTINGS = ['state', 'assignee', 'labels', 'priority', 'milestone'] as const;
@@ -82,8 +100,6 @@ export type DestinationSettings = {
   refused?: Readonly<Record<string, SettingRefusal>>;
 };
 
-export const MAX_TEMPLATE_TITLE = 200;
-export const MAX_TEMPLATE_DESCRIPTION = 4_000;
 /** The places that one connector keeps settings for. A request cannot grow the column past it. */
 export const MAX_PLACES = 200;
 export const MAX_LABELS = 10;
@@ -124,7 +140,11 @@ export type SettingsPatch = {
   places?: Readonly<Record<string, PlaceSettings | null>>;
 };
 
-export type PatchRefusal = { error: 'invalid-settings' } | { error: 'setting-not-taken'; setting: DestinationSetting };
+export type PatchRefusal =
+  | { error: 'invalid-settings' }
+  | { error: 'setting-not-taken'; setting: DestinationSetting }
+  /** FRU-744: a variable the list does not have, never left empty in silence. */
+  | { error: 'unknown-variable'; field: 'title' | 'description'; variable: string };
 
 const INVALID = { error: 'invalid-settings' } as const;
 
@@ -227,6 +247,17 @@ export function readSettingsPatch(
     if (value[field] !== null && read(value[field]) === undefined) return INVALID;
     if (!takes.includes(field)) return notTaken(field);
     Object.assign(patch, { [field]: value[field] === null ? null : read(value[field]) });
+  }
+  // FRU-744: a template is checked as it is kept. A variable it does not know is said by its name.
+  if (patch.template !== undefined && patch.template !== null) {
+    for (const field of ['title', 'description'] as const) {
+      const text = patch.template[field];
+      if (text === undefined) continue;
+      const problem = checkTemplate(text, field === 'title' ? MAX_TEMPLATE_TITLE : MAX_TEMPLATE_DESCRIPTION);
+      if (problem?.problem === 'unknown-variable')
+        return { error: 'unknown-variable', field, variable: problem.variable };
+      if (problem !== undefined) return INVALID;
+    }
   }
   if (value.places !== undefined) {
     const places = value.places;

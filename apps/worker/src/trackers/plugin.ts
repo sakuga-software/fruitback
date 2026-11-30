@@ -1,4 +1,4 @@
-import type { Note } from '@fruitback/shared';
+import type { IssueText, Note } from '@fruitback/shared';
 import type { AccountStore } from '../accounts.ts';
 import type { StageExceptions } from '../linear.ts';
 import type { OAuthClient } from '../oauth-client.ts';
@@ -154,7 +154,8 @@ export type ReceiverAnswer =
 export type TrackerReceiver = {
   /** Whether this note is sent, by what the connector keeps (a setting in `extra`). */
   takes(note: Note, credential: TrackerCredential): boolean;
-  deliver(access: TrackerAccess, delivery: ReceiverDelivery): Promise<ReceiverAnswer>;
+  /** `issueText`: the template and the boxes of the connector (FRU-744). Absent: today's message. */
+  deliver(access: TrackerAccess, delivery: ReceiverDelivery, issueText?: IssueText): Promise<ReceiverAnswer>;
 };
 
 /** A token this close to its end is refreshed before it is used. */

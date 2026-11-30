@@ -297,8 +297,9 @@ function createClickupStore(
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              name: buildIssueTitle(note, { maxLength: 250 }),
+              name: buildIssueTitle(note, { ...policy.issueText, maxLength: 250 }),
               markdown_content: buildIssueDescription(note, {
+                ...policy.issueText,
                 ...(policy.locale === undefined ? {} : { locale: policy.locale }),
               }),
               tags,
