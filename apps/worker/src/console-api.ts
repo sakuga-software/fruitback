@@ -22,6 +22,7 @@ import type { Http } from './trackers/plugin.ts';
 import { accessOf, askPlugin, readOf } from './trackers/routes.ts';
 import { readJsonObject } from './bounded-body.ts';
 import { readAppearanceChoice } from './appearance.ts';
+import { type Funnel, readAnalyticsConsent } from './analytics.ts';
 import {
   type InstanceAdminContext,
   type InstanceAdminReads,
@@ -104,6 +105,8 @@ import { handleAgentTrigger } from './agent-triggers.ts';
 
 export type ConsoleApiContext = {
   accounts: AccountStore;
+  /** The funnel of the Cloud (FRU-755). Absent: no step is sent. */
+  funnel?: Funnel;
   sessions: SessionStore;
   now?: number;
   /** What opens and closes the connector keys (FRU-121). Absent, a workspace connects no tracker. */
@@ -688,6 +691,7 @@ export async function handleConsoleApi(
       {
         admin: () => instanceAdminOf(request, context),
         endSessionsOf: (account, now) => context.sessions.endSessionsOf({ subject: account }, now),
+        ...(context.funnel === undefined ? {} : { forget: (account: string) => context.funnel?.forget(account) }),
         // As the deletion by its owner, below: Linear revokes its tokens, and its extensions stop (FRU-284).
         afterDeletion: {
           revoke: (sealed) => revokeLinear(sealed, context.secretsKey, context.accounts),
@@ -707,6 +711,7 @@ export async function handleConsoleApi(
     pathname === '/console/me' ||
     pathname === '/console/me/locale' ||
     pathname === '/console/me/appearance' ||
+    pathname === '/console/me/analytics-consent' ||
     pathname === '/console/me/name' ||
     pathname === '/console/workspaces' ||
     WORKSPACE_PATH.test(pathname);
@@ -718,10 +723,11 @@ export async function handleConsoleApi(
 
   if (pathname === '/console/me') {
     if (request.method !== 'GET') return json(405, { error: 'method-not-allowed' }, headers);
-    const [memberships, instanceAdmin, appearance] = await Promise.all([
+    const [memberships, instanceAdmin, appearance, analyticsConsent] = await Promise.all([
       context.accounts.memberships(account.id),
       context.accounts.isInstanceAdmin(account.id),
       context.accounts.appearanceOf(account.id),
+      context.accounts.analyticsConsentOf(account.id),
     ]);
     // FRU-715: the short names each workspace left in the last 30 days, which still open it in the console.
     const former = await context.accounts.formerSlugs(
@@ -733,7 +739,12 @@ export async function handleConsoleApi(
       200,
       {
         // FRU-716: the look of the console the person chose, for their console alone. No other answer has it.
-        account: appearance === undefined ? account : { ...account, appearance },
+        // FRU-755: and the answer of the person to the banner of the funnel, when they gave one.
+        account: {
+          ...account,
+          ...(appearance === undefined ? {} : { appearance }),
+          ...(analyticsConsent === undefined ? {} : { analyticsConsent }),
+        },
         instanceAdmin,
         // FRU-651: the console offers no change to a note this worker keeps when it keeps no task.
         tasks: context.tasks !== 'off',
@@ -782,6 +793,21 @@ export async function handleConsoleApi(
     return json(200, { appearance: appearance ?? null }, headers);
   }
 
+  // The answer of the person to the banner of the funnel (FRU-755), as `/console/me/appearance`: their
+  // own account only. `granted`, `denied`, or `null` to remove it. The worker reads it before a step
+  // names the account; without `granted`, a step names nobody.
+  if (pathname === '/console/me/analytics-consent') {
+    if (request.method !== 'POST') return json(405, { error: 'method-not-allowed' }, headers);
+    const body = await readJsonObject(request);
+    const consent = body?.consent === null ? undefined : readAnalyticsConsent(body?.consent);
+    if (body?.consent !== null && consent === undefined) {
+      return json(400, { error: 'invalid-consent' }, headers);
+    }
+    await context.accounts.setAnalyticsConsent(account.id, consent, context.now ?? Date.now());
+
+    return json(200, { analyticsConsent: consent ?? null }, headers);
+  }
+
   // The name on the notes of the person (FRU-249). Their own account only. The notes already sent
   // keep the name they were sent with; their extensions sign the new one from their next access token.
   if (pathname === '/console/me/name') {
@@ -808,6 +834,7 @@ export async function handleConsoleApi(
             name,
             await freeSlugFor(name, (slug) => context.accounts.slugTaken(slug, context.now ?? Date.now())),
           );
+    context.funnel?.step({ event: 'workspace_created', account: account.id, workspace: workspace.id });
 
     return json(201, { ...workspace, role: 'owner', logo: null }, headers);
   }
@@ -1102,6 +1129,12 @@ export async function handleConsoleApi(
       ...(keepNoteVersions === undefined ? {} : { keepNoteVersions }),
       ...(deletedNotesKeepDays === undefined ? {} : { deletedNotesKeepDays }),
       ...(visitorIdentity === undefined ? {} : { visitorIdentity }),
+    });
+    context.funnel?.step({
+      event: 'site_added',
+      account: account.id,
+      workspace: workspaceId as string,
+      from: 'console',
     });
 
     // A new site, as the list answers it (FRU-237): no note yet, and nothing waiting.

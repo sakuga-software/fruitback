@@ -411,7 +411,7 @@ this section.
   browser (the landing, the setup, the console). It is the only service of a third party the funnel
   uses, and Mathieu chose it.
 - **On the Cloud only.** The worker sends an event only when two things hold: the key is set, and the
-  host of `FRUITBACK_PUBLIC_URL` is the host of the Cloud, as `pairsByCode` reads it (`pair-page.ts`).
+  host of `FRUITBACK_PUBLIC_URL` is the host of the Cloud, as `isCloudWorker` reads it (`pair-page.ts`).
   A self-hosted instance that sets the key by mistake sends nothing, and the boot says so in one line.
   On a self-hosted instance the console loads no script of PostHog, draws no banner, and sends
   nothing.
@@ -473,7 +473,10 @@ this section.
 
 ### What exists today
 
-Measured on `main` at `581d4f86`.
+Measured on `main` at `581d4f86`. Since FRU-755, the worker sends the five steps of the server
+(`analytics.ts`), keeps the answer of a person on their account (`POST /console/me/analytics-consent`),
+and answers `GET /analytics` on the Cloud; the browser loads nothing of PostHog until FRU-758 and
+FRU-756. The list below is the state before.
 
 - **No analytics, no `/metrics`, no telemetry of a third party.** better-auth's telemetry is forced
   off (`auth.ts`), and `BETTER_AUTH_TELEMETRY` is refused at boot (`env.ts`). The worker logs no

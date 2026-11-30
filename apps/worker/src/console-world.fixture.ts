@@ -45,7 +45,7 @@ export type CallOptions = {
  * The worlds of a test file: call it once, at the top. Each world it opens is closed after its case.
  * `env` adds to the environment of the worker, e.g. `FRUITBACK_SECRETS_KEY`.
  */
-export function worlds(): (more?: { env?: Partial<WorkerEnv> }) => Promise<World> {
+export function worlds(): (more?: { env?: Partial<WorkerEnv>; posthog?: typeof fetch }) => Promise<World> {
   const { opening } = databasesOfACase();
 
   return async (more = {}) => {
@@ -59,6 +59,8 @@ export function worlds(): (more?: { env?: Partial<WorkerEnv> }) => Promise<World
         mailer: worker.mail,
         kv: worker.kv,
         auth: worker.auth,
+        // FRU-755: the funnel of the environment of the world, off unless a case sets a key of the Cloud.
+        funnel: worker.funnel,
         instanceAdmin: worker.instanceAdmin,
         // FRU-237: the index of the notes, on the database of the world.
         noteIndex: createPostgresNoteIndex(worker.database),

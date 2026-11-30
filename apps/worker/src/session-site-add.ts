@@ -2,6 +2,7 @@ import { type AccountStore, can, siteOrigin } from './accounts.ts';
 import { parseJsonObject, readBoundedBytes } from './bounded-body.ts';
 import { isExtensionOrigin } from './cors.ts';
 import type { Kv } from './kv.ts';
+import type { Funnel } from './analytics.ts';
 
 /**
  * `POST /session/sites`: the extension adds the site of its tab to a workspace (FRU-255).
@@ -36,6 +37,8 @@ export type SiteAddContext = {
   kv: Kv;
   /** The account the access token names, already verified as a session of an account. */
   account: string;
+  /** The funnel of the Cloud (FRU-755): a site added here is its step `site_added`. */
+  funnel?: Funnel;
 };
 
 type Answer = { status: number; body: unknown };
@@ -67,6 +70,7 @@ export async function addSessionSite(request: Request, context: SiteAddContext):
   if (existing !== undefined) return { status: 200, body: { site: viewOf(existing, workspace) } };
 
   const made = await context.accounts.addSite(workspace, { origin: site, visibility: 'members' });
+  context.funnel?.step({ event: 'site_added', account: context.account, workspace, from: 'extension' });
 
   return { status: 201, body: { site: viewOf(made, workspace) } };
 }

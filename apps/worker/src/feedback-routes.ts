@@ -91,7 +91,7 @@ export async function getFeedback(
   // FRU-721: the widget is on a page of this site, whether it may read its pins or not: the script is
   // installed. At most one write an hour; a write that fails costs the date, never the read.
   if (route.client?.workspace !== undefined && clientId !== undefined) {
-    await checks.pageRead?.(request, route.policy, clientId, route.client.origins ?? []);
+    await checks.pageRead?.(request, route.policy, clientId, route.client.workspace, route.client.origins ?? []);
   }
 
   // **Before the cache, and that ordering is the guarantee.** The cached entry is per

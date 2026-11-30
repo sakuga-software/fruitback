@@ -39,6 +39,7 @@ import {
   sessionStoreFor,
 } from './worker-stores.ts';
 import type { HeldNote } from './held-notes.ts';
+import { funnelOf } from './analytics.ts';
 import type { HeldSent } from './feedback-routes.ts';
 
 /**
@@ -242,6 +243,8 @@ export async function handleConsole(request: Request, pathname: string, seams: C
       {
         accounts,
         sessions,
+        // FRU-755: the steps of the funnel, on the Cloud with a key only.
+        funnel: funnelOf(context, served, accounts),
         ...(served.secretsKey === undefined ? {} : { secretsKey: served.secretsKey }),
         kv,
         tasks: served.tasks,

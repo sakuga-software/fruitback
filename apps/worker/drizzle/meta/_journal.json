@@ -463,6 +463,13 @@
       "when": 1796035370516,
       "tag": "0065_visitor_addresses",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796058036091,
+      "tag": "0066_funnel_consent",
+      "breakpoints": true
     }
   ]
 }

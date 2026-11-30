@@ -639,6 +639,8 @@ export type InstanceAdminContext = {
    * Absent: the route of the suspension answers `404`.
    */
   endSessionsOf?: (account: string, now: number) => Promise<void>;
+  /** FRU-755: deletes a deleted account in PostHog too, after the answer. Absent: nothing there. */
+  forget?: (account: string) => void;
   /**
    * What a deletion of a workspace does after its commit (FRU-284), as the deletion by its owner:
    * revoke one sealed key of a Linear connector, and end the sessions of the extension of the
@@ -1040,6 +1042,7 @@ async function deleteAccount(
   endSessionsOf: (account: string, now: number) => Promise<void>,
   now: number,
   headers: Record<string, string>,
+  forget?: (account: string) => void,
 ): Promise<Response> {
   const fields = await fieldsOf(request);
   const email = typeof fields.email === 'string' ? normalizeEmail(fields.email) : undefined;
@@ -1064,6 +1067,8 @@ async function deleteAccount(
     return json(status, { error }, headers);
   }
   await endSessionsOf(target, now);
+  // FRU-755: the person is deleted in PostHog too, with their events, once the row is gone here.
+  forget?.(target);
 
   return json(200, { user: deleted.account, workspaces: deleted.workspaces }, headers);
 }
@@ -1133,7 +1138,7 @@ export async function handleInstanceAdmin(
       case 'account-deletion':
         if (context.endSessionsOf === undefined) return notFound();
 
-        return deleteAccount(request, target, admin, reads, context.endSessionsOf, now, headers);
+        return deleteAccount(request, target, admin, reads, context.endSessionsOf, now, headers, context.forget);
       case 'member-role':
       case 'member-add':
       case 'owner':

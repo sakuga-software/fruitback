@@ -23,7 +23,15 @@ export const CLOUD_API_HOST = 'api.fruitback.com';
  * worker pairs: the extension of the store signs in to the Cloud alone.
  */
 export function pairsByCode(publicUrl: string | undefined): boolean {
-  return publicUrl === undefined || new URL(publicUrl).hostname !== CLOUD_API_HOST;
+  return !isCloudWorker(publicUrl);
+}
+
+/**
+ * Whether this worker is the worker of Fruitback Cloud: the host of its `FRUITBACK_PUBLIC_URL` is
+ * `CLOUD_API_HOST`. A worker with no public address is not. The funnel sends from it alone (FRU-755).
+ */
+export function isCloudWorker(publicUrl: string | undefined): boolean {
+  return publicUrl !== undefined && new URL(publicUrl).hostname === CLOUD_API_HOST;
 }
 
 /** The link an operator sends. `endpoint` is the public address of the worker, with no slash at the end. */

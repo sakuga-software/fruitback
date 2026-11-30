@@ -29,6 +29,9 @@ const NOT_PASSED: Readonly<Record<string, string>> = {
   FRUITBACK_DEV_DATABASE: 'dev-only: the image refuses it, and holds no database to put in the process (FRU-223)',
   FRUITBACK_DEV_VISIBILITY: 'read by the worker of development alone, which is not in the image (FRU-223)',
   FRUITBACK_DEV_LINEAR: 'read by the worker of development alone, which is not in the image (FRU-426)',
+  FRUITBACK_POSTHOG_KEY: 'Fruitback Cloud only: a self-hosted worker sends nothing with it (FRU-755)',
+  FRUITBACK_POSTHOG_HOST: 'Fruitback Cloud only, with FRUITBACK_POSTHOG_KEY (FRU-755)',
+  FRUITBACK_POSTHOG_PERSONAL_KEY: 'Fruitback Cloud only, with FRUITBACK_POSTHOG_KEY (FRU-755)',
 };
 
 function workerVariables(): string[] {

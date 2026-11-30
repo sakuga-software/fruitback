@@ -1,3 +1,4 @@
+import { FUNNEL_OFF, type Funnel, type SignUpProvider, createFunnel, funnelOn } from './analytics.ts';
 import type { Auth, BetterAuthOptions, BetterAuthPlugin } from 'better-auth';
 
 /** An instance of better-auth, for a file that may not name the library (a lint rule). */
@@ -357,6 +358,8 @@ export async function authOptions(
   limits: Pick<Kv, 'incr'>,
   /** The addresses of the accounts beside their primary one (FRU-450): `account-emails.ts`. */
   addresses: AddressBook,
+  /** The funnel of the Cloud (FRU-755): an account made is its step `account_created`. Off by default. */
+  funnel: Funnel = FUNNEL_OFF,
 ): Promise<BetterAuthOptions> {
   const [
     { organization },
@@ -481,6 +484,10 @@ export async function authOptions(
         // The look of the console the person chose (FRU-716). `input: false`: only the route of the
         // worker sets it, after `readAppearanceChoice`.
         appearance: { type: 'json', required: false, input: false },
+        // The consent of the person to the funnel of the Cloud (FRU-755). `input: false`: only the route
+        // of the worker sets it, after `readAnalyticsConsent`.
+        analyticsConsent: { type: 'string', required: false, input: false },
+        analyticsConsentAt: { type: 'date', required: false, input: false },
         ...INSTANCE_ADMIN_FIELDS,
       },
       // FRU-415: a link from « My account » writes no row on the way back from the provider. It is
@@ -537,6 +544,9 @@ export async function authOptions(
 
             return undefined;
           },
+          // FRU-755: after the commit of the account. `step` waits for nothing and throws nothing.
+          after: async (user: { id: string }, context: HookContext) =>
+            funnel.step({ event: 'account_created', account: user.id, provider: signUpProviderOf(context) }),
         },
         // An account that is deleted keeps no extension, in any workspace (FRU-149). No route deletes
         // an account today: this holds for the day one does.
@@ -629,7 +639,17 @@ export async function authOptions(
 }
 
 /** The second argument of a hook of better-auth: the call that writes, or `null` outside one. */
-type HookContext = { context?: { adapter?: unknown } } | null;
+type HookContext = { context?: { adapter?: unknown }; params?: { id?: unknown } } | null;
+
+/**
+ * The provider an account is made by (FRU-755): the way back from GitHub or Google names it in the
+ * path (`/callback/:id`), and the link of an e-mail names none.
+ */
+export function signUpProviderOf(context: HookContext): SignUpProvider {
+  const id = context?.params?.id;
+
+  return id === 'github' || id === 'google' ? id : 'email';
+}
 
 type CountingAdapter = {
   count(input: { model: string; where?: { field: string; value: unknown; operator?: string }[] }): Promise<number>;
@@ -799,6 +819,8 @@ export function authFor(
         sessionStoreOn(database),
         kvOn(database),
         accountStoreOn(database),
+        // FRU-755: off without a key, and away from the Cloud.
+        createFunnel(funnelOn(config), { accounts: accountStoreOn(database) }),
       ),
     ),
   );

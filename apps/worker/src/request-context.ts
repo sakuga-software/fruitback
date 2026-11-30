@@ -5,6 +5,7 @@ import type { AccountStore, Reach, Role } from './accounts.ts';
 import { type AgentRequest, requestAgent } from './agent-triggers.ts';
 import type { AttachmentStore } from './attachments.ts';
 import type { ConnectStore } from './connect.ts';
+import type { Funnel } from './analytics.ts';
 import type { GithubApp } from './github-connector.ts';
 import type { TxtResolver } from './domain-proof.ts';
 import type { WorkerConfig } from './env.ts';
@@ -95,6 +96,11 @@ export type RequestContext = {
   githubApp?: GithubApp;
   /** What a plugin calls its service with (FRU-621). A test hands over a `fetch` to its own server. */
   trackerHttp?: typeof fetch;
+  /**
+   * The funnel of the Cloud (FRU-755). Absent, the one of the configuration: off without a key or
+   * away from the Cloud. A suite hands over one that sends to a PostHog of its own.
+   */
+  funnel?: Funnel;
 };
 
 /**
@@ -200,7 +206,13 @@ export type CallerChecks = {
    * FRU-721: the widget read a page of this site: when it was seen there, and by which way
    * (`site-seen.ts`). Absent: a worker with no accounts, which keeps no site.
    */
-  pageRead?: (request: Request, policy: ClientPolicy, site: string, origins: readonly string[]) => Promise<void>;
+  pageRead?: (
+    request: Request,
+    policy: ClientPolicy,
+    site: string,
+    workspace: string,
+    origins: readonly string[],
+  ) => Promise<void>;
   /** Whether this caller may read the pins of this client: `authorizeRead` of `app.ts`. */
   authorizeRead: (request: Request, policy: ClientPolicy) => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Whether the worker would take a note of this caller on this client: `writesHere` of `app.ts`. */

@@ -23,6 +23,7 @@ import { resolveClientIp } from './rate-limit.ts';
 import { type Kv, processKv } from './kv.ts';
 import { type Release, githubReleaseCheck } from './release.ts';
 import { createSender } from './rest-send.ts';
+import { funnelNotice } from './analytics.ts';
 
 /** How often the worker looks for a delivery that is due. A first attempt waits this long at most. */
 export const DELIVERY_PASS_MS = 15_000;
@@ -256,6 +257,10 @@ export function startServer(env: WorkerEnv = process.env): Server {
         accounts: hasAccounts(config.config),
       });
       if (exposure !== undefined) console.warn(exposure);
+
+      // FRU-755: a key of the funnel on a worker that is not the Cloud sends nothing, and says so.
+      const funnel = funnelNotice(config.config);
+      if (funnel !== undefined) console.warn(funnel);
 
       // FRU-221: after the lines above, so the link is the last thing a person reads in `docker logs`.
       void announceFirstAdmin(config.config);

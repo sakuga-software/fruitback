@@ -147,7 +147,13 @@ describe('when the widget was last seen on a site (FRU-721)', () => {
 
   it('checks the way a read claims only when a write is due, not at every read of the hour', async () => {
     const marked: string[] = [];
-    const accounts = { markSiteSeen: async (site: string, way: string) => void marked.push(`${site}:${way}`) };
+    const accounts = {
+      markSiteSeen: async (site: string, way: string) => {
+        marked.push(`${site}:${way}`);
+
+        return false;
+      },
+    };
     let checks = 0;
     const confirm = async () => {
       checks += 1;
@@ -174,7 +180,13 @@ describe('when the widget was last seen on a site (FRU-721)', () => {
 
   it('checks a session that did not verify once a minute, not at every read', async () => {
     const marked: string[] = [];
-    const accounts = { markSiteSeen: async (site: string, way: string) => void marked.push(`${site}:${way}`) };
+    const accounts = {
+      markSiteSeen: async (site: string, way: string) => {
+        marked.push(`${site}:${way}`);
+
+        return false;
+      },
+    };
     let checks = 0;
     let good = false;
     const confirm = async () => {
