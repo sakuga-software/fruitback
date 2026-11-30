@@ -49,7 +49,8 @@
     asked =
       asked ||
       fetch(`${api}/analytics`, { credentials: 'omit' })
-        .then((answer) => (answer.ok ? answer.json() : undefined))
+        // A body that is not read keeps the request open in Chromium: the body of a refusal is cancelled.
+        .then((answer) => (answer.ok ? answer.json() : answer.body && answer.body.cancel().then(() => undefined)))
         .then((body) => (body && typeof body.key === 'string' && typeof body.host === 'string' ? body : undefined))
         .catch(() => undefined);
 
