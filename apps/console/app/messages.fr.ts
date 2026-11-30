@@ -1442,6 +1442,12 @@ export const FRENCH: Readonly<Record<string, string>> = {
     'Jira ouvre un ticket dans le premier statut de son workflow, puis le déplace dans celui-ci. Un statut qu’aucune transition n’atteint le laisse où il s’ouvre.',
   '{tool} has no status to arrive in: an issue opens. The stage follows its state.':
     '{tool} n’a pas de statut d’arrivée : un ticket s’ouvre. L’étape suit son état.',
+  // FRU-747: the assignee of a place.
+  'The people of {tool} did not load. The assignee stays as it is.':
+    'Les personnes de {tool} ne se sont pas chargées. L’assigné reste tel quel.',
+  'A person no longer in {tool}': 'Une personne qui n’est plus dans {tool}',
+  'This person can no longer be assigned here. Choose another, then save.':
+    'Cette personne ne peut plus être assignée ici. Choisissez-en une autre, puis enregistrez.',
   // FRU-744: the template and the details of a place, in the words of `design/destination-settings/`.
   'The selector and the tag': 'Le sélecteur et la balise',
   'The component and its file, when the build gives them': 'Le composant et son fichier, quand le build les donne',

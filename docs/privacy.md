@@ -104,6 +104,8 @@ says who can read each store. On a public GitHub repository, that is everyone.
 
 The description of an issue has two parts. The lines at the top are written for your team: the text, the page, the element, the component, the size of the window, who reported it. The block at the end holds the whole note as JSON, because that block is how Fruitback finds the note again and draws its pin: the anchor, the DOM path, the component, the viewport and, when the integrator turned it on, the browser environment are all in it. A setting of a destination that leaves a detail out of the lines at the top, or that changes their wording with a template, never changes the block. A detail that must not reach your tracker has to stay out of the note itself: a production build that exposes no component, and `includeEnv` left off.
 
+A place of a destination can name the person its issues are assigned to (Linear, GitHub, GitLab). Fruitback keeps the identifier the tracker gives that person in the settings of the connector, in your database: the id of a Linear user, the login of GitHub, the number of a GitLab user. It keeps no name and no address of them. To offer the list, the console asks the tracker for the people of the place when an owner or an admin opens the panel « Settings », and keeps nothing of that list. Choosing « Nobody » takes the identifier away. Fruitback sends that person nothing: whatever the tracker sends them about an issue assigned to them follows the settings of the tracker.
+
 ### An AI agent of your team (FRU-461 to FRU-464)
 
 A workspace can make **agent keys** (see [Connect an AI agent](agents.md)). An agent with a key reads
