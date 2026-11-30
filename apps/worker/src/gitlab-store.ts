@@ -24,6 +24,7 @@ import {
   type Http,
   gitlabCall,
 } from './gitlab-api.ts';
+import { createWithSettings, placeDefaultsOf } from './destination-settings.ts';
 import { type CreatedWithFiles, type NoteIssueQuery, type NoteStore, StoreError, type TrackerState } from './store.ts';
 
 /**
@@ -61,7 +62,16 @@ const SEARCH_MAX_PAGES = 10;
 const LIST_MAX_PAGES = 10;
 const NOTES_AT_ONCE = 4;
 
-const createdSchema = z.object({ id: z.number(), iid: z.number(), web_url: z.string().min(1) });
+const createdSchema = z.object({
+  id: z.number(),
+  iid: z.number(),
+  web_url: z.string().min(1),
+  // FRU-747: who GitLab assigned. It can leave out a user it does not take, and answer `201`.
+  assignees: z
+    .array(z.object({ id: z.number() }))
+    .nullable()
+    .optional(),
+});
 const uploadSchema = z.object({ markdown: z.string().min(1) });
 const issueSchema = z.object({
   id: z.number(),
@@ -251,17 +261,43 @@ export function createGitlabStore({ http, target, statusSource, stages = {} }: G
       const uploaded = await upload(project, files);
       const labels = buildIssueLabels(note).map(githubLabelName);
       const description = buildIssueDescription(note, { ...policy.issueText, locale: policy.locale });
+      // FRU-747: the assignee of the place, the id of a GitLab user. An input GitLab refuses (`400`,
+      // `422`) creates the issue again without it, and the destination says so.
+      const place = placeDefaultsOf(policy, client?.teamId, client?.projectId);
+      const assignee = place?.settings.assignee;
+      let sent = false;
       const created = createdSchema.safeParse(
-        await call(project, '/issues', {
-          method: 'POST',
-          json: {
-            title: buildIssueTitle(note, policy.issueText),
-            description:
-              uploaded.length === 0 ? description : `${description}\n\n${FILES_HEADING}\n\n${uploaded.join('\n\n')}\n`,
-            labels: labels.join(','),
+        await createWithSettings(
+          assignee === undefined ? [] : ['assignee'],
+          (kept) => {
+            sent = kept.includes('assignee');
+
+            return call(project, '/issues', {
+              method: 'POST',
+              json: {
+                title: buildIssueTitle(note, policy.issueText),
+                description:
+                  uploaded.length === 0
+                    ? description
+                    : `${description}\n\n${FILES_HEADING}\n\n${uploaded.join('\n\n')}\n`,
+                labels: labels.join(','),
+                ...(sent ? { assignee_ids: [Number(assignee)] } : {}),
+              },
+            });
           },
-        }),
+          (error) =>
+            error instanceof GitlabResponseError &&
+            !error.rateLimited &&
+            (error.status === 400 || error.status === 422),
+          place?.refused,
+        ),
       );
+      // A user who is not a member of the project is left out, and GitLab answers `201`: the issue is
+      // unassigned, which the destination says as a refusal.
+      const assigned = created.success ? created.data.assignees : undefined;
+      if (sent && assigned != null && !assigned.some((each) => String(each.id) === assignee)) {
+        await place?.refused('assignee', `GitLab did not assign the user ${assignee}`);
+      }
       if (!created.success) throw new StoreError('GitLab returned no issue');
       const answer: CreatedWithFiles = {
         id: String(created.data.id),

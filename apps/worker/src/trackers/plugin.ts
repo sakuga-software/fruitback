@@ -1,5 +1,6 @@
 import type { IssueText, Note } from '@fruitback/shared';
 import type { AccountStore } from '../accounts.ts';
+import type { TrackerPerson } from '../destination-settings.ts';
 import type { StageExceptions } from '../linear.ts';
 import type { OAuthClient } from '../oauth-client.ts';
 import { open, seal } from '../secrets.ts';
@@ -117,6 +118,12 @@ export type TrackerPlugin = {
    * page: a destination keeps the page of a team of Linear only (FRU-574).
    */
   placeName(access: TrackerAccess, place: string): Promise<{ name: string } | undefined>;
+  /**
+   * The people an issue of `place` can be assigned to, as the service lists them (FRU-747): what the
+   * panel « Settings » offers, and what the worker accepts on save. A plugin that has it lists
+   * `assignee` in `CAPABILITIES`, and its store reads `places[…].assignee` of the policy.
+   */
+  people?(access: TrackerAccess, place: string): Promise<TrackerPerson[]>;
   /**
    * The store of the connector. The place of a note is the `teamId` of the client. `stages` are the
    * stages a site gives the states of the tracker (FRU-368), and `connector` names its statuses.

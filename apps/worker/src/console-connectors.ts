@@ -10,12 +10,19 @@ import {
   type ConnectorSettings,
   workspaceName,
 } from './accounts.ts';
-import { CAPABILITIES, type DestinationSetting, readSettingsPatch } from './destination-settings.ts';
+import {
+  CAPABILITIES,
+  type DestinationSetting,
+  type TrackerPerson,
+  placeKey,
+  readSettingsPatch,
+} from './destination-settings.ts';
 import { noteConnectorCall } from './connector-health.ts';
 import {
   type GithubApp,
   GithubInstallationGone,
   type ListedRepositories,
+  listGithubAssignees,
   openInstallation,
   readGithubRepository,
 } from './github-connector.ts';
@@ -24,6 +31,7 @@ import {
   LinearKeyForbidden,
   LinearKeyRefused,
   MAX_TEAM_SEARCH,
+  listLinearMembers,
   listLinearStates,
   readLinearTeams,
   readLinearViewer,
@@ -34,11 +42,15 @@ import { isAcceptableToken, parseFireUrl, routineLabel, sealRoutine } from './cl
 import { seal } from './secrets.ts';
 import { StoreError } from './store.ts';
 import { isPluginKind } from './trackers/kinds.ts';
+import { pluginOf } from './trackers/index.ts';
 import {
+  accessOf,
+  askPlugin,
   connectPlugin,
   disconnectPlugin,
   listPluginPlaces,
   pluginOffers,
+  readOf,
   startPluginOAuth,
 } from './trackers/routes.ts';
 
@@ -191,6 +203,61 @@ export async function listRepositories(
   }
 
   return repositories;
+}
+
+/**
+ * The place `key` of a connector, as a site of the workspace sends to it, or `undefined`: no site of
+ * the workspace sends there through this connector (FRU-747). The tracker is asked about such a place
+ * only: a workspace cannot read the people of a team or a repository it does not send to.
+ */
+async function sentPlace(
+  accounts: Pick<AccountStore, 'sites'>,
+  workspace: string,
+  connector: string,
+  key: string,
+): Promise<{ teamId: string } | undefined> {
+  for (const site of await accounts.sites(workspace)) {
+    for (const place of site.destinations) {
+      if (place.connector !== connector || place.teamId === undefined) continue;
+      if (placeKey(place.teamId, place.projectId) === key) return { teamId: place.teamId };
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * The people an issue of the team or repository `teamId` can be assigned to, read from the tracker now
+ * (FRU-747): the members of a Linear team, the assignable people of a GitHub repository, the members
+ * of a GitLab project, and what the plugin of another kind lists. `undefined`: this worker cannot ask.
+ */
+async function peopleOf(
+  context: ConsoleApiContext,
+  connector: string,
+  kept: { kind: Connector['kind']; sealed: string },
+  teamId: string,
+): Promise<TrackerPerson[] | undefined> {
+  if (context.secretsKey === undefined) return undefined;
+  if (kept.kind === 'linear') {
+    return askLinear(context, connector, kept.sealed, (authorization) => listLinearMembers(authorization, teamId));
+  }
+  if (kept.kind === 'github') {
+    if (context.githubApp === undefined) return undefined;
+    try {
+      return await listGithubAssignees(context.githubApp, openInstallation(kept.sealed, context.secretsKey), teamId);
+    } catch (error) {
+      // A repository the installation no longer covers makes the connector need attention, as a note does.
+      const moment = context.now;
+      await noteConnectorCall(context.accounts, connector, error, moment === undefined ? undefined : () => moment);
+      throw error;
+    }
+  }
+  const plugin = pluginOf(kept.kind);
+  const people = plugin?.people;
+  if (plugin === undefined || people === undefined) return undefined;
+  const access = accessOf(context, plugin, connector, kept.sealed);
+
+  return askPlugin(context, connector, () => readOf(plugin, () => people.call(plugin, access, teamId)));
 }
 
 /**
@@ -447,11 +514,45 @@ export async function handleConnectors(
       );
       if (unknown !== undefined) return json(400, { error: 'unknown-state', state: unknown.state }, headers);
     }
+    // FRU-747: the assignee of a place is one of the people the tracker lists for it now, as the panel
+    // offers them. A place no site of the workspace sends to has nobody.
+    for (const [place, settings] of Object.entries(read.patch.places ?? {})) {
+      const assignee = settings?.assignee;
+      if (assignee === undefined) continue;
+      const sent = await sentPlace(context.accounts, workspaceId as string, id, place);
+      const people = sent === undefined ? [] : await peopleOf(context, id, kept, sent.teamId);
+      if (people === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+      if (!people.some((person) => person.id === assignee)) {
+        return json(400, { error: 'unknown-assignee', assignee }, headers);
+      }
+    }
     const set = await context.accounts.setConnectorSettings(workspaceId as string, id, read.patch);
     if (set === 'not-found') return json(404, { error: 'not-found' }, headers);
     if (set === 'too-many-places') return json(400, { error: 'too-many-places' }, headers);
 
     return json(200, { settings: set, capabilities }, headers);
+  }
+
+  // FRU-747: the people of one place of a connector, for its assignee: the list the panel offers is
+  // the list the worker accepts on save.
+  const peoplePath = /^\/connectors\/([A-Za-z0-9_-]+)\/people$/.exec(rest);
+  if (peoplePath !== null) {
+    const id = peoplePath[1] as string;
+    if (request.method !== 'GET') return json(405, { error: 'method-not-allowed' }, headers);
+    if (!allowed('manage-workspace')) return forbidden();
+    const kept = await context.accounts.sealedKey(id);
+    // A connector of another workspace answers like one that does not exist, and so does one whose
+    // kind takes no assignee.
+    if (kept === undefined || kept.workspaceId !== workspaceId || !CAPABILITIES[kept.kind].includes('assignee')) {
+      return json(404, { error: 'not-found' }, headers);
+    }
+    const key = new URL(request.url).searchParams.get('place') ?? '';
+    const sent = key === '' ? undefined : await sentPlace(context.accounts, workspaceId as string, id, key);
+    if (sent === undefined) return json(404, { error: 'not-found' }, headers);
+    const people = await peopleOf(context, id, kept, sent.teamId);
+    if (people === undefined) return json(404, CONNECTORS_UNAVAILABLE, headers);
+
+    return json(200, { people }, headers);
   }
 
   const tuned = /^\/connectors\/([A-Za-z0-9_-]+)\/states$/.exec(rest);

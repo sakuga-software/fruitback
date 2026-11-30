@@ -56,6 +56,7 @@ type Issue = {
   description: string | null;
   state: string;
   labels: string[];
+  assignees?: { id: number; username: string }[];
   web_url: string;
   updated_at: string;
   user_notes_count: number;
@@ -76,6 +77,24 @@ const PROJECTS: Record<number, string> = {
   77: 'other/secret',
   // Fifty projects of a group, exactly one page of the console's list.
   ...Object.fromEntries(Array.from({ length: 50 }, (_, index) => [500 + index, `big/project-${index}`])),
+};
+
+/**
+ * The members of each project, with the ones of its groups (`GET /projects/:id/members/all`, FRU-747).
+ * A blocked user is listed with its `state`. Project 43 has more than one page of 100.
+ */
+const MEMBERS: Record<number, { id: number; username: string; name: string; state: string }[]> = {
+  42: [
+    { id: 7, username: 'ana', name: 'Ana Lopez', state: 'active' },
+    { id: 8, username: 'bo', name: 'Bo', state: 'active' },
+    { id: 9, username: 'cy', name: 'Cy', state: 'blocked' },
+  ],
+  43: Array.from({ length: 130 }, (_, index) => ({
+    id: 1000 + index,
+    username: `dev${index}`,
+    name: `Dev ${index}`,
+    state: 'active',
+  })),
 };
 
 async function fakeGitlab(tokens: Record<string, Token>) {
@@ -155,9 +174,30 @@ async function fakeGitlab(tokens: Record<string, Token>) {
           markdown: `![${alt}](/uploads/${secret}/${name})`,
         });
       }
+      if (rest === '/members/all' && request.method === 'GET') {
+        const page = Number(url.searchParams.get('page') ?? '1');
+        const size = Number(url.searchParams.get('per_page') ?? '20');
+        const all = MEMBERS[id] ?? [];
+        return send(200, all.slice((page - 1) * size, page * size), {
+          'x-next-page': page * size < all.length ? String(page + 1) : '',
+        });
+      }
       const list = issues.get(id) ?? [];
       if (rest === '/issues' && request.method === 'POST') {
-        const asked = JSON.parse(body) as { title: string; description: string; labels: string };
+        const asked = JSON.parse(body) as {
+          title: string;
+          description: string;
+          labels: string;
+          assignee_ids?: unknown[];
+        };
+        // A value that is no user id is a `400` of the parameters (« REST API troubleshooting »). A user
+        // who is not a member is left out of the issue, which is created all the same.
+        if ((asked.assignee_ids ?? []).some((each) => typeof each !== 'number')) {
+          return send(400, { error: 'assignee_ids is invalid' });
+        }
+        const assignees = (MEMBERS[id] ?? [])
+          .filter((member) => member.state === 'active' && (asked.assignee_ids ?? []).includes(member.id))
+          .map((member) => ({ id: member.id, username: member.username }));
         next += 1;
         const issue: Issue = {
           id: next,
@@ -168,6 +208,7 @@ async function fakeGitlab(tokens: Record<string, Token>) {
           state: 'opened',
           // GitLab ignores the labels a Guest sets.
           labels: role >= 20 ? asked.labels.split(',') : [],
+          assignees,
           web_url: `${origin}/${PROJECTS[id]}/-/issues/${list.length + 1}`,
           updated_at: '2026-11-08T10:00:00.000Z',
           user_notes_count: 0,
@@ -435,6 +476,56 @@ describe('the GitLab connector against a fake GitLab (FRU-623)', async () => {
     const listed = big.calls.filter((call) => call.path === '/api/v4/projects/42/issues');
     assert.equal(listed.length, 10);
     assert.equal(listed.filter((call) => call.query.get('search') !== null).length, 0);
+  });
+
+  it('lists the active members of a project, every page, for its assignee (FRU-747)', async () => {
+    const plugin = pluginOf('gitlab');
+    useGitlabHttpForTests(http);
+    const access = {
+      credential: async () => ({ via: 'token' as const, token: TOKEN, extra: { url: gitlab.origin } }),
+      http: fetch,
+      now: Date.now,
+    };
+    try {
+      assert.deepEqual(await plugin?.people?.(access, '42'), [
+        { id: '7', name: 'Ana Lopez', detail: '@ana' },
+        { id: '8', name: 'Bo', detail: '@bo' },
+      ]);
+      const many = await plugin?.people?.(access, '43');
+      assert.equal(many?.length, 130);
+      assert.deepEqual(many?.at(-1), { id: '1129', name: 'Dev 129', detail: '@dev129' });
+    } finally {
+      useGitlabHttpForTests(undefined);
+    }
+  });
+
+  it('assigns the issue to the person of its place, and says when GitLab leaves the person out (FRU-747)', async () => {
+    const refusals: [string, string, string][] = [];
+    const placed = (assignee: string): ClientPolicy => ({
+      ...POLICY,
+      places: { '42': { assignee } },
+      settingRefused: async (place, setting, cause) => {
+        refusals.push([place, setting, cause]);
+      },
+    });
+
+    await store.create(note, client('42'), placed('8'));
+    const sent = gitlab.calls.findLast((call) => call.method === 'POST' && call.path === '/api/v4/projects/42/issues');
+    assert.deepEqual(JSON.parse(sent?.body ?? '{}').assignee_ids, [8]);
+    assert.deepEqual(gitlab.issues.get(42)?.at(-1)?.assignees, [{ id: 8, username: 'bo' }]);
+    assert.deepEqual(refusals, []);
+
+    // A person who left the project: GitLab creates the issue unassigned, and answers `201`.
+    const count = gitlab.issues.get(42)?.length ?? 0;
+    await store.create(note, client('42'), placed('9'));
+    assert.equal(gitlab.issues.get(42)?.length, count + 1, 'one issue, unassigned');
+    assert.deepEqual(gitlab.issues.get(42)?.at(-1)?.assignees, []);
+    assert.deepEqual(refusals, [['42', 'assignee', 'GitLab did not assign the user 9']]);
+
+    // A value GitLab refuses: the same issue again without it.
+    await store.create(note, client('42'), placed('not-a-number'));
+    assert.equal(gitlab.issues.get(42)?.length, count + 2, 'one more issue, unassigned');
+    assert.deepEqual(refusals.at(-1), ['42', 'assignee', 'GitLab responded 400']);
   });
 
   it('another client of the same project does not read these notes', async () => {

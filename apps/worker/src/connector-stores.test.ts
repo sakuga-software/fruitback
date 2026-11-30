@@ -41,9 +41,10 @@ function wanted(filter: unknown): string[] {
  * another workspace would then find a team to write to, and the test would see the note there.
  */
 function linearOf(organisations: Record<string, string>) {
-  const issues = new Map<string, { teamId: string; description: string; title?: string; stateId?: string }[]>(
-    Object.values(organisations).map((name) => [name, []]),
-  );
+  const issues = new Map<
+    string,
+    { teamId: string; description: string; title?: string; stateId?: string; assigneeId?: string }[]
+  >(Object.values(organisations).map((name) => [name, []]));
   mockMethod(globalThis, 'fetch', async (_url: unknown, init: { body: string; headers: Record<string, string> }) => {
     const organisation = organisations[init.headers.Authorization ?? ''];
     if (organisation === undefined) return Response.json({ errors: [{ message: 'no' }] }, { status: 401 });
@@ -52,6 +53,7 @@ function linearOf(organisations: Record<string, string>) {
       description: string;
       title?: string;
       stateId?: string;
+      assigneeId?: string;
     }[];
     const { query, variables } = JSON.parse(init.body) as { query: string; variables: Record<string, unknown> };
     const operation = /Fruitback\w+/.exec(query)?.[0];
@@ -91,6 +93,21 @@ function linearOf(organisations: Record<string, string>) {
 
       return Response.json({ data: { workflowStates: { nodes } } });
     }
+    // FRU-747: the members of a team, an inactive one among them, as Linear lists them.
+    if (operation === 'FruitbackMembers') {
+      if (variables.team !== 'team_design') {
+        return Response.json({
+          errors: [{ message: 'Entity not found: Team', extensions: { code: 'INPUT_ERROR' } }],
+        });
+      }
+      const nodes = [
+        { id: 'user_ana', name: 'Ana Lopez', displayName: 'ana', active: true },
+        { id: 'user_bo', name: 'Bo', displayName: 'Bo', active: true },
+        { id: 'user_gone', name: 'Cy', displayName: 'cy', active: false },
+      ];
+
+      return Response.json({ data: { team: { members: { nodes, pageInfo: { hasNextPage: false } } } } });
+    }
     if (operation === 'FruitbackLabels') return Response.json({ data: { team: { labels: { nodes: [] } } } });
     if (operation === 'FruitbackCreateLabel') {
       const { name } = variables.input as { name: string };
@@ -104,6 +121,7 @@ function linearOf(organisations: Record<string, string>) {
         description: string;
         title?: string;
         stateId?: string;
+        assigneeId?: string;
       };
       // A project Linear no longer has is refused as Linear refuses it, whatever the state (FRU-640).
       if (input.projectId === 'project_gone') {
@@ -117,11 +135,18 @@ function linearOf(organisations: Record<string, string>) {
           errors: [{ message: 'Entity not found: WorkflowState', extensions: { code: 'INPUT_ERROR' } }],
         });
       }
+      // FRU-747: a user who is not a member of the team any more is refused the same way.
+      if (input.assigneeId !== undefined && !['user_ana', 'user_bo'].includes(input.assigneeId)) {
+        return Response.json({
+          errors: [{ message: 'Entity not found: User', extensions: { code: 'INPUT_ERROR' } }],
+        });
+      }
       kept.push({
         teamId: input.teamId,
         description: input.description,
         title: input.title,
         ...(input.stateId === undefined ? {} : { stateId: input.stateId }),
+        ...(input.assigneeId === undefined ? {} : { assigneeId: input.assigneeId }),
       });
       const identifier = `${organisation.toUpperCase()}-${kept.length}`;
 
@@ -504,7 +529,7 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const path = (connector: string) => `${acme.base}/connectors/${connector}/settings`;
 
     for (const [connector, capabilities] of [
-      [acme.connector, ['replies', 'state', 'template', 'details']],
+      [acme.connector, ['replies', 'state', 'assignee', 'template', 'details']],
       [rest.id, []],
       [slack.id, ['template', 'details']],
     ] as const) {
@@ -516,7 +541,7 @@ describe('the settings of a destination, for every kind (FRU-743)', () => {
     const kinds = ((await listed.json()) as { connectors: { kind: string; capabilities: string[] }[] }).connectors;
     // Two connectors made in the same millisecond come in either order: compared by kind.
     assert.deepEqual(Object.fromEntries(kinds.map((each) => [each.kind, each.capabilities])), {
-      linear: ['replies', 'state', 'template', 'details'],
+      linear: ['replies', 'state', 'assignee', 'template', 'details'],
       rest: [],
       slack: ['template', 'details'],
     });
@@ -749,6 +774,123 @@ describe('the status a note arrives in, at a Linear place (FRU-745)', () => {
     });
     assert.equal(seen.status, 200);
     assert.equal((await acme.accounts.sealedKey(acme.connector))?.settings.refused, undefined);
+  });
+});
+
+describe('the assignee of a Linear place (FRU-747)', () => {
+  it('lists the active members of the team of a place the workspace sends to, and no other place', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const people = (place: string) =>
+      call(env, 'GET', `${acme.base}/connectors/${acme.connector}/people?place=${encodeURIComponent(place)}`, {
+        token: acme.token,
+      });
+
+    const listed = await people('team_design');
+    assert.equal(listed.status, 200, await listed.clone().text());
+    assert.deepEqual(await listed.json(), {
+      people: [
+        { id: 'user_ana', name: 'Ana Lopez', detail: '@ana' },
+        { id: 'user_bo', name: 'Bo' },
+      ],
+    });
+    // A team no site of the workspace sends to is not asked: its people are not the workspace's to read.
+    assert.equal((await people('team_other')).status, 404);
+    assert.equal((await people('')).status, 404);
+  });
+
+  it('keeps a member of the team, and refuses a person Linear does not list for it', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const save = (body: unknown) =>
+      call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, { token: acme.token, body });
+
+    // An inactive member, a person of nowhere, and a member of a place no site sends to: refused.
+    for (const [place, assignee] of [
+      ['team_design', 'user_gone'],
+      ['team_design', 'user_nobody'],
+      ['team_other', 'user_ana'],
+    ] as const) {
+      const refused = await save({ place, places: { [place]: { assignee } } });
+      assert.equal(refused.status, 400, `${place} ${assignee}`);
+      assert.deepEqual(await refused.json(), { error: 'unknown-assignee', assignee });
+    }
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings, DEFAULT_CONNECTOR_SETTINGS);
+
+    const kept = await save({ place: 'team_design', places: { team_design: { assignee: 'user_ana' } } });
+    assert.equal(kept.status, 200, await kept.clone().text());
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings.places, {
+      team_design: { assignee: 'user_ana' },
+    });
+  });
+
+  it('creates the issue assigned to the person chosen for its place, in the state chosen too', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const saved = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+      token: acme.token,
+      body: { place: 'team_design', places: { team_design: { state: 'state_triage', assignee: 'user_bo' } } },
+    });
+    assert.equal(saved.status, 200, await saved.clone().text());
+
+    assert.equal((await acme.write('For Bo.')).status, 201);
+    const issue = linear.get('acme')?.at(-1);
+    assert.deepEqual([issue?.stateId, issue?.assigneeId], ['state_triage', 'user_bo']);
+  });
+
+  it('creates the issue unassigned when the person left the team, keeps the state, and says « Action required »', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    // The person was chosen while a member, then left the team in Linear.
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector, {
+      places: { team_design: { state: 'state_triage', assignee: 'user_left' } },
+    });
+
+    assert.equal((await acme.write('One.')).status, 201, 'the note is not lost for a setting');
+    assert.equal((await acme.write('Two.')).status, 201);
+    assert.deepEqual(
+      (linear.get('acme') ?? []).map((issue) => [issue.stateId, issue.assigneeId]),
+      [
+        ['state_triage', undefined],
+        ['state_triage', undefined],
+      ],
+      'unassigned, and still in the state of the place',
+    );
+    const refused = (await acme.accounts.sealedKey(acme.connector))?.settings.refused;
+    assert.deepEqual(
+      { ...refused?.team_design, since: undefined },
+      { setting: 'assignee', cause: 'Entity not found: User', since: undefined, count: 2 },
+    );
+
+    // A save from the panel of the place ends it.
+    const seen = await call(env, 'POST', `${acme.base}/connectors/${acme.connector}/settings`, {
+      token: acme.token,
+      body: { place: 'team_design', places: { team_design: { state: 'state_triage', assignee: 'user_ana' } } },
+    });
+    assert.equal(seen.status, 200, await seen.clone().text());
+    assert.equal((await acme.accounts.sealedKey(acme.connector))?.settings.refused, undefined);
+    assert.equal((await acme.write('Three.')).status, 201);
+    assert.equal(linear.get('acme')?.at(-1)?.assigneeId, 'user_ana');
+  });
+
+  it('blames the state when both are refused, and lets the assignee go unblamed until the state is changed', async () => {
+    const env = await envWith();
+    const linear = linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector, {
+      places: { team_design: { state: 'state_removed', assignee: 'user_left' } },
+    });
+
+    assert.equal((await acme.write('Lost settings.')).status, 201);
+    assert.deepEqual(
+      (linear.get('acme') ?? []).map((issue) => [issue.stateId, issue.assigneeId]),
+      [[undefined, undefined]],
+    );
+    assert.equal((await acme.accounts.sealedKey(acme.connector))?.settings.refused?.team_design?.setting, 'state');
   });
 });
 

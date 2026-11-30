@@ -53,8 +53,18 @@ afterAll(() => {
   for (const server of servers) server.close();
 });
 
-/** `public`: the repositories that anybody reads. The others are private. */
-type Installation = { owner: string; repositories: string[]; public?: string[] };
+/**
+ * `public`: the repositories that anybody reads. The others are private. `assignable`: the logins of
+ * `GET /repos/{owner}/{repo}/assignees`, in every repository (FRU-747). `drops`: logins GitHub takes
+ * on a new issue and leaves out with no error, as it does for an assignee the caller may not set.
+ */
+type Installation = {
+  owner: string;
+  repositories: string[];
+  public?: string[];
+  assignable?: string[];
+  drops?: string[];
+};
 
 /**
  * What GitHub gives a token that asks for no permission: the permissions of the App. `page`: the
@@ -153,7 +163,7 @@ async function fakeGithub(installations: Record<number, Installation>, page = 2)
     }
     // A token with the metadata only reads the repository, and writes nothing in it.
     const may = permitted.get(call.authorization.replace(/^Bearer /, '')) ?? {};
-    if (rest.startsWith('issues') || rest.startsWith('labels')) {
+    if (rest.startsWith('issues') || rest.startsWith('labels') || rest.startsWith('assignees')) {
       if (may.issues === undefined || (call.method !== 'GET' && may.issues !== 'write')) {
         return { status: 403, body: { message: 'Resource not accessible by integration' } };
       }
@@ -168,10 +178,37 @@ async function fakeGithub(installations: Record<number, Installation>, page = 2)
 
       return { status: 201, body: { name } };
     }
+    const owner = Object.values(installations).find((each) => each.owner === repository.split('/')[0]);
+    // FRU-747: « List assignees », a page of `per_page` at a time.
+    if (rest.startsWith('assignees') && call.method === 'GET') {
+      const all = (owner?.assignable ?? []).map((login, index) => ({ login, id: 100 + index, type: 'User' }));
+      const size = Number(call.query.get('per_page') ?? '30');
+      const at = Number(call.query.get('page') ?? '1');
+
+      return { status: 200, body: all.slice((at - 1) * size, at * size) };
+    }
     if (rest === 'issues' && call.method === 'POST') {
       const list = issues.get(repository) ?? [];
       issues.set(repository, list);
-      const { title, body, labels: names } = call.body as { title: string; body: string; labels: string[] };
+      const {
+        title,
+        body,
+        labels: names,
+        assignees = [],
+      } = call.body as { title: string; body: string; labels: string[]; assignees?: string[] };
+      // « Create an issue »: a login that cannot be assigned is a `422` of validation.
+      const unknown = assignees.filter(
+        (login) => !(owner?.assignable ?? []).includes(login) && !(owner?.drops ?? []).includes(login),
+      );
+      if (unknown.length > 0) {
+        return {
+          status: 422,
+          body: {
+            message: 'Validation Failed',
+            errors: unknown.map((value) => ({ value, resource: 'Issue', field: 'assignees', code: 'invalid' })),
+          },
+        };
+      }
       const number = list.length + 1;
       const issue: Issue = {
         id: 9000 + number,
@@ -184,6 +221,7 @@ async function fakeGithub(installations: Record<number, Installation>, page = 2)
         updated_at: '2026-10-21T10:00:00Z',
         comments: 0,
         labels: names.map((name) => ({ name })),
+        assignees: assignees.filter((login) => !(owner?.drops ?? []).includes(login)).map((login) => ({ login })),
       };
       list.push(issue);
 
@@ -802,6 +840,102 @@ async function destinationsSeen(world: World, githubApp: GithubApp, base: string
     (site) => site.destinations,
   );
 }
+
+describe('the assignee of a github place (FRU-747)', () => {
+  const people = ['ana', 'bo', ...Array.from({ length: 150 }, (_, index) => `dev-${index}`)];
+
+  it('lists the assignable people of the repository of a place, every page, with the token of that repository', async () => {
+    const { world, github, githubApp } = await worldWithGithub({
+      7: { owner: 'acme', repositories: ['web', 'api'], assignable: people },
+    });
+    const acme = await tenant(world, githubApp, 7, ['acme/web']);
+    const listed = await call(
+      world,
+      githubApp,
+      'GET',
+      `${acme.base}/connectors/${acme.connector.id}/people?place=acme%2Fweb`,
+      {
+        token: acme.token,
+      },
+    );
+    assert.equal(listed.status, 200, await listed.clone().text());
+    const { people: answered } = (await listed.json()) as { people: { id: string; name: string }[] };
+    assert.deepEqual(
+      answered.map((person) => person.id),
+      people,
+    );
+    assert.deepEqual(answered[0], { id: 'ana', name: 'ana' });
+    assert.deepEqual([...new Set(github.repositories())], ['acme/web']);
+
+    // A repository of the installation that no site sends to is not asked.
+    const other = await call(
+      world,
+      githubApp,
+      'GET',
+      `${acme.base}/connectors/${acme.connector.id}/people?place=acme%2Fapi`,
+      {
+        token: acme.token,
+      },
+    );
+    assert.equal(other.status, 404);
+  });
+
+  it('keeps an assignable person, refuses another, and assigns the issue to the one kept', async () => {
+    const { world, github, githubApp } = await worldWithGithub({
+      7: { owner: 'acme', repositories: ['web'], assignable: ['ana', 'bo'] },
+    });
+    const acme = await tenant(world, githubApp, 7, ['acme/web']);
+    const save = (assignee: string) =>
+      call(world, githubApp, 'POST', `${acme.base}/connectors/${acme.connector.id}/settings`, {
+        token: acme.token,
+        body: { place: 'acme/web', places: { 'acme/web': { assignee } } },
+      });
+
+    const refused = await save('mallory');
+    assert.equal(refused.status, 400);
+    assert.deepEqual(await refused.json(), { error: 'unknown-assignee', assignee: 'mallory' });
+    assert.equal((await save('bo')).status, 200);
+
+    assert.equal((await acme.sites[0]?.write('For Bo.'))?.status, 201);
+    const sent = github.calls.find((each) => each.method === 'POST' && each.path === '/repos/acme/web/issues');
+    assert.deepEqual((sent?.body as { assignees?: string[] } | undefined)?.assignees, ['bo']);
+    assert.deepEqual(github.issues.get('acme/web')?.[0]?.assignees, [{ login: 'bo' }]);
+  });
+
+  it('creates the issue unassigned when GitHub refuses the person, and says « Action required »', async () => {
+    const { world, github, githubApp } = await worldWithGithub({
+      7: { owner: 'acme', repositories: ['web'], assignable: ['ana'] },
+    });
+    const acme = await tenant(world, githubApp, 7, ['acme/web']);
+    // Chosen while assignable, then removed from the repository on GitHub.
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector.id, {
+      places: { 'acme/web': { assignee: 'left' } },
+    });
+
+    assert.equal((await acme.sites[0]?.write('Still arrives.'))?.status, 201);
+    assert.deepEqual(github.issues.get('acme/web')?.[0]?.assignees, []);
+    const refused = (await acme.accounts.sealedKey(acme.connector.id))?.settings.refused?.['acme/web'];
+    assert.deepEqual(
+      { ...refused, since: undefined },
+      { setting: 'assignee', cause: 'Validation Failed: assignees invalid', since: undefined, count: 1 },
+    );
+  });
+
+  it('says « Action required » when GitHub leaves the person out with no error', async () => {
+    const { world, github, githubApp } = await worldWithGithub({
+      7: { owner: 'acme', repositories: ['web'], assignable: [], drops: ['quiet'] },
+    });
+    const acme = await tenant(world, githubApp, 7, ['acme/web']);
+    await acme.accounts.setConnectorSettings(acme.workspace.id, acme.connector.id, {
+      places: { 'acme/web': { assignee: 'quiet' } },
+    });
+
+    assert.equal((await acme.sites[0]?.write('Unassigned.'))?.status, 201);
+    assert.equal(github.issues.get('acme/web')?.length, 1, 'one issue: no second creation');
+    const refused = (await acme.accounts.sealedKey(acme.connector.id))?.settings.refused?.['acme/web'];
+    assert.deepEqual([refused?.setting, refused?.cause], ['assignee', 'GitHub did not assign quiet']);
+  });
+});
 
 describe('whether the repository of a github destination is private (FRU-382)', () => {
   it('learns it when the destination is written, with a token of that repository alone that reads the metadata only', async () => {
