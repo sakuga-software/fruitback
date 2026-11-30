@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * A fake Linear that keeps what it receives, for the bench of the extension (FRU-426).
  *
@@ -51,6 +52,12 @@ export type LinearFake = {
   /** The answer of the fake, or `undefined` for a request that is not for Linear. */
   answer(url: string, init: RequestInit | undefined): Promise<Response> | undefined;
   received(): TrackerReceived;
+  /**
+   * A code of the consent (FRU-752), as Linear gives one after « Authorize »: bound to the PKCE
+   * `challenge` of the authorize address. The token route takes it once, with the verifier of that
+   * challenge only.
+   */
+  consent(challenge: string): string;
 };
 
 /**
@@ -75,7 +82,8 @@ export function createLinearFake(options: { teams?: number } = {}): LinearFake {
   const labels = new Map<string, string>();
   let granted = 0;
   /** The codes already spent, and the refresh tokens that still work: each is good once, as in Linear. */
-  const spentCodes = new Set<string>();
+  /** The codes of the consent that wait for their exchange, with their PKCE challenge. */
+  const codes = new Map<string, string>();
   const refreshTokens = new Set<string>();
 
   const graphql = (query: string, variables: Record<string, unknown>): unknown => {
@@ -202,17 +210,21 @@ export function createLinearFake(options: { teams?: number } = {}): LinearFake {
         return Promise.resolve(Response.json(body));
       }
       if (url === LINEAR_FAKE_TOKEN && init?.method === 'POST') {
-        // A code of the consent, once, or a refresh token that the fake issued and nobody used, gives a
-        // new pair of tokens. The code is not checked further: the consent page of a test is its own.
+        // A code that the consent gave, once and with the verifier of its challenge, or a refresh token
+        // that the fake issued and nobody used, gives a new pair of tokens, as Linear answers.
         const form = new URLSearchParams(String(init.body));
         const grant = form.get('grant_type');
         const code = form.get('code') ?? '';
         const refresh = form.get('refresh_token') ?? '';
+        const proved =
+          codes.get(code) !== undefined &&
+          createHash('sha256')
+            .update(form.get('code_verifier') ?? '')
+            .digest('base64url') === codes.get(code);
         const usable =
-          (grant === 'authorization_code' && code !== '' && form.get('code_verifier') && !spentCodes.has(code)) ||
-          (grant === 'refresh_token' && refreshTokens.has(refresh));
+          (grant === 'authorization_code' && proved) || (grant === 'refresh_token' && refreshTokens.has(refresh));
         if (!usable) return Promise.resolve(Response.json({ error: 'invalid_grant' }, { status: 400 }));
-        if (grant === 'authorization_code') spentCodes.add(code);
+        codes.delete(code);
         refreshTokens.delete(refresh);
         granted += 1;
         refreshTokens.add(`lin_refresh_fake_${granted}`);
@@ -243,6 +255,12 @@ export function createLinearFake(options: { teams?: number } = {}): LinearFake {
       return undefined;
     },
     received: () => ({ issues: [...issues], uploads: [...uploads], puts: [...puts], attachments: [...attachments] }),
+    consent: (challenge) => {
+      const code = `lin_code_fake_${codes.size + granted + 1}`;
+      codes.set(code, challenge);
+
+      return code;
+    },
   };
 }
 
