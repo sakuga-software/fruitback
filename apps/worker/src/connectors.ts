@@ -1,9 +1,8 @@
 import { NOTE_STAGES, type Note } from '@fruitback/shared';
 import type { AccountStore, ConnectorKind, ConnectorSettings } from './accounts.ts';
-import type { IssueText } from '@fruitback/shared';
 import { issueTextOf } from './destination-settings.ts';
 import { createAll } from './batch.ts';
-import type { ClientConfig } from './clients.ts';
+import type { ClientConfig, ClientPolicy } from './clients.ts';
 import { type GithubApp, createGithubConnectorStore, openInstallation } from './github-connector.ts';
 import { type StageExceptions, createLinearStore } from './linear.ts';
 import { deliveryBody } from './rest-connector.ts';
@@ -165,19 +164,34 @@ async function siteStages(
  * It is applied to the policy each store reads, so a store keeps the promise of `showComments`: the
  * replies are not asked for, and not returned.
  */
-function withSettings(store: NoteStore, settings: ConnectorSettings): NoteStore {
+function withSettings(
+  store: NoteStore,
+  settings: ConnectorSettings,
+  settingRefused?: ClientPolicy['settingRefused'],
+): NoteStore {
   const text = issueTextOf(settings);
-  // FRU-744: the template and the boxes reach the store with the policy it already reads the locale from.
-  const worded = text === undefined ? store : withIssueText(store, text);
+  // FRU-744: the template and the boxes reach the store with the policy it already reads the locale
+  // from. FRU-745: so do the settings of the places, and how to say that the tracker refused one.
+  const worded =
+    text === undefined && settings.places === undefined
+      ? store
+      : withPolicy(store, {
+          ...(text === undefined ? {} : { issueText: text }),
+          ...(settings.places === undefined ? {} : { places: settings.places }),
+          ...(settingRefused === undefined ? {} : { settingRefused }),
+        });
   if (settings.showComments) return worded;
   return quietStore(worded);
 }
 
-/** The store, with the template and the boxes of its connector on the policy of each creation (FRU-744). */
-function withIssueText(store: NoteStore, issueText: IssueText): NoteStore {
+/**
+ * The store, with what its connector sets on the policy of each creation: the template and the boxes
+ * (FRU-744), the settings of its places (FRU-745).
+ */
+function withPolicy(store: NoteStore, set: Pick<ClientPolicy, 'issueText' | 'places' | 'settingRefused'>): NoteStore {
   return {
     ...store,
-    create: (note, client, policy, files) => store.create(note, client, { ...policy, issueText }, files),
+    create: (note, client, policy, files) => store.create(note, client, { ...policy, ...set }, files),
   };
 }
 
@@ -455,7 +469,13 @@ export function createConnectorStores(
       ? await pluginStore(kept.kind, held, reach)
       : await TRACKERS[kept.kind](held, reach);
 
-    return delivering(withSettings(store, kept.settings), accounts, connector, now);
+    // FRU-745: a setting the tracker refused is kept on the connector, for « Action required ».
+    const refused: ClientPolicy['settingRefused'] = async (place, setting, cause) => {
+      console.error(`[fruitback] the tracker refused the setting ${setting} of ${connector} ${place}: ${cause}`);
+      await accounts.noteSettingRefused(connector, place, setting, cause, now());
+    };
+
+    return delivering(withSettings(store, kept.settings, refused), accounts, connector, now);
   };
 }
 
