@@ -81,7 +81,7 @@ export function DestinationSettings({
   return (
     <Drawer open onClose={onClose} title={name} closeLabel={t('Close')}>
       <div className="flex flex-col gap-[20px]" data-destination-settings={key}>
-        <p className="-mt-[12px] text-small text-muted">{`${tool} · ${sourceLine(connector)}`}</p>
+        <p className="text-small text-muted">{`${tool} · ${sourceLine(connector)}`}</p>
         {refusal === undefined ? null : (
           <div data-setting-refused={refusal.setting}>
             <Problem>
