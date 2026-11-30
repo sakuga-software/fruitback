@@ -131,6 +131,25 @@ export function forgetAnalyticsTarget(): void {
 }
 
 /**
+ * `save`, one call at a time, in the order they were asked (#b382b6): a write of the account that
+ * `followConsent` started just before a click on the banner reaches the worker before the click's, so
+ * the newer answer is the one the account keeps.
+ */
+export function oneAtATime<T>(save: (value: T) => Promise<boolean>): (value: T) => Promise<boolean> {
+  let last: Promise<unknown> = Promise.resolve();
+
+  return (value) => {
+    const next = last.then(
+      () => save(value),
+      () => save(value),
+    );
+    last = next.catch(() => undefined);
+
+    return next.catch(() => false);
+  };
+}
+
+/**
  * The answer of this browser, written on the account of `GET /console/me` when the account holds none
  * yet (FRU-758): an answer given on the landing, before the sign-in. An account that holds an answer
  * keeps it: it may be newer than this cookie (a refusal given in another browser), and only a click on

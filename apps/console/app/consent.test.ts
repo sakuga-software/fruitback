@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   CONSENT_DAYS,
   analyticsTarget,
+  oneAtATime,
   consentCookie,
   cookieDomainOf,
   followConsent,
@@ -99,6 +100,38 @@ describe('whether the console asks (FRU-758)', () => {
 });
 
 describe('the answer written on the account (FRU-758)', () => {
+  it('writes one answer at a time, in the order asked, so the newer one is kept (#b382b6)', async () => {
+    const started: string[] = [];
+    const done: string[] = [];
+    const answers: Array<() => void> = [];
+    const save = oneAtATime(async (consent: string) => {
+      started.push(consent);
+      await new Promise<void>((resolve) => answers.push(resolve));
+      done.push(consent);
+
+      return true;
+    });
+    // `followConsent` sends the older cookie, then a click sends the newer answer before it is done.
+    const older = save('granted');
+    const newer = save('denied');
+    await Promise.resolve();
+    assert.deepEqual(started, ['granted'], 'the click left before the write of the cookie was done');
+    answers.shift()?.();
+    await older;
+    await new Promise((resolve) => setImmediate(resolve));
+    answers.shift()?.();
+    assert.equal(await newer, true);
+    assert.deepEqual(done, ['granted', 'denied']);
+    // A save that fails does not stop the next one.
+    const failing = oneAtATime(async (consent: string) => {
+      if (consent === 'granted') throw new Error('down');
+
+      return true;
+    });
+    assert.equal(await failing('granted'), false);
+    assert.equal(await failing('denied'), true);
+  });
+
   it('sends the answer of this browser to an account that holds none, and never over an answer of the account', () => {
     const sent: string[] = [];
     const save = async (consent: string) => {

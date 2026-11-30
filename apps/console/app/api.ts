@@ -9,7 +9,7 @@
  */
 
 import { type Appearance, forgetAppearance } from './appearance.ts';
-import { type Consent, followConsent } from './consent.ts';
+import { type Consent, followConsent, oneAtATime } from './consent.ts';
 import { locale } from './i18n.ts';
 import type { PluginKind } from './trackers/plugin.ts';
 import { WORKSPACE_SUSPENDED_ERROR } from './problems.ts';
@@ -714,9 +714,9 @@ export function saveAppearance(appearance: Appearance | null): Promise<boolean> 
  * so that the worker knows it. `false` when it did not take it: the cookie of this browser keeps it,
  * and the next `/console/me` sends it again.
  */
-export function saveConsent(consent: Consent): Promise<boolean> {
-  return call('POST', '/console/me/analytics-consent', { consent }, { quiet: true }).then((answer) => answer.ok);
-}
+export const saveConsent: (consent: Consent) => Promise<boolean> = oneAtATime((consent: Consent) =>
+  call('POST', '/console/me/analytics-consent', { consent }, { quiet: true }).then((answer) => answer.ok),
+);
 
 /** Whether a person is signed in in this tab: a `/console/me` answered, and no `401` since. */
 export function signedIn(): boolean {
