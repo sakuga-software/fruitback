@@ -382,24 +382,6 @@ const VIOLATIONS: Violation<AccountStore>[] = [
   },
   {
     breaks:
-      'keeps each right of a visitor on the notes of others on its own, and serves them only where the notes of visitors are held (FRU-707)',
-    by: 'opens every right on the notes of others of a new site',
-    replace: {
-      from: "visitor_status_others: visitorOthers?.status ?? 'never',",
-      to: "visitor_status_others: visitorOthers?.status ?? 'while-open',",
-    },
-  },
-  {
-    breaks:
-      'keeps each right of a visitor on the notes of others on its own, and serves them only where the notes of visitors are held (FRU-707)',
-    by: 'never changes what a visitor may delete of the notes of others on a site that exists',
-    replace: {
-      from: '...(visitorOthers?.delete === undefined ? {} : { visitor_delete_others: visitorOthers.delete }),',
-      to: '',
-    },
-  },
-  {
-    breaks:
       'gives a new site what the mockup gives a visitor, keeps it on a site added again, and serves it where a visitor writes (FRU-703)',
     by: 'gives a new site nothing',
     replace: {

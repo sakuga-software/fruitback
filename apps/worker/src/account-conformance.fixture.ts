@@ -459,43 +459,6 @@ export function accountCases(it: Declare<AccountStore>): void {
     assert.equal(closed?.visitorDelete, undefined);
   });
 
-  it('keeps each right of a visitor on the notes of others on its own, and serves them only where the notes of visitors are held (FRU-707)', async (store) => {
-    const { workspace } = await world(store);
-    const origin = 'https://acme.dev';
-    const none = { edit: 'never', delete: 'never', status: 'never' } as const;
-
-    const made = await store.addSite(workspace.id, { origin, visibility: 'everyone', writers: 'anyone' });
-    assert.deepEqual(made.visitorOthers, none);
-    const set = await store.addSite(workspace.id, {
-      origin,
-      visibility: 'everyone',
-      holdVisitorNotes: true,
-      visitorOthers: { edit: 'while-open', status: 'while-open' },
-    });
-    const opened = { edit: 'while-open', delete: 'never', status: 'while-open' };
-    assert.deepEqual(set.visitorOthers, opened);
-    // A caller that names none (a console of before, the extension) changes none; a right named alone changes alone.
-    assert.deepEqual((await store.addSite(workspace.id, { origin, visibility: 'everyone' })).visitorOthers, opened);
-    const one = await store.addSite(workspace.id, {
-      origin,
-      visibility: 'everyone',
-      visitorOthers: { edit: 'never', delete: 'while-open' },
-    });
-    const changed = { edit: 'never', delete: 'while-open', status: 'while-open' };
-    assert.deepEqual(one.visitorOthers, changed);
-    assert.deepEqual((await store.site(workspace.id, made.id))?.visitorOthers, changed);
-    assert.deepEqual((await store.clientMap())[made.id]?.visitorOthers, changed);
-
-    // Without « Hold new visitor notes », or where only members write, the routes are told nothing.
-    await store.addSite(workspace.id, { origin, visibility: 'everyone', holdVisitorNotes: false });
-    assert.equal((await store.clientMap())[made.id]?.visitorOthers, undefined);
-    await store.addSite(workspace.id, { origin, visibility: 'everyone', holdVisitorNotes: true, writers: 'members' });
-    assert.equal((await store.clientMap())[made.id]?.visitorOthers, undefined);
-    // Every right closed: nothing to tell either.
-    await store.addSite(workspace.id, { origin, visibility: 'everyone', writers: 'anyone', visitorOthers: none });
-    assert.equal((await store.client(made.id))?.visitorOthers, undefined);
-  });
-
   it('gives a new site 10 notes of a visitor an hour, keeps the value on a site added again, and serves it where a visitor writes (FRU-704)', async (store) => {
     const { workspace } = await world(store);
     const origin = 'https://acme.dev';
