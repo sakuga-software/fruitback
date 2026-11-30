@@ -25,6 +25,20 @@ export const FRENCH: Readonly<Record<string, string>> = {
     'Vous n’êtes toujours pas connecté. Connectez-vous dans l’autre onglet, puis continuez.',
   'Loading…': 'Chargement…',
 
+  // FRU-758: the banner of the cookies of the Cloud, and « Cookie settings » of My account.
+  'Cookies on Fruitback Cloud': 'Les cookies de Fruitback Cloud',
+  'With your consent, Fruitback Cloud measures how teams get started, from the account to the first note, with PostHog in the EU. Nothing is loaded and no cookie of PostHog is set until you accept. Your notes, your pages and your visitors are never measured.':
+    'Avec votre accord, Fruitback Cloud mesure comment les équipes démarrent, du compte à la première note, avec PostHog dans l’UE. Rien n’est chargé et aucun cookie de PostHog n’est posé avant que vous acceptiez. Vos notes, vos pages et vos visiteurs ne sont jamais mesurés.',
+  'What is measured': 'Ce qui est mesuré',
+  Refuse: 'Refuser',
+  Accept: 'Accepter',
+  'Cookie settings': 'Réglages des cookies',
+  'You have not answered yet.': 'Vous n’avez pas encore répondu.',
+  'You accepted the measure on {day}.': 'Vous avez accepté la mesure le {day}.',
+  'You refused the measure on {day}.': 'Vous avez refusé la mesure le {day}.',
+  'Fruitback Cloud measures how teams get started with PostHog in the EU, and only with your consent.':
+    'Fruitback Cloud mesure comment les équipes démarrent avec PostHog dans l’UE, et seulement avec votre accord.',
+
   'My account': 'Mon compte',
   'Your name on notes, your addresses and how you sign in.':
     'Votre nom sur les notes, vos adresses et comment vous vous connectez.',

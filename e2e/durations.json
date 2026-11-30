@@ -28,6 +28,7 @@
   "console-connectors-catalogue.spec.ts": 23.2,
   "console-connectors-narrow.spec.ts": 4.0,
   "console-connectors-table.spec.ts": 35.0,
+  "console-consent.spec.ts": 11.8,
   "console-cookie-session.spec.ts": 45,
   "console-destination-settings.spec.ts": 14.6,
   "console-domains.spec.ts": 3.7,
