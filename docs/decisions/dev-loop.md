@@ -496,7 +496,10 @@ was not measured again: no Firefox 158 is on the machine, and none was installed
   part of the tool.
 - Firefox waits for a Playwright that ships Firefox 158 or later, then it is measured again.
 
-The tickets of steps 2 to 8 are in Linear, linked to FRU-740.
+The tickets of steps 2 to 8, in Linear: FRU-762 (the package: loading, isolation, popup, options,
+storage, badge), FRU-763 (the side panel as a `Page`), FRU-764 (host access during a spec, and the
+refusal path), FRU-765 (the service worker and the alarms), FRU-766 (Firefox, once Playwright ships
+158 or later), FRU-767 (the Safari checklist and the Xcode smoke test) and FRU-768 (the guide).
 
 ## The public demonstration (FRU-79)
 
