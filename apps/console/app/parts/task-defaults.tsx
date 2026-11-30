@@ -228,7 +228,7 @@ export function TaskDefaultsPanel({
             {t('Cancel')}
           </Button>
           {/* Only once the lists are read: a save from a panel that did not load would send what the
-            person never saw (review of #1032). */}
+            person never saw (a finding of the review of FRU-751). */}
           <Button disabled={saving || listed === undefined} onClick={() => void save()}>
             {t('Save')}
           </Button>
