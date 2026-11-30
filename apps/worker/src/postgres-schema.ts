@@ -140,6 +140,12 @@ export const sites = pgTable(
     // for good (`deleted-notes.ts`): 7, 30 or 90. 30 by default, as the mockup draws it, those of
     // before included.
     deleted_notes_keep_days: integer('deleted_notes_keep_days').notNull().default(30),
+    // FRU-706: « How a visitor is recognised »: `browser` (the key of the browser, FRU-700), the value
+    // of every site of before, or `signed` (the backend of the site signs who the visitor is).
+    visitor_identity: text('visitor_identity').notNull().default('browser'),
+    // FRU-706: the key the backend of the site signs with, sealed with `FRUITBACK_SECRETS_KEY`
+    // (`secrets.ts`, AES-256-GCM). Empty until an admin makes one. Never the key in clear.
+    identity_key: text('identity_key'),
   },
   (table) => [
     foreignKey({
@@ -1152,6 +1158,30 @@ export const held_notes = pgTable(
     // The queue of a workspace, newest first, and the sweep of the notes that waited too long.
     index('held_notes_by_workspace').on(table.workspace_id, table.held_at),
     index('held_notes_by_time').on(table.held_at),
+  ],
+);
+
+/**
+ * The browsers of a site whose visitor confirmed an address (FRU-705), « A confirmed e-mail » of the
+ * tab « Access ». `visitor` is the digest of the key of the browser (FRU-700), `identity` the digest of
+ * the site and of the address (`emailVisitorDigestOf`): never the key, never the address. Every browser
+ * that confirmed the same address is the same visitor. It goes with its site.
+ */
+export const visitor_addresses = pgTable(
+  'visitor_addresses',
+  {
+    site_id: text('site_id').notNull(),
+    visitor: text('visitor').notNull(),
+    identity: text('identity').notNull(),
+    confirmed_at: instant('confirmed_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'visitor_addresses_pkey', columns: [table.site_id, table.visitor] }),
+    foreignKey({
+      name: 'visitor_addresses_site_id_fkey',
+      columns: [table.site_id],
+      foreignColumns: [sites.id],
+    }).onDelete('cascade'),
   ],
 );
 

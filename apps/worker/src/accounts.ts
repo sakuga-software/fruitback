@@ -7,6 +7,7 @@ import { NOTE_STAGES, type NoteStage, type TaskIssue } from '@fruitback/shared';
 import type { ClientMap } from './clients.ts';
 import { PLUGIN_KINDS } from './trackers/kinds.ts';
 import type { NewTask, TaskChange, TaskLabel, TasksChange } from './task-fields.ts';
+import type { DestinationSettings, PlaceSetting, SettingsPatch } from './destination-settings.ts';
 
 /**
  * People, teams and the sites a team reviews (FRU-96).
@@ -375,6 +376,22 @@ export type VisitorNoteLimit = (typeof VISITOR_NOTE_LIMITS)[number];
 export const DEFAULT_VISITOR_NOTES_PER_HOUR: VisitorNoteLimit = 10;
 
 /**
+ * How the worker knows a visitor with no account as the author of their notes (FRU-706), the card
+ * « How a visitor is recognised » of the tab « Access ».
+ *
+ * - `browser`: the key of their browser (FRU-700). The default, and the value of every site of before.
+ * - `signed`: the backend of the site signs who the visitor is, with the key of the site
+ *   (`identityKey`), in a token the widget sends (`init({ identityToken })`). Their notes are theirs on
+ *   every device. A token that does not verify falls back on the key of the browser.
+ *
+ * - `email` (FRU-705): the key of the browser, and an address the visitor confirms by a link before
+ *   their first edit or deletion. Once confirmed, their notes are theirs on every browser that
+ *   confirmed the same address. An address not confirmed gives no right.
+ */
+export const VISITOR_IDENTITIES = ['browser', 'signed', 'email'] as const;
+export type VisitorIdentity = (typeof VISITOR_IDENTITIES)[number];
+
+/**
  * How many days a note its visitor deleted is kept before it is erased for good (FRU-704), as the line
  * « Deleted notes » of the card « Safeguards » offers them: `deleted-notes.ts`. A member restores it
  * meanwhile. 30 by default, the value of the mockup, for the sites of before too.
@@ -450,6 +467,15 @@ export type Site = {
   keepNoteVersions: boolean;
   /** The days a note its visitor deleted is kept, then erased for good (FRU-704): `deleted-notes.ts`. */
   deletedNotesKeepDays: DeletedNoteKeep;
+  /** How a visitor is recognised (FRU-706). `signed` gives nothing to the routes without `identityKey`. */
+  visitorIdentity: VisitorIdentity;
+  /**
+   * FRU-706: the key the backend of the site signs its visitors with, sealed with `FRUITBACK_SECRETS_KEY`
+   * (`secrets.ts`). Absent: none was made. WARNING: never in an answer of the console. The console
+   * shows the key once, when it is made (`POST …/sites/<id>/identity-key`), and says only whether
+   * there is one after that.
+   */
+  identityKey?: string;
   /**
    * Whether a visitor is offered one e-mail when their note is done (FRU-604). Off by default, and of
    * no effect on a site whose notes come from its members only: `offersDoneNotice`.
@@ -602,8 +628,13 @@ export type ConnectorAttention = { reason: ConnectorTrouble; since: string };
  * - `stages`: the exceptions to the projection by type, by **id** of the state of the tracker, never
  *   by its name. A state that is renamed keeps its colour. A state with no entry takes the stage of
  *   its type, as before.
+ * - The settings of its destinations (FRU-743, `destination-settings.ts`): each one optional, and absent
+ *   is the behaviour of before.
  */
-export type ConnectorSettings = { showComments: boolean; stages: Readonly<Record<string, NoteStage>> };
+export type ConnectorSettings = {
+  showComments: boolean;
+  stages: Readonly<Record<string, NoteStage>>;
+} & DestinationSettings;
 
 export const DEFAULT_CONNECTOR_SETTINGS: ConnectorSettings = { showComments: true, stages: {} };
 
@@ -867,7 +898,8 @@ export type AccountStore = {
    * caller that does not know the field opens nothing and closes nothing. The same for
    * `visitorEdit` and `visitorDelete` (FRU-703), with `DEFAULT_VISITOR_RIGHT` for a new site, and for
    * `visitorNotesPerHour` (FRU-704), with `DEFAULT_VISITOR_NOTES_PER_HOUR`, and `holdVisitorNotes`, off, and
-   * `keepNoteVersions`, on, and `deletedNotesKeepDays`, with `DEFAULT_DELETED_NOTE_KEEP`.
+   * `keepNoteVersions`, on, and `deletedNotesKeepDays`, with `DEFAULT_DELETED_NOTE_KEEP`, and
+   * `visitorIdentity` (FRU-706), `browser`. `addSite` never writes the key of the site.
    */
   addSite(
     workspace: string,
@@ -882,6 +914,7 @@ export type AccountStore = {
       holdVisitorNotes?: boolean;
       keepNoteVersions?: boolean;
       deletedNotesKeepDays?: DeletedNoteKeep;
+      visitorIdentity?: VisitorIdentity;
     },
   ): Promise<Site>;
   sites(workspace: string): Promise<Site[]>;
@@ -925,6 +958,11 @@ export type AccountStore = {
   siteTrackerColours(workspace: string, site: string): Promise<boolean | undefined>;
   /** Turns that switch. `false` when the site is not of this workspace. */
   setSiteTrackerColours(workspace: string, site: string, on: boolean): Promise<boolean>;
+  /**
+   * FRU-706: the key the backend of a site signs its visitors with, sealed, in place of the one before.
+   * `false` when the site is not of this workspace. The caller seals it; the store keeps what it gets.
+   */
+  setSiteIdentityKey(workspace: string, site: string, sealed: string): Promise<boolean>;
   /**
    * Adds a status to a site, or changes the one of that source and key: its name, stage, colours,
    * position and whether it is hidden. Its `origin` is written once, when it is added. A status the
@@ -1205,10 +1243,26 @@ export type AccountStore = {
     now: number,
   ): Promise<void>;
   /**
-   * What a workspace set on its connector (FRU-102). `false` when the connector is not of this
-   * workspace, and then nothing changes.
+   * What a workspace sets on its connector (FRU-102, FRU-743): `patch` merged into what the row keeps,
+   * in one transaction. A field the patch does not name stays, also one this worker does not know.
+   * `not-found` when the connector is not of this workspace, and then nothing changes.
    */
-  setConnectorSettings(workspace: string, connector: string, settings: ConnectorSettings): Promise<boolean>;
+  setConnectorSettings(
+    workspace: string,
+    connector: string,
+    patch: SettingsPatch,
+  ): Promise<ConnectorSettings | 'not-found' | 'too-many-places'>;
+  /**
+   * The tracker refused `setting` for the place `place` of `connector` (FRU-743): the destination says
+   * « Action required » until the next save from its panel. It never rejects.
+   */
+  noteSettingRefused(
+    connector: string,
+    place: string,
+    setting: PlaceSetting,
+    cause: string,
+    now: number,
+  ): Promise<void>;
   /**
    * The name a workspace gives its connector (FRU-404), or `undefined` to take it away. `false` when
    * the connector is not of this workspace, and then nothing changes.
@@ -1406,6 +1460,9 @@ export function clientOf(site: Site): ClientMap[string] {
           ...(site.holdVisitorNotes ? { holdVisitorNotes: true as const } : {}),
           // FRU-704: an edit or a deletion keeps the version of before. Absent: none is kept.
           ...(site.keepNoteVersions ? { keepNoteVersions: true as const } : {}),
+          // FRU-706: how a visitor is recognised, and the key of the site, still sealed: `app.ts`
+          // opens it for the request that names this site. `signed` with no key is the browser.
+          ...visitorIdentityOf(site),
         }
       : {}),
     // The first place is where the client routes, as when a site had one destination.
@@ -1418,6 +1475,21 @@ export function clientOf(site: Site): ClientMap[string] {
           destinations: places,
         }),
   };
+}
+
+/**
+ * FRU-706, FRU-705: how the routes recognise a visitor of a site where anybody writes. `signed` with no
+ * key is the browser: nobody can sign. `email` stays `email`: `app.ts` reads it as the browser on a
+ * worker that sends no e-mail.
+ */
+function visitorIdentityOf(
+  site: Pick<Site, 'visitorIdentity' | 'identityKey'>,
+): { visitorIdentity: 'browser' | 'email' } | { visitorIdentity: 'signed'; sealedIdentityKey: string } {
+  if (site.visitorIdentity === 'signed' && site.identityKey !== undefined) {
+    return { visitorIdentity: 'signed', sealedIdentityKey: site.identityKey };
+  }
+
+  return { visitorIdentity: site.visitorIdentity === 'email' ? 'email' : 'browser' };
 }
 
 /**

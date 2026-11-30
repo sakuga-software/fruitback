@@ -1673,6 +1673,31 @@ sets the list in the console, and a note goes to the first place unless a member
   list is short. A place that cannot be read answers `502` for the page, like one connector that
   cannot be used.
 
+### The settings of a destination (FRU-743)
+
+The settings of a destination say what a note becomes when it arrives at a place of a tracker. They
+are kept in `connectors.settings`, the JSON of the connector, so every site that sends to one place
+shares them. `docs/decisions/worker.md`, « The settings of a destination », is the model.
+
+- Only an owner or an admin of the workspace of the connector writes them, or reads them alone:
+  `GET` and `POST /console/workspaces/<id>/connectors/<connector>/settings`, for every kind
+  (`manage-workspace`). A member or a guest gets `403`. A connector of another workspace answers
+  `404`, as one that does not exist.
+- A kind takes only the settings of its `capabilities`: what its tool takes and this worker applies.
+  Any other setting is refused with `400 setting-not-taken` and its name, and nothing is written. A
+  value that is not a setting is refused with `400 invalid-settings`, the whole request with it.
+- A save is a patch. The worker merges it into the stored JSON in one transaction that holds the row
+  of the connector. A field that the save does not name stays, and so does a field that only a
+  later worker knows. Two saves wait for each other, and neither takes away what the other wrote.
+- `refused` is written by the worker only. It keeps, by place, the setting that the tracker refused
+  when an issue was created, the cause the tracker wrote (300 characters at most), the first moment
+  and the count of issues. A request that names `refused` is refused whole with `400
+  invalid-settings`. A save from the panel of a place (`place` in the body) ends the refusal of that
+  place, and of no other.
+- The settings, `refused` with them, are in the list of the connectors, which every person who sees
+  the tracker reads (`see-tracker`). The cause is the words of the tracker about one setting of the
+  workspace: no key, no note, no person.
+
 ### A domain a workspace proves it owns, to cover its previews (FRU-103)
 
 A wildcard in team mode lends the reviewer's session to every page it covers, and nothing in a
@@ -1756,6 +1781,14 @@ by consent at Linear, and no personal key is typed.
   console or in the popup. The
   connector keeps its id, its sites and its settings. A consent for another workspace of Linear than
   the one of the connector changes nothing on that connector.
+- A connection that step 3 of the setup starts names a site in its ticket. The start route
+  takes only a site of the workspace of the ticket (`404 site-not-found` otherwise), and the site
+  goes with the `state`, which the browser never sees. At the way back, after the role is asked
+  again, the worker writes the team as the one destination of that site only when Linear answers
+  one team, through the check of a place that the console uses (`placeOf`: a connector and a site
+  of the workspace, a team the token reaches). With several teams it writes nothing, and the person
+  chooses in the console with the usual route and its `manage-sites`. A connection of « Connectors »
+  names no site and changes none. « Reconnect Linear », which names its connector, changes no site either. A consent from step 3 that finds the connector of the same workspace of Linear in this workspace makes that connector the destination of the site, as a new one would: the person chose « Send to Linear » for that site.
 - Disconnecting removes the connector whatever Linear answers, then revokes the pair at Linear when
   no connector of the instance still holds it. A pair kept before the worker knew its workspace of
   Linear was made for its connector alone, and is revoked.
@@ -1873,6 +1906,12 @@ of a workspace installs it on GitHub, and GitHub sends the person back to
   does not revoke the token: that call sends the token and the secret to another route. Keep
   « Expire user authorization tokens » on in the settings of the App, so the token ends in eight
   hours. With that setting off, the token stays valid until the person revokes the App.
+- An installation that step 3 of the setup starts names a site, as for Linear: a site of
+  the workspace of the ticket, carried by the `state`. Once the installation is attached, the worker
+  writes its repository as the one destination of that site only when the installation covers one
+  repository, through `placeOf`. A public repository is written all the same, as a person who chose
+  it in the console can: the setup says « An issue in a repository », and the tab « Destinations »
+  warns about a public one. An installation of « Connectors » changes no site.
 - No code, no connector. GitHub sends the `code` only when « Request user authorization (OAuth)
   during installation » is on in the settings of the App. Without a `code`, the worker cannot check who
   reaches the installation: it attaches nothing, answers `unauthorized-app`, and says the setting in
@@ -2778,8 +2817,9 @@ them by a key that their browser holds, and by nothing else.
 - What the key is. 32 random bytes that the widget makes at the first note a visitor sends with no
   account, keeps in the `localStorage` of the page under the id of the site, and sends in the
   header `X-Fruitback-Visitor` with each call. **It is not a proof of who somebody is**: any script of
-  the page reads it, and whoever holds it is taken for this browser. A widget that a site mounts with
-  an identity token, or that the extension carries, makes none.
+  the page reads it, and whoever holds it is taken for this browser. A widget that the extension
+  carries makes none. A widget that a site mounts with an identity token keeps one too: a
+  token that the worker does not take falls back on it, below.
 - What the worker keeps. A SHA-256 digest of the key and of the site, in `note_index.author_visitor`,
   for a note of a visitor only. Never the key. The same key gives another digest on another site, so
   a digest read from the database opens nothing elsewhere.
@@ -2795,8 +2835,9 @@ them by a key that their browser holds, and by nothing else.
   that route:
   - the author the index keeps must be `visitor:<digest>` of this key on this site, else `403
     not-allowed`; a member of the team is refused too;
-  - no key, or a key of another shape, is `401 identity-required`; a request with a token is never
-    read as a visitor, so a session that ended is told so;
+  - no key, or a key of another shape, is `401 identity-required`; a session of the worker is never
+    read as a visitor, even one that ended, so it is told so; a token of a site is read as in the
+    next section;
   - the site must let its visitors edit, « While open » in the tab « Access » (`visitorEdit`, read by
     `visitorMay`; only a site that takes the notes of anybody has it), else `403 not-allowed`;
   - the note must be open, read in the store for the request and again under the lock of the row,
@@ -2833,6 +2874,93 @@ them by a key that their browser holds, and by nothing else.
   and `visitor-delete.test.ts`, and the case that holds it fails.
 - CORS. The header is not safelisted, so `Access-Control-Allow-Headers` lists it. A read of a
   visitor who sent a note is then preflighted, as a read with a token is.
+
+### A visitor the site signs (FRU-706)
+
+A site whose people sign in to its own app can say who its visitor is: « Signed by your site » in the
+tab « Access ». Their notes are theirs on every device, with the rights of a visitor known by their
+browser, and no more.
+
+- The key of the site. An owner or an admin makes it in the tab « Access »
+  (`POST /console/workspaces/<id>/sites/<id>/identity-key`, `manage-sites`): 32 random bytes. The
+  answer holds it **once**, with `Cache-Control: no-store`; no route gives it again, and the list of
+  the sites says only `set`, `none` or `unavailable`. The worker keeps it sealed with
+  `FRUITBACK_SECRETS_KEY` (AES-256-GCM, `secrets.ts`), as the keys of the connectors: a copy of the
+  database holds no key that signs. A new key replaces the one before at once. No new secret of the
+  instance: a worker with no `FRUITBACK_SECRETS_KEY` keeps no key of a site, and the console says so.
+  test:`shows the key once, to a role that manages the sites, and says only that there is one after`.
+- What the backend of the site signs. A JWT HS256 with the key of the site: `sub` (who the visitor is
+  for the site), `exp`, and optionally `name` and `email`, as `docs/install/identified-reporters.md`
+  shows. The widget sends it in `Authorization` (`init({ identityToken })`), never in the note. The
+  verifier is the one above: `HS256` asserted, `exp` required, constant time, 4 KiB at most.
+- What it opens. The worker keeps a SHA-256 digest of the site and of `sub`, with another prefix than
+  the key of a browser, in `note_index.author_visitor`; never `sub`. That digest opens the notes of
+  this person on this site, on every device, while they are open: `mine`, the edit and the deletion,
+  with every guard of the edit and of the deletion above (the setting of the site, the stage, the
+  replies of a minute). A note of another person of the site, or of a browser, is never theirs.
+  test:`gives the notes of a signed person to them on every device, and to nobody else`,
+  test:`lets the signed person edit and delete their open note from another device, and nobody else`.
+- A person the site signed is a visitor all the same: the safeguards of the site count them by their
+  digest (the notes of the hour, « Hold new visitor notes »). The reporter in the tracker is the one
+  the token names, `verified`, as for any token a site signs.
+  test:`counts the notes of a signed person by the hour on every device, as a visitor`,
+  test:`names the person as the site signed them, and says so in the read`.
+- A token that does not verify gives nothing more than the key of the browser. On a site where
+  anybody writes, a token that expired, that another key signed, or that a site sends after it
+  stopped signing, is no identity: the request is read as if it had no token, and the key of the
+  browser decides, a claim with no `verified`. A session of the worker is never read so: one that
+  ended is still told `401`. test:`falls back on the key of the browser for a token that expired, with no right more`,
+  test:`falls back on the key of the browser for a token signed with another key`,
+  test:`still tells a session of the worker that expired that it ended: it is never read as a visitor`,
+  test:`falls back on the key of the browser once the site stops signing, and recognises nobody by a token`.
+- A key that does not open (a database restored on an instance with another `FRUITBACK_SECRETS_KEY`)
+  is no key: the site recognises its visitors by their browser.
+  test:`knows a visitor by their browser on a worker that cannot open the key of the site`.
+- It is the word of the site. Whoever holds the key of the site signs any `sub`, so a site that
+  leaks it lets anybody act on the open notes of its signed visitors, on that site only. The key opens
+  nothing of the workspace, no other site, and no session: a token of a site is never a member.
+- Each guard is taken out of a copy of its module in `visitor-signed.test.ts`, and the case that
+  holds it fails.
+
+### A visitor known by a confirmed address
+
+A site can recognise its visitors by an address they confirm: « A confirmed e-mail » in the tab
+« Access ». Their notes are theirs on every browser that confirmed the same address, with the rights
+of a visitor and no more.
+
+- An address not confirmed gives no right. On such a site, a browser that confirmed none reads its own
+  notes, and its edit and its deletion are refused with `403 email-required`.
+  test:`gives no right to a browser that confirmed no address, and says so in the read`.
+- The link. `POST /feedback/visitor/email` takes an address and a page of the site, with the key of
+  the browser, and sends one message: a link to that page, `#fruitback-confirm=<token>`. The token is
+  an HMAC-SHA256 under a key derived from `FRUITBACK_AUTH_SECRET` for this use alone, and names the
+  site, the digest of the key of the browser that asked, the digest of the address and the expiry. It
+  works 30 minutes, and once: the first open claims it in `Kv` with one atomic count, so a second open,
+  at the same moment too, is refused; a confirmation that the database did not keep gives the claim
+  back, and the link stays good. The worker keeps nothing for a link nobody opens.
+  test:`keeps the link good when the confirmation was not kept, then spends it once it is (review of #1013)`,
+  test:`confirms once when the link is opened twice at the same moment (review of #1013)`.
+- What a confirmation proves, and no more: that the person who opened the link reads the mailbox of
+  the address, in the browser that asked for it. It is the design: whoever reads a mailbox is the
+  visitor of that address on the site, and gets the open notes of every browser that confirmed it.
+  An address typed and never opened from its mailbox proves nothing and gives nothing.
+  test:`sends a link to the page, holding no address and no key, and lets the browser that asked confirm it once`,
+  test:`refuses a link that ran out, of another site, or edited`.
+- Only the browser that asked confirms. `POST /feedback/visitor/confirm` compares the key of the
+  browser with the one the link names: a link sent to the address of somebody else, or forwarded,
+  opens nothing in another browser (`403 other-browser`), and stays good for the browser that asked.
+  test:`confirms only in the browser that asked: a link opened elsewhere opens nothing, and stays good`.
+- What is kept. `visitor_addresses` holds the digest of the key of the browser and the digest of the
+  site and of the address, never the key and never the address. Once confirmed, the notes of that
+  browser on the site are the notes of the address, on every browser that confirms it.
+  test:`gives the notes of the address to another browser that confirms the same address, and to nobody else`.
+- The sends are counted as the address of a note done: per caller and per site, before any message.
+  A page of another origin, or an address of another shape, sends nothing.
+  test:`refuses an address of another shape, and a page of another origin`.
+- A worker that sends no e-mail has neither route, and the console refuses the option.
+  test:`refuses « A confirmed e-mail » on a worker that sends no e-mail, and offers it on one that does`.
+- The guards are taken out of a copy of their module in `visitor-email.test.ts`, and the case that
+  holds each one fails.
 
 ### The versions of a note (FRU-704)
 
@@ -2911,13 +3039,14 @@ many notes a visitor with no account may leave there in an hour: « No limit »,
 /feedback` counts them before anything is written; over it, `429 visitor-limit` with the limit, and
 the widget says « Send it again later » with the text kept.
 
-- Who is counted. A caller with no token, on a site that takes the notes of anybody. A session of a
-  member, a token that the site signs, a site of its members only and a client of
+- Who is counted. A caller with no token, on a site that takes the notes of anybody, and a person
+  the site signed, by their digest. A session of a member, a token that a site signs where it does
+  not recognise its visitors that way, a site of its members only and a client of
   `FRUITBACK_CLIENTS` are not counted.
   test:`never counts a member of the workspace, after a visitor spent the hour`.
   A visitor is what `attributionFor` names one, after the token was read: a token that does not
-  verify is refused with `401` before the count, never taken for a member.
-  test:`lets no token that does not verify pass the count: it is refused, and writes nothing (review of #984)`.
+  verify is counted as the browser it came with, never taken for a member.
+  test:`lets no token that does not verify pass the count: it counts as the browser it came with, and writes nothing (review of #984, FRU-706)`.
 - Two counts, by site. The key of the browser (its digest, `visitorDigestOf`) at the limit, and the
   address at three times it, as the people of one office share an address. Over either one refuses;
   with no key the address counts alone, so a visitor who clears their key meets it.
@@ -3123,6 +3252,16 @@ Chrome, `sidebar_action` on Firefox. It is a page of the extension, `sidepanel.h
   test:`is carried only while the window holds the activation of a gesture (review of #648)`). It
   gains nothing: the panel is a page of the extension that reads nothing of the site, and the answer
   says only whether it opened. A page where Fruitback is not on cannot reach the bridge.
+- And from the button of the widget that a site in team mode embeds itself. In team mode the
+  extension puts `openSidebar` on `window.fruitbackExtension`, beside the transport, and the site
+  passes it to `init`. It posts the same `open-panel-request` on the same bridge, so the same
+  conditions bound it: a gesture of the person, read in the isolated world, once in 2 s per tab, and
+  the widget opens its own list when the answer is `false` or does not come in 3 s. A script of the
+  site can call it whenever it wants. It gets nothing that it could not post on the bridge before:
+  the panel may open in the seconds after a click or a key of the person on the page, and the answer
+  says only whether it opened (`e2e/extension-site-panel.spec.ts` calls it from a timer of the page,
+  after the activation expired, and the panel stays closed). The global is there only on an origin
+  the reviewer turned on in team mode, and it goes away when they turn it off.
 - « Hide Fruitback on this page » of the settings of the widget: the widget posts
   `hide-request` on the bridge, which carries no field, and the bridge writes its own origin in
   `hiddenOrigins` of the local storage. A script of a site the reviewer turned on can post that request

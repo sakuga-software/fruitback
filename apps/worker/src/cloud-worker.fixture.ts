@@ -11,6 +11,7 @@ import { FUNNEL_OFF, createFunnel } from './analytics.ts';
 export const TEST_POSTHOG_KEY = 'phc_test_key_of_no_project';
 export const TEST_POSTHOG_HOST = 'https://posthog.test';
 import { createMemoryKv } from './kv.ts';
+import { createLinearFake, installLinearFake } from './linear-fake.fixture.ts';
 import { createPostgresNoteIndex } from './notes-index-postgres.ts';
 import { createPostgresInstanceAdmin } from './instance-admin-postgres.ts';
 import { createPostgresKv } from './kv-postgres.ts';
@@ -27,7 +28,9 @@ import { createPostgresConnectStore, createPostgresSessionStore } from './sessio
  * `CLOUD_WORKER` as JSON): Playwright compiles a spec as CommonJS and cannot import the worker, which
  * is ES modules. The spec starts this file, and hands it each request the console sends to the
  * address of the worker. `/__test/sent` and `/__test/received` answer what a test reads: the mail,
- * and the requests. `/__test/crowd` fills a workspace with members and invitations (FRU-496). It
+ * and the requests. `/__test/crowd` fills a workspace with members and invitations (FRU-496).
+ * `/__test/tracker` answers what the fake Linear received, with the option `linear` (FRU-752), and
+ * `/__test/linear-consent?challenge=` the code that its consent gives for that PKCE challenge. It
  * imports nothing of vitest.
  */
 export async function cloudWorker(options: {
@@ -40,6 +43,14 @@ export async function cloudWorker(options: {
    * it: the Notes screen reads its list (FRU-723). Without it, the list answers `404`.
    */
   index?: boolean;
+  /**
+   * `true`: a Linear that the workspace can connect by OAuth (FRU-752), the fake of the bench in
+   * front of the `fetch` of this process, so no request reaches Linear. The consent page of Linear is
+   * the test's own: it sends the browser back to the callback with a code.
+   */
+  linear?: boolean;
+  /** With `linear`: how many teams its Linear has (FRU-753). One by default. */
+  linearTeams?: number;
   /**
    * `true`: the funnel of the Cloud is on (FRU-755), and sends to a PostHog of this process, which
    * keeps each body it takes: `/__test/posthog` answers them. No request leaves the machine.
@@ -63,6 +74,13 @@ export async function cloudWorker(options: {
     FRUITBACK_AUTH_SECRET: 'a-secret-of-better-auth-for-a-browser-test',
     // As on the Cloud: the specs sign several people in.
     FRUITBACK_SIGN_UP: 'anyone',
+    ...(options.linear === true
+      ? {
+          // A connector keeps its token sealed with this key; neither value is a secret of anybody.
+          FRUITBACK_SECRETS_KEY: 'a-secrets-key-of-a-browser-test-only!!',
+          FRUITBACK_LINEAR_OAUTH: 'a-client-of-a-test:a-secret-of-a-test',
+        }
+      : {}),
   };
   const config = readConfig(env);
   if (!config.ok) throw new Error(`The worker of a test is misconfigured: ${config.missing.join(', ')}`);
@@ -94,6 +112,8 @@ export async function cloudWorker(options: {
           await authOptions(settings, await database.pool(), sessions, createPostgresKv(database), accounts, funnel),
         );
   const kv = createMemoryKv();
+  const linear = options.linear === true ? createLinearFake({ teams: options.linearTeams ?? 1 }) : undefined;
+  if (linear !== undefined) installLinearFake(linear);
   const sent: MailMessage[] = [];
   const received: { method: string; path: string; authorization: boolean; cookie: boolean }[] = [];
 
@@ -104,6 +124,10 @@ export async function cloudWorker(options: {
     received,
     /** Every body the PostHog of this process took (FRU-755), in order. Empty without `posthog`. */
     posthog,
+    /** What the fake Linear received: the issues above all. Empty without the option `linear`. */
+    tracker: () => linear?.received() ?? { issues: [], uploads: [], puts: [], attachments: [] },
+    /** The code of a consent at the fake Linear, for the PKCE `challenge` of the authorize address. */
+    consent: (challenge: string): string | undefined => linear?.consent(challenge),
     handle(request: Request): Promise<Response> {
       received.push({
         method: request.method,
@@ -191,6 +215,20 @@ if (process.argv[1] === import.meta.filename) {
         Number(asked.get('invitations') ?? 0),
       );
       outgoing.writeHead(204).end();
+
+      return;
+    }
+    if (path.startsWith('/__test/linear-consent?')) {
+      const challenge = new URL(path, 'http://test.invalid').searchParams.get('challenge') ?? '';
+      const code = worker.consent(challenge);
+      outgoing
+        .writeHead(code === undefined ? 404 : 200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ code }));
+
+      return;
+    }
+    if (path === '/__test/tracker') {
+      outgoing.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(worker.tracker()));
 
       return;
     }

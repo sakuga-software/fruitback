@@ -10,6 +10,20 @@ export const CONSOLE = 'http://localhost:5178';
 export const SESSION_COOKIE = 'fruitback.session_token';
 
 export type Received = { method: string; path: string; authorization: boolean; cookie: boolean };
+/** An issue that the fake Linear of a worker with `linear` received (FRU-752). */
+export type TrackerIssue = { id: string; identifier: string; title: string; description: string; teamId: string };
+/**
+ * What a worker of the Cloud starts with: see `cloud-worker.fixture.ts`. `posthog` (FRU-758): the funnel
+ * of the Cloud is on, and sends to a PostHog of the process: `GET /analytics` answers, and the console
+ * draws its banner of the cookies. Without it, `/analytics` answers `404`, as on a self-hosted worker.
+ */
+export type WorkerOptions = {
+  mail?: boolean;
+  index?: boolean;
+  linear?: boolean;
+  linearTeams?: number;
+  posthog?: boolean;
+};
 export type Worker = {
   /** Where the process of the worker listens. The console asks `WORKER_ORIGIN`: see `served`. */
   origin: string;
@@ -18,6 +32,8 @@ export type Worker = {
   /** Each message the worker was asked to send, with its address, in order. */
   mail(): Promise<{ to: string; subject: string; text: string }[]>;
   received(): Promise<Received[]>;
+  /** The issues that the fake Linear received, in order: `[]` without the option `linear`. */
+  issues(): Promise<TrackerIssue[]>;
   /** Each event the PostHog of the process took (FRU-755), in order. Empty without `posthog`. */
   posthog(): Promise<{ event: string; distinct_id: string; properties: Record<string, unknown> }[]>;
   /** What the worker writes in its log for its first administrator when it starts (FRU-221). */
@@ -32,13 +48,6 @@ export type Worker = {
 };
 
 type Started = { child: ChildProcess; port: string };
-
-/**
- * `mail: false`: no e-mail. `index`: the index of the notes. `posthog` (FRU-758): the funnel of the
- * Cloud is on, and sends to a PostHog of the process: `GET /analytics` answers, and the console draws
- * its banner of the cookies. Without it, `/analytics` answers `404`, as on a self-hosted worker.
- */
-type WorkerOptions = { mail?: boolean; index?: boolean; posthog?: boolean };
 
 /** Spawns the process of a worker of the Cloud, and answers when it listens. */
 function spawnWorker(options: WorkerOptions): Promise<Started> {
@@ -120,6 +129,7 @@ export async function cloudWorker(options: WorkerOptions = {}): Promise<Worker> 
     sent: async () => (await read<{ text: string }[]>('/__test/sent')).map((each) => each.text),
     mail: () => read<{ to: string; subject: string; text: string }[]>('/__test/sent'),
     received: () => read<Received[]>('/__test/received'),
+    issues: async () => (await read<{ issues: TrackerIssue[] }>('/__test/tracker')).issues,
     posthog: () => read('/__test/posthog'),
     firstAdminLines: (email) => read<string[]>(`/__test/first-admin?email=${encodeURIComponent(email)}`),
     crowd: async (workspace, members, invitations) => {

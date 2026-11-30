@@ -181,11 +181,21 @@ export type OverlayOptions = {
    */
   move?: (issue: NoteIssue) => Promise<boolean | 'busy' | undefined>;
   /**
-   * Whether the worker knows this reader by the key of their browser (FRU-700), and not by a session:
-   * a note `mine` then carries « You · this browser » in its head. Left out: the reader is known by a
-   * session, or not at all.
+   * Whether the worker knows this reader as a visitor (FRU-700), and not by a session: by the key of
+   * their browser, or as a person the site signed (FRU-706). A note `mine` then carries « You » in its
+   * head, and offers what a visitor may do. Left out: the reader is known by a session, or not at all.
    */
   byBrowser?: () => boolean;
+  /**
+   * FRU-706: whether that visitor is a person the site signed, and not the key of this browser: the
+   * note reads « You », as it is theirs on every device. It changes no right: `byBrowser` decides.
+   */
+  signedVisitor?: () => boolean;
+  /**
+   * FRU-705: on a site that recognises its visitors by a confirmed address, the form that asks for one,
+   * under an open note of a visitor who has not confirmed it yet. Left out: no form.
+   */
+  confirmEmail?: ConfirmSeam;
   /**
    * Show the CSS selector of the element in a thread (FRU-349). Off by default: a reviewer reads the
    * note, and the selector is for a developer. The note and the issue keep it either way.
@@ -1234,6 +1244,8 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
       withdrawFor(entry.issue),
       options.byBrowser?.() === true,
       statusFor(entry.issue),
+      options.signedVisitor?.() === true,
+      options.confirmEmail,
     );
     const rebuilt = thread.querySelector<HTMLDetailsElement>('.fruitback-thread-tech');
     if (rebuilt !== null && foldOpen !== undefined) rebuilt.open = foldOpen;
@@ -1289,6 +1301,8 @@ export function createOverlay(options: OverlayOptions = {}): Overlay {
       withdrawFor(entry.issue),
       options.byBrowser?.() === true,
       statusFor(entry.issue),
+      options.signedVisitor?.() === true,
+      options.confirmEmail,
     );
     wireThread(thread);
     mountThread(thread, entry);
@@ -1719,6 +1733,8 @@ function buildThread(
   withdraw?: WithdrawFooter,
   byBrowser = false,
   status?: StatusFooter,
+  signedVisitor = false,
+  confirm?: ConfirmSeam,
 ): HTMLElement {
   const thread = document.createElement('div');
   thread.className = 'fruitback-thread';
@@ -1767,7 +1783,7 @@ function buildThread(
         ? element(document, 'span', 'fruitback-thread-stage', [ring, state])
         : statusMenu(document, issue, t, status, [ring, state], stateLabel(issue, t)),
       // FRU-700: after the state, in the heading that wraps, so a narrow thread puts it on a line of its own.
-      ...youChip(document, issue, t, byBrowser),
+      ...youChip(document, issue, t, byBrowser, signedVisitor),
       // In the head (FRU-256), where the mock-up draws it: the way out is known before the note is read.
       ...link(document, issue, t),
     ]),
@@ -1803,6 +1819,7 @@ function buildThread(
       ]),
       ...moreSaid(document, issue, t, more),
       ...withdrawBlock(document, issue, t, withdraw),
+      ...confirmBlock(document, issue, t, byBrowser, confirm),
       ...attachmentsLine(document, issue, t),
       // Said out loud rather than hidden. A reader who is told the pin might be on the wrong element
       // checks; a reader who is told nothing believes it.
@@ -1827,12 +1844,21 @@ function buildThread(
 
 /**
  * « You · this browser » (FRU-700): on a note the worker says is the reader's (`mine`), for a reader it
- * knows by the key of their browser. Words, never a colour alone; the worker decides who it is.
+ * knows by the key of their browser. « You » for a person the site signed (FRU-706), whose note is
+ * theirs on every device. Words, never a colour alone; the worker decides who it is.
  */
-function youChip(document: Document, issue: NoteIssue, t: Translator, byBrowser: boolean): HTMLElement[] {
+function youChip(
+  document: Document,
+  issue: NoteIssue,
+  t: Translator,
+  byBrowser: boolean,
+  signedVisitor: boolean,
+): HTMLElement[] {
   if (!byBrowser || issue.mine !== true || DRAFTS.has(issue)) return [];
 
-  return [element(document, 'span', 'fruitback-thread-you', t.text('thread.youBrowser'))];
+  return [
+    element(document, 'span', 'fruitback-thread-you', t.text(signedVisitor ? 'thread.youSigned' : 'thread.youBrowser')),
+  ];
 }
 
 /**
@@ -1848,6 +1874,111 @@ function youMay(document: Document, issue: NoteIssue, t: Translator, byBrowser: 
   if (edits) words = deletes ? 'thread.youMayEditOrDelete' : 'thread.youMayEdit';
 
   return [element(document, 'p', 'fruitback-thread-you-may', t.text(words))];
+}
+
+/** What asking for the link of an address answered (FRU-705). */
+export type ConfirmAnswer = 'sent' | 'invalid' | 'wait' | 'failed';
+
+/**
+ * The form of « A confirmed e-mail » (FRU-705), and what it holds across the builds of a thread: the
+ * address typed, what was said last, and whether a link is on its way. One for the reader, not one by
+ * note: the address is theirs.
+ */
+export type ConfirmSeam = {
+  /** Whether the worker asks this reader for an address before an edit or a deletion. */
+  needed: () => boolean;
+  send: (email: string) => Promise<ConfirmAnswer>;
+  state: { email: string; said: ConfirmWords | undefined; inFlight: boolean };
+};
+
+/** The words of the form of an address, by what happened last. */
+export type ConfirmWords =
+  | 'confirm.sending'
+  | 'confirm.sent'
+  | 'confirm.invalid'
+  | 'confirm.wait'
+  | 'confirm.failed'
+  | 'confirm.done'
+  | 'confirm.expired'
+  | 'confirm.otherBrowser';
+
+const CONFIRM_SAID: Readonly<Record<ConfirmAnswer, ConfirmWords>> = {
+  sent: 'confirm.sent',
+  invalid: 'confirm.invalid',
+  wait: 'confirm.wait',
+  failed: 'confirm.failed',
+};
+
+/**
+ * « Confirm your address » (FRU-705): under an open note, for a visitor the worker asks for a confirmed
+ * address. On a note of theirs, to edit or delete it; on another note, to find theirs from another
+ * browser. The worker decides; the widget asks and says what came of it. What a link said once opened
+ * (`confirm.done` and its failures) is said here too, under any open note of a visitor.
+ */
+function confirmBlock(
+  document: Document,
+  issue: NoteIssue,
+  t: Translator,
+  byBrowser: boolean,
+  confirm: ConfirmSeam | undefined,
+): HTMLElement[] {
+  if (confirm === undefined || !byBrowser || DRAFTS.has(issue)) return [];
+  if (issue.stage === 'done' || issue.stage === 'closed') return [];
+  const { state } = confirm;
+  if (!confirm.needed()) {
+    return state.said === undefined
+      ? []
+      : [element(document, 'p', 'fruitback-thread-confirm-said', t.text(state.said))];
+  }
+  const form = document.createElement('form');
+  form.className = 'fruitback-thread-reply-form fruitback-thread-confirm';
+  const lead = element(
+    document,
+    'p',
+    'fruitback-thread-you-may',
+    t.text(issue.mine === true ? 'confirm.leadMine' : 'confirm.leadOther'),
+  );
+  const field = document.createElement('input');
+  field.type = 'email';
+  field.autocomplete = 'email';
+  field.className = 'fruitback-thread-reply-field';
+  field.setAttribute('aria-label', t.text('confirm.label'));
+  field.placeholder = t.text('confirm.placeholder');
+  field.value = state.email;
+  const send = document.createElement('button');
+  send.type = 'submit';
+  send.className = 'fruitback-thread-reply-send';
+  send.textContent = t.text('confirm.send');
+  send.disabled = state.inFlight;
+  const status = document.createElement('span');
+  status.className = 'fruitback-thread-reply-status';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  status.textContent = state.said === undefined ? '' : t.text(state.said);
+
+  field.addEventListener('input', () => {
+    state.email = field.value;
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (state.inFlight || field.value.trim() === '') return;
+    state.inFlight = true;
+    state.said = 'confirm.sending';
+    send.disabled = true;
+    status.textContent = t.text('confirm.sending');
+    void confirm
+      .send(field.value.trim())
+      .catch((): ConfirmAnswer => 'failed')
+      .then((answer) => {
+        state.inFlight = false;
+        state.said = CONFIRM_SAID[answer];
+        send.disabled = false;
+        status.textContent = t.text(CONFIRM_SAID[answer]);
+      });
+  });
+  form.append(lead, element(document, 'div', 'fruitback-thread-reply-row', [field, send]), status);
+
+  return [form];
 }
 
 /** The tracker of an issue by its address, for the words of a deletion (FRU-702), or nothing. */

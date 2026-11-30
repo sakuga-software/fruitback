@@ -4,6 +4,7 @@ import type { Answer, Workspace } from './api.ts';
 import {
   NEW_SITE,
   type SetupCalls,
+  connectWorkspace,
   excerptShown,
   firstNoteLink,
   firstNoteOf,
@@ -16,7 +17,7 @@ import {
   siteNow,
   siteStage,
 } from './setup-stage.ts';
-import { SITE_PROBLEMS } from './problems.ts';
+import { NAME_PROBLEMS, SITE_PROBLEMS, WORKSPACE_NOT_CREATED } from './problems.ts';
 
 /**
  * Where the setup takes a person (FRU-239), with a worker of fakes: each case says what the worker
@@ -363,5 +364,53 @@ describe('the setup with no question of access (FRU-610)', () => {
     assert.equal(excerptShown('The price is hard to read.'), 'The price is hard to read.');
     assert.equal(excerptShown(`${'a'.repeat(63)} `), `${'a'.repeat(63)}…`);
     assert.equal(excerptShown('é'.repeat(64)), `${'é'.repeat(64)}…`);
+  });
+});
+
+describe('the first workspace of a browser connected from the extension (FRU-754)', () => {
+  it('makes it as the setup does, under the lock, named after the domain', async () => {
+    const { calls, asked } = fake({});
+
+    assert.deepEqual(await connectWorkspace(calls, account), { workspace: { ...owner, name: 'Acme' } });
+    assert.deepEqual(asked, ['me', 'invitations', 'lock', 'me', 'create Acme']);
+  });
+
+  it('makes it on a worker that has no invitations at all', async () => {
+    const { calls, asked } = fake({ invitations: no(404, 'not-found') });
+
+    assert.deepEqual(await connectWorkspace(calls, account), { workspace: { ...owner, name: 'Acme' } });
+    assert.ok(asked.includes('create Acme'));
+  });
+
+  it('makes none for an account that has one, and gives that one back', async () => {
+    const { calls, asked } = fake({ workspaces: [member] });
+
+    assert.deepEqual(await connectWorkspace(calls, account), { workspace: member });
+    assert.deepEqual(asked, ['me']);
+  });
+
+  it('gives back the workspace that a press before made, when its answer failed (Kentō #6e58fc)', async () => {
+    const { calls, asked } = fake({});
+    const made = await connectWorkspace(calls, account);
+    const again = await connectWorkspace(calls, account);
+
+    assert.deepEqual(again, made);
+    assert.equal(asked.filter((each) => each.startsWith('create')).length, 1);
+  });
+
+  it('makes none for somebody an invitation waits for, nor while the invitations cannot be read', async () => {
+    for (const invitations of [1, no(503)]) {
+      const { calls, asked } = fake({ invitations });
+
+      assert.equal(await connectWorkspace(calls, account), undefined);
+      assert.ok(!asked.some((each) => each.startsWith('create')), JSON.stringify(asked));
+    }
+  });
+
+  it('says why when the worker did not make it', async () => {
+    const refused = fake({ creates: no(400, 'invalid-name') });
+    assert.deepEqual(await connectWorkspace(refused.calls, account), { problem: NAME_PROBLEMS['invalid-name'] });
+    const failed = fake({ creates: no(409, 'conflict') });
+    assert.deepEqual(await connectWorkspace(failed.calls, account), { problem: WORKSPACE_NOT_CREATED });
   });
 });

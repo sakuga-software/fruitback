@@ -317,6 +317,8 @@ export function accountCases(it: Declare<AccountStore>): void {
       keepNoteVersions: true,
       // FRU-704: a note its visitor deleted is kept 30 days, the value of the mockup.
       deletedNotesKeepDays: 30,
+      // FRU-706: a visitor is known by their browser on a new site.
+      visitorIdentity: 'browser',
       destinations: [],
     });
     // FRU-703: a caller that names no `writers` and opens a site to everyone opens it to anybody's notes.
@@ -331,6 +333,7 @@ export function accountCases(it: Declare<AccountStore>): void {
         visitorDelete: 'while-open',
         visitorNotesPerHour: 10,
         keepNoteVersions: true,
+        visitorIdentity: 'browser',
       },
     });
   });
@@ -558,6 +561,7 @@ export function accountCases(it: Declare<AccountStore>): void {
         visitorDelete: 'while-open',
         visitorNotesPerHour: 10,
         keepNoteVersions: true,
+        visitorIdentity: 'browser',
       },
     });
   });
@@ -747,18 +751,42 @@ export function accountCases(it: Declare<AccountStore>): void {
     const quiet = { showComments: false, stages: { state_triage: 'todo', state_review: 'done' } } as const;
 
     assert.deepEqual(linear.settings, DEFAULT_CONNECTOR_SETTINGS);
-    assert.equal(await store.setConnectorSettings(globex.id, linear.id, quiet), false);
-    assert.equal(await store.setConnectorSettings(acme.id, 'con_nobody', quiet), false);
+    assert.equal(await store.setConnectorSettings(globex.id, linear.id, quiet), 'not-found');
+    assert.equal(await store.setConnectorSettings(acme.id, 'con_nobody', quiet), 'not-found');
     assert.deepEqual(await settingsOf(linear.id), DEFAULT_CONNECTOR_SETTINGS);
 
-    assert.equal(await store.setConnectorSettings(acme.id, linear.id, quiet), true);
+    assert.deepEqual(await store.setConnectorSettings(acme.id, linear.id, quiet), quiet);
     assert.deepEqual(await settingsOf(linear.id), quiet);
     assert.deepEqual((await store.sealedKey(linear.id))?.settings, quiet);
     assert.deepEqual(await settingsOf(other.id), DEFAULT_CONNECTOR_SETTINGS, 'one connector, not its neighbour');
 
-    // The whole value takes the place of the one before: an exception taken away is gone.
-    assert.equal(await store.setConnectorSettings(acme.id, linear.id, DEFAULT_CONNECTOR_SETTINGS), true);
+    // A field the save names takes the place of the one before: an exception taken away is gone.
+    assert.deepEqual(
+      await store.setConnectorSettings(acme.id, linear.id, DEFAULT_CONNECTOR_SETTINGS),
+      DEFAULT_CONNECTOR_SETTINGS,
+    );
     assert.deepEqual(await settingsOf(linear.id), DEFAULT_CONNECTOR_SETTINGS);
+
+    // FRU-743: a field the save does not name stays, and the refusal of a place stays until its panel saves.
+    await store.setConnectorSettings(acme.id, linear.id, { places: { team_web: { state: 'state_triage' } } });
+    await store.noteSettingRefused(linear.id, 'team_web', 'state', 'The state was removed.', 0);
+    await store.noteSettingRefused('con_nobody', 'team_web', 'state', 'Nobody.', 0);
+    assert.deepEqual(await store.setConnectorSettings(acme.id, linear.id, { showComments: false }), {
+      ...DEFAULT_CONNECTOR_SETTINGS,
+      showComments: false,
+      places: { team_web: { state: 'state_triage' } },
+      refused: {
+        team_web: { setting: 'state', cause: 'The state was removed.', since: new Date(0).toISOString(), count: 1 },
+      },
+    });
+    assert.deepEqual(
+      await store.setConnectorSettings(acme.id, linear.id, { place: 'team_web', places: { team_web: null } }),
+      {
+        ...DEFAULT_CONNECTOR_SETTINGS,
+        showComments: false,
+      },
+    );
+    assert.deepEqual(await settingsOf(other.id), DEFAULT_CONNECTOR_SETTINGS, 'one connector, not its neighbour');
   });
 
   it('keeps the name of a connector, given from its own workspace only (FRU-404)', async (store) => {

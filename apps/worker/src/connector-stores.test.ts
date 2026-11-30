@@ -466,6 +466,115 @@ describe('what a workspace sets on its connector (FRU-102)', () => {
   });
 });
 
+describe('the settings of a destination, for every kind (FRU-743)', () => {
+  it('answers what each kind takes, and refuses a setting the kind does not take', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const rest = await acme.accounts.addConnector(acme.workspace.id, { kind: 'rest', label: 'Hook', sealed: 's' });
+    const slack = await acme.accounts.addConnector(acme.workspace.id, { kind: 'slack', label: 'Slack', sealed: 's' });
+    const path = (connector: string) => `${acme.base}/connectors/${connector}/settings`;
+
+    for (const [connector, capabilities] of [
+      [acme.connector, ['replies']],
+      [rest.id, []],
+      [slack.id, []],
+    ] as const) {
+      const read = await call(env, 'GET', path(connector), { token: acme.token });
+      assert.equal(read.status, 200, await read.clone().text());
+      assert.deepEqual(await read.json(), { settings: DEFAULT_CONNECTOR_SETTINGS, capabilities });
+    }
+    const listed = await call(env, 'GET', `${acme.base}/connectors`, { token: acme.token });
+    const kinds = ((await listed.json()) as { connectors: { kind: string; capabilities: string[] }[] }).connectors;
+    // Two connectors made in the same millisecond come in either order: compared by kind.
+    assert.deepEqual(Object.fromEntries(kinds.map((each) => [each.kind, each.capabilities])), {
+      linear: ['replies'],
+      rest: [],
+      slack: [],
+    });
+
+    // Slack posts no reply back, and this worker applies no template yet: both are refused on save.
+    const replies = await call(env, 'POST', path(slack.id), { token: acme.token, body: { showComments: false } });
+    assert.equal(replies.status, 400);
+    assert.deepEqual(await replies.json(), { error: 'setting-not-taken', setting: 'replies' });
+    const template = await call(env, 'POST', path(acme.connector), {
+      token: acme.token,
+      body: { template: { title: '{{note.first_line}}' } },
+    });
+    assert.equal(template.status, 400);
+    assert.deepEqual(await template.json(), { error: 'setting-not-taken', setting: 'template' });
+    const state = await call(env, 'POST', path(acme.connector), {
+      token: acme.token,
+      body: { places: { team_design: { state: 'state_todo' } } },
+    });
+    assert.deepEqual(await state.json(), { error: 'setting-not-taken', setting: 'state' });
+    assert.deepEqual((await acme.accounts.sealedKey(slack.id))?.settings, DEFAULT_CONNECTOR_SETTINGS);
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings, DEFAULT_CONNECTOR_SETTINGS);
+  });
+
+  it('keeps every field a save does not name, and never lets a request write the refusals', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const path = `${acme.base}/connectors/${acme.connector}/settings`;
+    const save = (body: unknown) => call(env, 'POST', path, { token: acme.token, body });
+
+    assert.equal((await save({ showComments: true, stages: { state_todo: 'progress' } })).status, 200);
+    // The tracker refused the state of the place: the worker keeps it, by place.
+    await acme.accounts.noteSettingRefused(acme.connector, 'team_design', 'state', 'The state was removed.', 0);
+    await acme.accounts.noteSettingRefused(acme.connector, 'team_design', 'state', 'The state was removed.', 60_000);
+    const refused = {
+      team_design: { setting: 'state', cause: 'The state was removed.', since: new Date(0).toISOString(), count: 2 },
+    };
+
+    // A request that writes the refusals is refused whole, whatever else it holds.
+    for (const body of [{ refused: {} }, { showComments: false, refused }, { refused: null }]) {
+      const answer = await save(body);
+      assert.equal(answer.status, 400, JSON.stringify(body));
+      assert.deepEqual(await answer.json(), { error: 'invalid-settings' });
+    }
+
+    // A save that names only the replies keeps the exceptions and the refusal.
+    const quiet = await save({ showComments: false });
+    assert.equal(quiet.status, 200);
+    const kept = { showComments: false, stages: { state_todo: 'progress' }, refused };
+    assert.deepEqual(((await quiet.json()) as { settings: unknown }).settings, kept);
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings, kept);
+
+    // A save from the panel of another place keeps it; a save from the panel of this place ends it.
+    assert.equal((await save({ place: 'team_other' })).status, 200);
+    assert.deepEqual((await acme.accounts.sealedKey(acme.connector))?.settings, kept);
+    const seen = await save({ place: 'team_design' });
+    assert.equal(seen.status, 200);
+    assert.deepEqual(((await seen.json()) as { settings: unknown }).settings, {
+      showComments: false,
+      stages: { state_todo: 'progress' },
+    });
+  });
+
+  it('answers the settings to an owner or an admin of the workspace of the connector only', async () => {
+    const env = await envWith();
+    linearOf({ lin_api_the_key_of_acme: 'acme', lin_api_the_key_of_globex: 'globex' });
+    const acme = await tenant(env, 'Acme', 'https://staging.acme.dev', 'lin_api_the_key_of_acme');
+    const globex = await tenant(env, 'Globex', 'https://staging.globex.dev', 'lin_api_the_key_of_globex');
+    const path = `${acme.base}/connectors/${acme.connector}/settings`;
+
+    assert.equal(
+      (await call(env, 'GET', `${globex.base}/connectors/${acme.connector}/settings`, { token: globex.token })).status,
+      404,
+    );
+    assert.equal((await call(env, 'PUT', path, { token: acme.token, body: {} })).status, 405);
+    for (const [role, status] of [
+      ['member', 403],
+      ['admin', 200],
+    ] as const) {
+      const { id: person, token } = await signInTo(env, `${role}@acme.dev`);
+      await memberOf(env, acme.workspace.id, person, role);
+      assert.equal((await call(env, 'GET', path, { token })).status, status, role);
+    }
+  });
+});
+
 describe('the sites that take a reply, by where their notes go (FRU-257)', () => {
   const policy = {
     showComments: true,

@@ -41,6 +41,17 @@ export type FruitbackExtensionApi = {
    * capture, and joins the files of the disk all the same. The version does not move.
    */
   captureVisible?: (area?: CaptureArea) => Promise<PickedFile | undefined>;
+  /**
+   * Opens the side panel of the browser for this tab (FRU-757), which the site passes to `init` as
+   * `openSidebar`: the button of the dock that shows every note then opens the panel, as it does on
+   * a widget this extension mounts (FRU-469). It answers `true` when the panel opened. It answers
+   * `false` when the background refused it, when no gesture of the person is active, when the tab
+   * asked in the last 2 s, or when nothing came back in 3 s: the widget then opens its own list.
+   * It never rejects. It is the same request as the one of FRU-469, so it gives a script of the site
+   * nothing that the bridge did not give it before (see `panel-request.ts`). A new optional field,
+   * as `captureVisible` is, so the version does not change.
+   */
+  openSidebar?: () => Promise<boolean>;
 };
 
 /**

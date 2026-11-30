@@ -194,8 +194,11 @@ async function workspaceOf(world: World, name: string) {
 type Tenant = Awaited<ReturnType<typeof workspaceOf>>;
 
 /** The console asks where to go, and the browser goes there: the address at GitHub, and the cookie it left with. */
-async function leave({ call }: Case, tenant: Tenant, token = tenant.owner.token) {
-  const asked = await call('POST', `${tenant.base}/connectors/github/start`, { token });
+async function leave({ call }: Case, tenant: Tenant, token = tenant.owner.token, body?: unknown) {
+  const asked = await call('POST', `${tenant.base}/connectors/github/start`, {
+    token,
+    ...(body === undefined ? {} : { body }),
+  });
   assert.equal(asked.status, 201, await asked.clone().text());
   const { url } = (await asked.json()) as { url: string };
   const started = await call('GET', new URL(url).pathname + new URL(url).search);
@@ -590,7 +593,7 @@ describe('the state of the flow, and the person who comes back (FRU-360)', () =>
 });
 
 describe('the console routes of a github connector (FRU-359, FRU-360)', () => {
-  it('answers 404 for its teams, its states and its settings, as for a connector that does not exist', async () => {
+  it('answers 404 for its teams and its states, as for a connector that does not exist, and refuses the replies', async () => {
     const setup = await setUp({}, {});
     const acme = await workspaceOf(setup.world, 'Acme');
     const github = await setup.world.accounts.addConnector(acme.workspace.id, {
@@ -607,7 +610,6 @@ describe('the console routes of a github connector (FRU-359, FRU-360)', () => {
     const routes = (id: string) => [
       setup.call('GET', `${acme.base}/connectors/${id}/teams`, { token }),
       setup.call('GET', `${acme.base}/connectors/${id}/states`, { token }),
-      setup.call('POST', `${acme.base}/connectors/${id}/settings`, { token, body: { showComments: false } }),
     ];
 
     const unknown = await Promise.all(routes('con_nobody'));
@@ -616,6 +618,18 @@ describe('the console routes of a github connector (FRU-359, FRU-360)', () => {
       assert.equal(answer.status, 404);
       assert.deepEqual(await answer.json(), await (unknown[index] as Response).json());
     }
+    // FRU-743: the settings route answers every kind, and a GitHub takes no switch of the replies.
+    const refused = await setup.call('POST', `${acme.base}/connectors/${github.id}/settings`, {
+      token,
+      body: { showComments: false },
+    });
+    assert.equal(refused.status, 400);
+    assert.deepEqual(await refused.json(), { error: 'setting-not-taken', setting: 'replies' });
+    const nobody = await setup.call('POST', `${acme.base}/connectors/con_nobody/settings`, {
+      token,
+      body: { showComments: false },
+    });
+    assert.equal(nobody.status, 404);
     // The control: the settings of a Linear connector are written by the same route.
     const tuned = await setup.call('POST', `${acme.base}/connectors/${linear.id}/settings`, {
       token,
@@ -637,5 +651,93 @@ describe('the console routes of a github connector (FRU-359, FRU-360)', () => {
       assert.deepEqual(await answer.json(), { error: 'invalid-connector' });
     }
     assert.deepEqual(await setup.world.accounts.connectors(acme.workspace.id), []);
+  });
+});
+
+describe('an installation that step 3 of the setup starts becomes the destination of its site (FRU-753)', () => {
+  /** The repositories that installation 41 covers, as `GET /installation/repositories` lists them. */
+  const covering =
+    (names: string[]): Override =>
+    (call) =>
+      call.path === '/installation/repositories'
+        ? {
+            status: 200,
+            body: {
+              total_count: names.length,
+              repositories: names.map((name) => ({ full_name: name, private: true })),
+            },
+          }
+        : undefined;
+
+  async function withSite(names: string[]) {
+    const flow = await setUp({ ana: [41] }, { 41: 'acme' });
+    flow.github.answerWith(covering(names));
+    const tenant = await workspaceOf(flow.world, 'Acme');
+    const site = await flow.world.accounts.addSite(tenant.workspace.id, {
+      origin: 'https://staging.acme.dev',
+      visibility: 'members',
+    });
+    const placesOf = async () =>
+      ((await flow.world.accounts.site(tenant.workspace.id, site.id))?.destinations ?? []).map(
+        ({ connector, teamId, label }) => ({ connector, teamId, label }),
+      );
+
+    return { flow, tenant, site, placesOf };
+  }
+
+  it('writes the one repository as the destination of the site, and goes back to the setup', async () => {
+    const { flow, tenant, site, placesOf } = await withSite(['acme/web']);
+    const back = await comeBack(flow, await leave(flow, tenant, tenant.owner.token, { site: site.id }), 'ana', 41);
+
+    const [connector] = await flow.world.accounts.connectors(tenant.workspace.id);
+    assert.ok(connector !== undefined);
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?connected=github&connector=${connector.id}`);
+    assert.deepEqual(await placesOf(), [{ connector: connector.id, teamId: 'acme/web', label: 'GitHub · acme/web' }]);
+  });
+
+  it('writes nothing when the installation covers several repositories: the setup shows them in one list', async () => {
+    const { flow, tenant, site, placesOf } = await withSite(['acme/web', 'acme/api']);
+    const back = await comeBack(flow, await leave(flow, tenant, tenant.owner.token, { site: site.id }), 'ana', 41);
+
+    const [connector] = await flow.world.accounts.connectors(tenant.workspace.id);
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?connected=github&connector=${connector?.id}`);
+    assert.deepEqual(await placesOf(), []);
+  });
+
+  it('changes no site for an installation of « Connectors », as before', async () => {
+    const { flow, tenant, placesOf } = await withSite(['acme/web']);
+    const back = await comeBack(flow, await leave(flow, tenant), 'ana', 41);
+
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/w/${tenant.workspace.id}/connectors?github=connected`);
+    assert.deepEqual(await placesOf(), []);
+  });
+
+  it('goes back to the setup with the word of an installation that waits for an owner', async () => {
+    const { flow, tenant, site } = await withSite(['acme/web']);
+    const back = await comeBack(
+      flow,
+      await leave(flow, tenant, tenant.owner.token, { site: site.id }),
+      'ana',
+      41,
+      'request',
+    );
+
+    assert.equal(back.headers.get('Location'), `${CONSOLE}/setup?github=requested`);
+  });
+
+  it('starts nothing for a site of another workspace', async () => {
+    const { flow, tenant } = await withSite(['acme/web']);
+    const other = await workspaceOf(flow.world, 'Other');
+    const elsewhere = await flow.world.accounts.addSite(other.workspace.id, {
+      origin: 'https://other.dev',
+      visibility: 'members',
+    });
+    const asked = await flow.call('POST', `${tenant.base}/connectors/github/start`, {
+      token: tenant.owner.token,
+      body: { site: elsewhere.id },
+    });
+
+    assert.equal(asked.status, 404);
+    assert.deepEqual(await asked.json(), { error: 'site-not-found' });
   });
 });

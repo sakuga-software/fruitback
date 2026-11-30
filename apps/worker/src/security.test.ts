@@ -38,6 +38,7 @@ import { LOGO_TYPES, MAX_LOGO_BYTES, MAX_LOGO_SIDE } from './workspace-logo.ts';
 import { DEFAULT_KEY_DAYS, KEY_PREFIX, MAX_KEY_DAYS, MAX_KEY_SITES } from './agent-keys.ts';
 import { MAX_AGENT_KEYS, MAX_SAVED_VIEWS } from './accounts.ts';
 import { VIEW_NAME_MAX } from './console-saved-views.ts';
+import { MAX_REFUSAL_CAUSE } from './destination-settings.ts';
 import { handleRequest } from './app.ts';
 import { beforePostgres } from './before-postgres.fixture.ts';
 
@@ -134,6 +135,14 @@ describe('SECURITY.md states what the code does', () => {
     assert.ok(
       SECURITY.includes(phrase) || SECURITY.includes(phrase.replace('\n', ' ')),
       `SECURITY.md does not say a burst gets at most ${2 * DEFAULT_LIMIT - 1} requests through`,
+    );
+  });
+
+  it('quotes how much of the cause of a refused setting the worker keeps (FRU-743)', () => {
+    const phrase = `the cause the tracker wrote (${MAX_REFUSAL_CAUSE} characters at most)`;
+    assert.ok(
+      SECURITY.includes(phrase) || SECURITY.includes(phrase.replace(' (', '\n(')),
+      `SECURITY.md does not say a refused setting keeps ${MAX_REFUSAL_CAUSE} characters of its cause`,
     );
   });
 
@@ -372,6 +381,7 @@ describe('SECURITY.md states what the code does', () => {
         holdVisitorNotes: false,
         keepNoteVersions: false,
         deletedNotesKeepDays: 30 as const,
+        visitorIdentity: 'browser' as const,
         destinations: [],
       }).read,
       'authenticated',
@@ -390,6 +400,7 @@ describe('SECURITY.md states what the code does', () => {
         holdVisitorNotes: false,
         keepNoteVersions: false,
         deletedNotesKeepDays: 30 as const,
+        visitorIdentity: 'browser' as const,
         destinations: [],
       }).read,
       'public',
@@ -431,6 +442,7 @@ describe('SECURITY.md states what the code does', () => {
       holdVisitorNotes: false,
       keepNoteVersions: false,
       deletedNotesKeepDays: 30 as const,
+      visitorIdentity: 'browser' as const,
     };
     assert.equal(clientOf({ ...site, writers: 'members' }).write, 'authenticated');
     assert.equal(clientOf({ ...site, writers: 'anyone' }).write, 'public');

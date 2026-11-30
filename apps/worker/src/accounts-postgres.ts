@@ -22,6 +22,7 @@ import {
   accountOf,
   agentTriggerOf,
   connectorOf,
+  connectorSettingsOf,
   destinationOf,
   domainOf,
   dueDeliveryOf,
@@ -112,6 +113,7 @@ import { queueTaskEvents } from './note-events-postgres.ts';
 import { StoreError } from './store.ts';
 import { keptAppearanceOf } from './appearance.ts';
 import { readAnalyticsConsent } from './analytics.ts';
+import { applySettingsPatch, noteRefusal } from './destination-settings.ts';
 import { MAX_LABELS, type TaskChange, type TaskLabel } from './task-fields.ts';
 
 /**
@@ -156,6 +158,22 @@ import { MAX_LABELS, type TaskChange, type TaskLabel } from './task-fields.ts';
 
 /** A site beside one of its destinations. With a `LEFT JOIN`, a site that has none is one row. */
 /** A row of `workspace_suspensions`, or of a join that found none. */
+/**
+ * The JSON object a row of `connectors.settings` holds, as it is (FRU-743): a field this worker does
+ * not know stays in it, and a value that is not an object reads as `{}`.
+ */
+function storedSettingsOf(value: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(value);
+
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 function suspensionOf(row: { since: number | null; reason: string | null }): WorkspaceSuspension | undefined {
   if (row.since === null) return undefined;
 
@@ -186,6 +204,8 @@ const SITE_WITH_DESTINATION = {
   hold_visitor_notes: sites.hold_visitor_notes,
   keep_note_versions: sites.keep_note_versions,
   deleted_notes_keep_days: sites.deleted_notes_keep_days,
+  visitor_identity: sites.visitor_identity,
+  identity_key: sites.identity_key,
   connector_id: site_destinations.connector_id,
   team_id: site_destinations.team_id,
   project_id: site_destinations.project_id,
@@ -1954,6 +1974,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
         holdVisitorNotes,
         keepNoteVersions,
         deletedNotesKeepDays,
+        visitorIdentity,
       },
     ) {
       // Adding the same address twice is the same site, with the visibility asked for last. It keeps
@@ -1979,6 +2000,8 @@ export function createPostgresAccountStore(database: Database): AccountStore {
               // FRU-704: on unless the caller says, as the mockup draws it.
               keep_note_versions: keepNoteVersions ?? true,
               deleted_notes_keep_days: deletedNotesKeepDays ?? DEFAULT_DELETED_NOTE_KEEP,
+              // FRU-706: the key of the browser unless the caller says. The key of the site is never written here.
+              visitor_identity: visitorIdentity ?? 'browser',
               created_at: Date.now(),
             })
             .onConflictDoUpdate({
@@ -1995,6 +2018,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
                 ...(holdVisitorNotes === undefined ? {} : { hold_visitor_notes: holdVisitorNotes }),
                 ...(keepNoteVersions === undefined ? {} : { keep_note_versions: keepNoteVersions }),
                 ...(deletedNotesKeepDays === undefined ? {} : { deleted_notes_keep_days: deletedNotesKeepDays }),
+                ...(visitorIdentity === undefined ? {} : { visitor_identity: visitorIdentity }),
               },
             })
             .returning({
@@ -2010,6 +2034,8 @@ export function createPostgresAccountStore(database: Database): AccountStore {
               hold_visitor_notes: sites.hold_visitor_notes,
               keep_note_versions: sites.keep_note_versions,
               deleted_notes_keep_days: sites.deleted_notes_keep_days,
+              visitor_identity: sites.visitor_identity,
+              identity_key: sites.identity_key,
             }),
         );
 
@@ -2028,6 +2054,8 @@ export function createPostgresAccountStore(database: Database): AccountStore {
             hold_visitor_notes: site.hold_visitor_notes,
             keep_note_versions: site.keep_note_versions,
             deleted_notes_keep_days: site.deleted_notes_keep_days,
+            visitor_identity: site.visitor_identity,
+            identity_key: site.identity_key,
             connector_id: site_destinations.connector_id,
             team_id: site_destinations.team_id,
             project_id: site_destinations.project_id,
@@ -2188,6 +2216,18 @@ export function createPostgresAccountStore(database: Database): AccountStore {
         const set = await db
           .update(sites)
           .set({ tracker_colours: on })
+          .where(and(eq(sites.workspace_id, workspace), eq(sites.id, site)))
+          .returning({ id: sites.id });
+
+        return set.length === 1;
+      });
+    },
+
+    async setSiteIdentityKey(workspace, site, sealed) {
+      return run(async (db) => {
+        const set = await db
+          .update(sites)
+          .set({ identity_key: sealed })
           .where(and(eq(sites.workspace_id, workspace), eq(sites.id, site)))
           .returning({ id: sites.id });
 
@@ -3006,16 +3046,47 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       );
     },
 
-    async setConnectorSettings(workspace, connector, settings) {
-      const changed = await run((db) =>
-        db
-          .update(connectors)
-          .set({ settings: JSON.stringify(settings) })
-          .where(and(eq(connectors.workspace_id, workspace), eq(connectors.id, connector)))
-          .returning({ id: connectors.id }),
-      );
+    async setConnectorSettings(workspace, connector, patch) {
+      // FRU-743: read, merge and write under the lock of the row. Two saves of two places wait for each
+      // other, and neither takes away what the other one wrote.
+      return transaction(async (tx) => {
+        const row = (
+          await tx
+            .select({ settings: connectors.settings })
+            .from(connectors)
+            .where(and(eq(connectors.workspace_id, workspace), eq(connectors.id, connector)))
+            .for('update')
+        )[0];
+        if (row === undefined) return 'not-found' as const;
+        const next = applySettingsPatch(storedSettingsOf(row.settings), patch);
+        if (next === 'too-many-places') return next;
+        const written = JSON.stringify(next);
+        await tx.update(connectors).set({ settings: written }).where(eq(connectors.id, connector));
 
-      return changed.length === 1;
+        return connectorSettingsOf(written);
+      });
+    },
+
+    async noteSettingRefused(connector, place, setting, cause, now) {
+      try {
+        await transaction(async (tx) => {
+          const row = (
+            await tx
+              .select({ settings: connectors.settings })
+              .from(connectors)
+              .where(eq(connectors.id, connector))
+              .for('update')
+          )[0];
+          if (row === undefined) return;
+          const next = noteRefusal(storedSettingsOf(row.settings), place, setting, cause, now);
+          await tx
+            .update(connectors)
+            .set({ settings: JSON.stringify(next) })
+            .where(eq(connectors.id, connector));
+        });
+      } catch (error) {
+        console.error('[fruitback] the refusal of a setting was not kept', error);
+      }
     },
 
     async renameConnector(workspace, connector, name) {

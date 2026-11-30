@@ -1,7 +1,18 @@
 import { type AccountStore, can } from './accounts.ts';
 import { type GithubApp, installationFingerprint, sealInstallation } from './github-connector.ts';
 import type { Kv } from './kv.ts';
-import { STATE_TTL_MS, issueTicket, random, redirect, spendState, spendTicket, stateCookie } from './oauth-flow.ts';
+import {
+  type PlaceSite,
+  STATE_TTL_MS,
+  type Who,
+  issueTicket,
+  random,
+  redirect,
+  setupReturn,
+  spendState,
+  spendTicket,
+  stateCookie,
+} from './oauth-flow.ts';
 
 /**
  * An owner or an admin installs the GitHub App on a workspace (FRU-360).
@@ -36,12 +47,14 @@ export type GithubAppFlowContext = {
   accounts: AccountStore;
   kv: Kv;
   secretsKey: string;
+  /** Writes the repository of a connection that the setup started as the destination of its site (FRU-753). */
+  placeSite?: PlaceSite;
 };
 
 /** The address of the start, for this person in this workspace. The console sends the browser there. */
 export async function githubAppTicket(
   context: Pick<GithubAppFlowContext, 'kv' | 'publicUrl'>,
-  who: { workspace: string; account: string },
+  who: Omit<Who, 'connector'>,
 ): Promise<string> {
   return `${context.publicUrl}${GITHUB_APP_START}?ticket=${await issueTicket(context.kv, TICKETS, who)}`;
 }
@@ -68,6 +81,13 @@ type Word =
   | 'unauthorized-app'
   | 'failed'
   | 'unstarted';
+
+/** Back to the setup, for an installation that its step 3 started (FRU-753), with the same words. */
+function backToSetup(context: GithubAppFlowContext, word: Word, connector?: string): Response {
+  return redirect(setupReturn(context.consoleUrl, 'github', word, connector), [
+    stateCookie(STATE_COOKIE, GITHUB_APP_CALLBACK, '', 0),
+  ]);
+}
 
 /** Back to the connectors of the workspace, with a word. Nothing of GitHub is echoed. */
 function back(context: GithubAppFlowContext, workspace: string | undefined, word: Word): Response {
@@ -109,15 +129,19 @@ async function callback(request: Request, context: GithubAppFlowContext): Promis
   if (typeof kept?.workspace !== 'string' || typeof kept.account !== 'string')
     return back(context, undefined, 'unstarted');
   const { workspace, account } = kept as { workspace: string; account: string };
+  // FRU-753: an installation that step 3 of the setup started goes back there.
+  const site = typeof kept.site === 'string' ? kept.site : undefined;
+  const done = (word: Word, connector?: string): Response =>
+    site === undefined ? back(context, workspace, word) : backToSetup(context, word, connector);
 
   // An organisation that asks its owners to approve sends the person back with no installation yet.
   const action = params.get('setup_action');
-  if (action === 'request') return back(context, workspace, 'requested');
+  if (action === 'request') return done('requested');
   // `update`: the App was on the organisation already, and the person changed its repositories.
-  if (action !== 'install' && action !== 'update') return back(context, workspace, 'failed');
+  if (action !== 'install' && action !== 'update') return done('failed');
   const id = params.get('installation_id') ?? '';
   const code = params.get('code') ?? '';
-  if (!INSTALLATION_ID.test(id)) return back(context, workspace, 'failed');
+  if (!INSTALLATION_ID.test(id)) return done('failed');
   // GitHub sends a code only when the App asks for the user authorization at its installation. Without
   // it, the worker cannot check who reaches the installation, and it attaches nothing.
   if (code === '') {
@@ -125,30 +149,51 @@ async function callback(request: Request, context: GithubAppFlowContext): Promis
       '[fruitback] the GitHub App sent no code on its installation: turn on « Request user authorization (OAuth) during installation » in its settings',
     );
 
-    return back(context, workspace, 'unauthorized-app');
+    return done('unauthorized-app');
   }
   const installation = Number(id);
 
   // Asked again here: ten minutes passed, and a role can change in ten minutes.
   const role = await context.accounts.role(workspace, account);
-  if (role === undefined || !can(role, 'manage-workspace')) return back(context, workspace, 'forbidden');
-  if ((await context.accounts.suspension(workspace)) !== undefined) return back(context, workspace, 'suspended');
+  if (role === undefined || !can(role, 'manage-workspace')) return done('forbidden');
+  if ((await context.accounts.suspension(workspace)) !== undefined) return done('suspended');
 
   const userToken = await context.app.userToken(code, `${context.publicUrl}${GITHUB_APP_CALLBACK}`);
-  if (userToken === undefined) return back(context, workspace, 'failed');
+  if (userToken === undefined) return done('failed');
   let reached: Awaited<ReturnType<GithubApp['reachedBy']>>;
   try {
     reached = await context.app.reachedBy(userToken, installation);
   } catch {
-    return back(context, workspace, 'failed');
+    return done('failed');
   }
-  if (reached === undefined) return back(context, workspace, 'refused');
+  if (reached === undefined) return done('refused');
 
   const attached = await context.accounts.attachInstallation(workspace, {
     label: `${GITHUB_APP_LABEL_PREFIX}${reached.account}`,
     sealed: sealInstallation(installation, context.secretsKey),
     installation: installationFingerprint(installation, context.secretsKey),
   });
+  if (attached === undefined) return done('elsewhere');
+  if (site !== undefined) await placeSiteOn(context, workspace, site, attached.connector.id, installation);
 
-  return back(context, workspace, attached === undefined ? 'elsewhere' : 'connected');
+  return done('connected', attached.connector.id);
+}
+
+/**
+ * The repository that the installation reaches, written as the one destination of the site that the
+ * setup started it from (FRU-753). Only when the installation reaches one repository: with several,
+ * the setup shows them in one list, and the choice of the person writes it. A failure writes nothing.
+ */
+async function placeSiteOn(
+  context: GithubAppFlowContext,
+  workspace: string,
+  site: string,
+  connector: string,
+  installation: number,
+): Promise<void> {
+  if (context.placeSite === undefined) return;
+  const listed = await context.app.repositories(installation).catch(() => undefined);
+  const [repository, ...others] = listed?.repositories ?? [];
+  if (repository === undefined || others.length > 0 || listed?.total !== 1) return;
+  await context.placeSite(workspace, site, connector, repository.fullName).catch(() => false);
 }
