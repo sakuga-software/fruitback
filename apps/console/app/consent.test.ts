@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { beforeEach, describe, it } from 'node:test';
 import {
   CONSENT_DAYS,
   analyticsTarget,
@@ -8,7 +8,9 @@ import {
   cookieDomainOf,
   followConsent,
   forgetAnalyticsTarget,
+  forgetClicks,
   readConsent,
+  type Sent,
   sendClick,
 } from './consent.ts';
 
@@ -101,9 +103,11 @@ describe('whether the console asks (FRU-758)', () => {
 });
 
 describe('the answer written on the account (FRU-758)', () => {
+  beforeEach(forgetClicks);
+
   it('writes a click given before /console/me answered, even over an answer of the account (#8e26a4)', () => {
     const sent: string[] = [];
-    const save = async (consent: string) => {
+    const save = async ({ consent }: Sent) => {
       sent.push(consent);
 
       return true;
@@ -122,7 +126,7 @@ describe('the answer written on the account (FRU-758)', () => {
   it('keeps a click pending while its write is on its way, so a /console/me in between sends it again (#a3c77e)', async () => {
     const sent: string[] = [];
     let answer = (_saved: boolean) => {};
-    const save = (consent: string) => {
+    const save = ({ consent }: Sent) => {
       sent.push(consent);
 
       return new Promise<boolean>((resolve) => {
@@ -147,7 +151,7 @@ describe('the answer written on the account (FRU-758)', () => {
   it('keeps a click whose write failed for the next /console/me (#4f6c4b)', async () => {
     const sent: string[] = [];
     let up = false;
-    const save = async (consent: string) => {
+    const save = async ({ consent }: Sent) => {
       sent.push(consent);
 
       return up;
@@ -165,7 +169,7 @@ describe('the answer written on the account (FRU-758)', () => {
   it('lets a newer click of a signed-in person replace a pending click whose write failed (#7c8ad3)', async () => {
     const sent: string[] = [];
     let up = false;
-    const save = async (consent: string) => {
+    const save = async ({ consent }: Sent) => {
       sent.push(consent);
 
       return up;
@@ -187,7 +191,7 @@ describe('the answer written on the account (FRU-758)', () => {
   it('keeps a click of a signed-in person whose write failed for the next /console/me', async () => {
     const sent: string[] = [];
     let up = false;
-    const save = async (consent: string) => {
+    const save = async ({ consent }: Sent) => {
       sent.push(consent);
 
       return up;
@@ -233,19 +237,150 @@ describe('the answer written on the account (FRU-758)', () => {
     assert.equal(await failing('denied'), true);
   });
 
-  it('sends the answer of this browser to an account that holds none, and never over an answer of the account', () => {
-    const sent: string[] = [];
-    const save = async (consent: string) => {
-      sent.push(consent);
-
-      return true;
-    };
-    const granted = { consent: 'granted', day: '2026-11-30' } as const;
-    followConsent({}, save, granted);
-    followConsent({ analyticsConsent: 'denied' }, save, granted);
-    followConsent({ analyticsConsent: 'granted' }, save, granted);
-    followConsent({ analyticsConsent: 'granted' }, save, undefined);
-    // A refusal given in another browser is newer than this cookie: it stays (#e91c8d).
-    assert.deepEqual(sent, ['granted']);
+  it('sends the answer of this browser to an account that holds none, with its day', () => {
+    const { sent, kept, save, keep } = recorder();
+    followConsent({}, save, { consent: 'granted', day: '2026-11-20' }, keep, NOW);
+    followConsent({}, save, undefined, keep, NOW);
+    assert.deepEqual(sent, [{ consent: 'granted', at: '2026-11-20T00:00:00.000Z' }]);
+    assert.deepEqual(kept, []);
   });
 });
+
+describe('the more recent answer, of the account or of this browser (FRU-769)', () => {
+  beforeEach(forgetClicks);
+  const at = (iso: string) => ({ analyticsConsentAt: iso });
+
+  it('keeps a newer refusal of the account over an older « Accept » of this browser (#8975de)', () => {
+    const { sent, kept, save, keep } = recorder();
+    // Accepted on the landing on the 20th; refused in another browser on the 28th.
+    followConsent(
+      { analyticsConsent: 'denied', ...at('2026-11-28T09:15:00.000Z') },
+      save,
+      { consent: 'granted', day: '2026-11-20' },
+      keep,
+      NOW,
+    );
+    assert.deepEqual(sent, [], 'the older answer of the browser was written over the account');
+    assert.deepEqual(kept, [{ consent: 'denied', given: '2026-11-28T09:15:00.000Z' }]);
+  });
+
+  it('sends a newer answer of this browser to the account, with its day', () => {
+    const { sent, kept, save, keep } = recorder();
+    followConsent(
+      { analyticsConsent: 'denied', ...at('2026-11-20T09:15:00.000Z') },
+      save,
+      { consent: 'granted', day: '2026-11-28' },
+      keep,
+      NOW,
+    );
+    assert.deepEqual(sent, [{ consent: 'granted', at: '2026-11-28T00:00:00.000Z' }]);
+    assert.deepEqual(kept, []);
+  });
+
+  it('keeps the answer of the account on the same day, or when it holds no date', () => {
+    const { sent, kept, save, keep } = recorder();
+    followConsent(
+      { analyticsConsent: 'denied', ...at('2026-11-28T09:15:00.000Z') },
+      save,
+      { consent: 'granted', day: '2026-11-28' },
+      keep,
+      NOW,
+    );
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'granted', day: '2026-11-29' }, keep, NOW);
+    assert.deepEqual(sent, []);
+    assert.deepEqual(kept, [
+      { consent: 'denied', given: '2026-11-28T09:15:00.000Z' },
+      { consent: 'denied', given: NOW.toISOString() },
+    ]);
+  });
+
+  it('writes the answer of the account in a browser that holds none, and its day in one that holds an older one', () => {
+    const { sent, kept, save, keep } = recorder();
+    followConsent({ analyticsConsent: 'granted', ...at('2026-11-28T09:15:00.000Z') }, save, undefined, keep, NOW);
+    followConsent(
+      { analyticsConsent: 'granted', ...at('2026-11-28T09:15:00.000Z') },
+      save,
+      { consent: 'granted', day: '2026-11-02' },
+      keep,
+      NOW,
+    );
+    assert.deepEqual(sent, []);
+    assert.deepEqual(kept, [
+      { consent: 'granted', given: '2026-11-28T09:15:00.000Z' },
+      { consent: 'granted', given: '2026-11-28T09:15:00.000Z' },
+    ]);
+  });
+
+  it('writes nothing once the two agree', () => {
+    const { sent, kept, save, keep } = recorder();
+    followConsent(
+      { analyticsConsent: 'denied', ...at('2026-11-28T09:15:00.000Z') },
+      save,
+      { consent: 'denied', day: '2026-11-28' },
+      keep,
+      NOW,
+    );
+    followConsent({ analyticsConsent: 'denied' }, save, { consent: 'denied', day: '2026-11-02' }, keep, NOW);
+    assert.deepEqual(sent, []);
+    assert.deepEqual(kept, []);
+  });
+
+  it('counts an answer of the account older than 180 days as none, as its cookie would be', () => {
+    const { sent, kept, save, keep } = recorder();
+    const old = { analyticsConsent: 'granted', ...at('2026-05-01T00:00:00.000Z') };
+    followConsent(old, save, undefined, keep, NOW);
+    followConsent(old, save, { consent: 'denied', day: '2026-04-30' }, keep, NOW);
+    assert.deepEqual(kept, []);
+    assert.deepEqual(sent, [{ consent: 'denied', at: '2026-04-30T00:00:00.000Z' }]);
+  });
+
+  it('writes a cookie of the account with what is left of its 180 days', () => {
+    assert.equal(
+      consentCookie('denied', new Date('2026-11-28T10:00:00.000Z'), CLOUD, NOW),
+      `fruitback_consent=denied.2026-11-28; Max-Age=${(CONSENT_DAYS - 2) * 86_400}; Path=/; SameSite=Lax; Domain=.fruitback.com; Secure`,
+    );
+    assert.match(consentCookie('denied', new Date('2026-01-01T00:00:00.000Z'), CLOUD, NOW), /Max-Age=0;/);
+    assert.match(consentCookie('denied', new Date('2026-12-02T00:00:00.000Z'), CLOUD, NOW), /Max-Age=15552000;/);
+  });
+
+  it('keeps a click of this page over a /console/me read before its write, and not over a later answer', () => {
+    const { sent, kept, save, keep } = recorder();
+    sendClick('denied', true, save, NOW);
+    // Read before the refusal reached the worker: the account still holds an « Accept » of the morning.
+    followConsent({ analyticsConsent: 'granted', ...at('2026-11-30T08:00:00.000Z') }, save, undefined, keep, NOW);
+    assert.deepEqual(kept, [], 'a stale /console/me undid the click');
+    // The account holds the click: nothing more.
+    followConsent({ analyticsConsent: 'denied', ...at(NOW.toISOString()) }, save, undefined, keep, NOW);
+    // An « Accept » given later in another browser wins.
+    followConsent({ analyticsConsent: 'granted', ...at('2026-11-30T10:05:00.000Z') }, save, undefined, keep, NOW);
+    assert.deepEqual(
+      sent.map(({ consent }) => consent),
+      ['denied', 'denied'],
+    );
+    assert.deepEqual(kept, [{ consent: 'granted', given: '2026-11-30T10:05:00.000Z' }]);
+  });
+
+  it('sends a click with the instant it was given', async () => {
+    const { sent, save } = recorder();
+    sendClick('denied', true, save, NOW);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(sent, [{ consent: 'denied', at: NOW.toISOString() }]);
+  });
+});
+
+/** A `save` and a `keep` that write down what they are asked. */
+function recorder() {
+  const sent: Sent[] = [];
+  const kept: { consent: string; given: string }[] = [];
+
+  return {
+    sent,
+    kept,
+    save: async (answer: Sent) => {
+      sent.push(answer);
+
+      return true;
+    },
+    keep: (consent: string, given: Date) => void kept.push({ consent, given: given.toISOString() }),
+  };
+}

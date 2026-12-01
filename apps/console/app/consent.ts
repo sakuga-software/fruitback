@@ -13,6 +13,9 @@ import { API } from './transport.ts';
  *   holds no identifier.
  * - **A signed-in person's answer is written on their account too** (`POST /console/me/analytics-consent`,
  *   FRU-755), so that the worker knows it. A click writes it; the cookie fills an account with no answer.
+ * - **The more recent answer wins** (FRU-769), between the account and this browser, by the day each was
+ *   given: a newer cookie goes to the account, and a newer answer of the account replaces the cookie.
+ *   On the same day, or when the account holds no date, the account wins.
  * - Nothing of PostHog runs before « Accept »: no script, no cookie, no event (FRU-756 loads it).
  *
  * `docs/assets/consent.js` writes the same cookie on the landing: `consent-landing.test.ts` holds the
@@ -28,6 +31,9 @@ export type Consent = 'granted' | 'denied';
 
 /** An answer, and the day it was given (`YYYY-MM-DD`, UTC). */
 export type Answer = { consent: Consent; day: string };
+
+/** An answer on its way to the account, and when it was given (ISO 8601). */
+export type Sent = { consent: Consent; at: string };
 
 /** The domain the cookie is shared on: `.fruitback.com` on the Cloud, none (this host only) elsewhere. */
 export function cookieDomainOf(host: string): string | undefined {
@@ -46,18 +52,32 @@ export function readConsent(cookies: string): Answer | undefined {
   return undefined;
 }
 
-/** The line that writes an answer in `document.cookie`, for a page at `location`. */
-export function consentCookie(consent: Consent, now: Date, location: Pick<Location, 'hostname' | 'protocol'>): string {
+/**
+ * The line that writes an answer given at `given` in `document.cookie`, for a page at `location`. It
+ * lasts what is left of its 180 days at `now`: all of them for a click, less for an answer of the account.
+ */
+export function consentCookie(
+  consent: Consent,
+  given: Date,
+  location: Pick<Location, 'hostname' | 'protocol'>,
+  now: Date = given,
+): string {
   const domain = cookieDomainOf(location.hostname);
+  const left = CONSENT_DAYS * 86_400 - Math.floor((now.getTime() - given.getTime()) / 1000);
 
   return [
-    `${CONSENT_COOKIE}=${consent}.${now.toISOString().slice(0, 10)}`,
-    `Max-Age=${CONSENT_DAYS * 86_400}`,
+    `${CONSENT_COOKIE}=${consent}.${dayOf(given)}`,
+    `Max-Age=${Math.max(0, Math.min(left, CONSENT_DAYS * 86_400))}`,
     'Path=/',
     'SameSite=Lax',
     ...(domain === undefined ? [] : [`Domain=${domain}`]),
     ...(location.protocol === 'https:' ? ['Secure'] : []),
   ].join('; ');
+}
+
+/** The day of an instant, `YYYY-MM-DD` in UTC: the day the cookie holds. */
+function dayOf(at: Date): string {
+  return at.toISOString().slice(0, 10);
 }
 
 /** The answer of this browser, or `undefined`. */
@@ -79,6 +99,15 @@ export function onConsent(listener: Listener): () => void {
 /** Writes an answer in this browser, and tells the listeners. */
 export function chooseConsent(consent: Consent, now = new Date()): void {
   document.cookie = consentCookie(consent, now, window.location);
+  for (const listener of listeners) listener(consent);
+}
+
+/**
+ * Writes in this browser an answer the account holds (FRU-769): it was given at `given`, in another
+ * browser or on another day, and is newer than the answer of this browser. Tells the listeners.
+ */
+export function keepConsent(consent: Consent, given: Date, now = new Date()): void {
+  document.cookie = consentCookie(consent, given, window.location, now);
   for (const listener of listeners) listener(consent);
 }
 
@@ -150,50 +179,91 @@ export function oneAtATime<T>(save: (value: T) => Promise<boolean>): (value: T) 
 }
 
 /**
- * The answer of this browser, written on the account of `GET /console/me` when the account holds none
- * yet (FRU-758): an answer given on the landing, before the sign-in. An account that holds an answer
- * keeps it: it may be newer than this cookie (a refusal given in another browser), and only a click on
- * the banner writes over it. With no answer in this browser, nothing is written: the banner asks.
+ * The answer the account holds, as `GET /console/me` gives it: the consent, and when it was given when
+ * the account holds that date. An answer older than 180 days is none, as the cookie it was would be.
+ */
+function answerOfAccount(
+  account: { analyticsConsent?: unknown; analyticsConsentAt?: unknown },
+  now: Date,
+): { consent: Consent; at?: Date } | undefined {
+  const consent = account.analyticsConsent;
+  if (consent !== 'granted' && consent !== 'denied') return undefined;
+  const at = typeof account.analyticsConsentAt === 'string' ? new Date(account.analyticsConsentAt) : undefined;
+  if (at === undefined || Number.isNaN(at.getTime())) return { consent };
+  if (now.getTime() - at.getTime() >= CONSENT_DAYS * 86_400_000) return undefined;
+
+  return { consent, at };
+}
+
+/** The answer of this browser, sent to the account with its day. */
+function sentOf(answer: Answer): Sent {
+  return { consent: answer.consent, at: `${answer.day}T00:00:00.000Z` };
+}
+
+/**
+ * Keeps the more recent answer (FRU-769) between the account of `GET /console/me` and this browser, by
+ * the day each was given:
+ *
+ * - A browser answer of a later day goes to the account, with its day: an answer given on the landing
+ *   before the sign-in, or to an account that holds none.
+ * - An answer of the account of a later day, or of the same day, replaces the cookie: a refusal given in
+ *   another browser is not undone by an older « Accept » of this one (#8975de). An account that holds
+ *   no date wins too.
+ * - With no answer on either side, nothing is written: the banner asks.
  */
 export function followConsent(
-  account: { analyticsConsent?: unknown },
-  save: (consent: Consent) => Promise<boolean>,
+  account: { analyticsConsent?: unknown; analyticsConsentAt?: unknown },
+  save: (answer: Sent) => Promise<boolean>,
   answer: Answer | undefined = consentOfBrowser(),
+  keep: (consent: Consent, given: Date) => void = keepConsent,
+  now: Date = new Date(),
 ): void {
-  // A click of this page that no account heard yet is newer than any answer the account holds (finding 8e26a4 of Kentō).
-  const click = unsaved;
-  if (click !== undefined) {
-    // The click stays pending until a write of it succeeds, or the account holds it: a write that
-    // fails, or a `/console/me` that comes during the write, sends it again (findings 4f6c4b and
-    // a3c77e of Kentō). A newer click replaces it.
-    if (account.analyticsConsent === click) {
-      unsaved = undefined;
-
-      return;
-    }
-    void save(click).then((saved) => {
-      if (saved && unsaved === click) unsaved = undefined;
-    });
+  const held = answerOfAccount(account, now);
+  // A click of this page is newer than an answer the account held before it (finding 8e26a4 of Kentō):
+  // until the account holds it, each `/console/me` sends it again, so a write that failed, or a
+  // `/console/me` read before the write landed, does not undo it (findings 4f6c4b and a3c77e). Only an
+  // answer of the account given after it, in another browser, wins over it.
+  const click = lastClick;
+  if (click !== undefined && (held?.at === undefined || held.at.getTime() <= Date.parse(click.at))) {
+    if (held?.consent !== click.consent) void save(click);
 
     return;
   }
-  if (answer === undefined || account.analyticsConsent !== undefined) return;
-  void save(answer.consent);
+  if (held === undefined) {
+    if (answer !== undefined) void save(sentOf(answer));
+
+    return;
+  }
+  const heldDay = held.at === undefined ? undefined : dayOf(held.at);
+  if (answer !== undefined && heldDay !== undefined && answer.day > heldDay) {
+    void save(sentOf(answer));
+
+    return;
+  }
+  // The account wins. A browser that already holds its answer, of its day, keeps its cookie.
+  if (answer?.consent === held.consent && (heldDay === undefined || answer.day === heldDay)) return;
+  keep(held.consent, held.at ?? now);
 }
 
-/** A click on the banner given before this page knew who is signed in, or `undefined`. */
-let unsaved: Consent | undefined;
+/** The last click on the banner in this page, or `undefined`. A newer click replaces it (finding 7c8ad3 of Kentō). */
+let lastClick: Sent | undefined;
+
+/** Forgets the clicks of this page: for a test. */
+export function forgetClicks(): void {
+  lastClick = undefined;
+}
 
 /**
- * A click on the banner. It stays pending until a write of it succeeds: the next `followConsent` writes
- * it, even over an answer the account holds. With a signed-in person, it is also written now. A click
- * always replaces an older pending click, so a stale click never writes over a newer answer (finding
- * 7c8ad3 of Kentō).
+ * A click on the banner, at `now`. With a signed-in person, it is written on the account now; and at
+ * each `/console/me` until the account holds it, since it is newer than what the account held.
  */
-export function sendClick(consent: Consent, signedIn: boolean, save: (consent: Consent) => Promise<boolean>): void {
-  unsaved = consent;
-  if (!signedIn) return;
-  void save(consent).then((saved) => {
-    if (saved && unsaved === consent) unsaved = undefined;
-  });
+export function sendClick(
+  consent: Consent,
+  signedIn: boolean,
+  save: (answer: Sent) => Promise<boolean>,
+  now = new Date(),
+): void {
+  const click: Sent = { consent, at: now.toISOString() };
+  lastClick = click;
+  if (signedIn) void save(click);
 }

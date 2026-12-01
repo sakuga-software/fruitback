@@ -634,8 +634,9 @@ what it writes each time.
 - The answer of a person to the banner of the funnel of Fruitback Cloud, on their account: `granted`
   or `denied`, and when they gave it (the columns `analyticsConsent` and `analyticsConsentAt` of
   `user`). Empty until they answer, and for every account of before. The console writes it when they
-  answer or change their choice; the worker reads it before a step names them (below). It goes with
-  the account.
+  answer or change their choice, and reads both in `GET /console/me` to keep the more recent of the
+  account and the browser; the worker reads the answer before a step names them (below). It
+  goes with the account.
 
 ### The funnel of Fruitback Cloud (FRU-755)
 
@@ -683,10 +684,15 @@ What the worker sends, from its own address, after it answered the request:
   the landing, the setup and the console share it. It holds `granted` or `denied` and the day of the
   answer (`granted.2026-11-30`), and no identifier. It lasts 180 days; the banner then asks again.
   It is the one cookie written before an answer, and it is written by the answer itself.
-- A person signed in to the console also has their answer written on their account (above), so that
-  the worker knows it. A click on the banner writes the account; an
-  answer given on the landing before the sign-in fills an account that holds none, and never writes
-  over an answer the account holds, which may be newer (a refusal given in another browser).
+- A person signed in to the console also has their answer written on their account (above), with
+  the moment they gave it, so that the worker knows it. A click on the banner writes the account.
+- The more recent answer wins, between the account and the browser, by the day each was
+  given. An answer given on the landing before the sign-in goes to the account with its own day,
+  when the account holds none or an older one. An answer of the account of a later day, or of the
+  same day, replaces the cookie of the browser, with its own day and what is left of its 180 days: a
+  refusal given in another browser is not undone by an older « Accept » of this one. An answer of the
+  account older than 180 days counts as none, as its cookie would. « Cookie settings » in « My
+  account » shows the answer that won, and its day.
 - « Cookie settings », in the foot of the landing and in « My account », opens the banner again.
 - Nothing of PostHog runs in the browser before « Accept »: no script, no cookie, no event.
 

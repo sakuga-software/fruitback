@@ -86,6 +86,30 @@ async function consentOfAccount(context: BrowserContext): Promise<unknown> {
   return ((await answer.json()) as { account: { analyticsConsent?: unknown } }).account.analyticsConsent;
 }
 
+/** Writes an answer on the account of the cookie, as another browser of the person would. */
+async function answerOnAccount(context: BrowserContext, body: Record<string, unknown>): Promise<void> {
+  const cookie = (await context.cookies(`${worker.origin}/console/me`)).find((each) => each.name === SESSION_COOKIE);
+  const answer = await fetch(`${worker.origin}/console/me/analytics-consent`, {
+    method: 'POST',
+    headers: { Origin: CONSOLE, Cookie: `${SESSION_COOKIE}=${cookie?.value}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  expect(answer.status).toBe(200);
+}
+
+/** The answer and its date, as `GET /console/me` gives them to the console. */
+async function answerOfAccount(context: BrowserContext): Promise<unknown> {
+  const cookie = (await context.cookies(`${worker.origin}/console/me`)).find((each) => each.name === SESSION_COOKIE);
+  const answer = await fetch(`${worker.origin}/console/me`, {
+    headers: { Origin: CONSOLE, Cookie: `${SESSION_COOKIE}=${cookie?.value}` },
+  });
+  const { account } = (await answer.json()) as {
+    account: { analyticsConsent?: unknown; analyticsConsentAt?: unknown };
+  };
+
+  return { consent: account.analyticsConsent, at: account.analyticsConsentAt };
+}
+
 test.describe('the banner of the cookies of the Cloud (FRU-758)', () => {
   test('refusing writes fruitback_consent=denied and nothing else, and no request goes to PostHog', async ({
     browser,
@@ -155,6 +179,34 @@ test.describe('the banner of the cookies of the Cloud (FRU-758)', () => {
     await expect(card.getByRole('status')).toContainText(`You accepted the measure on ${TODAY}.`);
     expect((await consoleCookies(context)).toSorted()).toEqual(ACCEPTED);
     await expect.poll(() => consentOfAccount(context)).toBe('granted');
+  });
+
+  test('keeps the more recent answer, of the account or of the browser, and « Cookie settings » shows its day (FRU-769)', async ({
+    browser,
+  }) => {
+    worker = await cloudWorker({ posthog: true });
+    const { context, page } = await browserOn(browser);
+    // « Accept » given on the landing some days ago, before any account.
+    const landingDay = new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10);
+    await context.addCookies([{ name: 'fruitback_consent', value: `granted.${landingDay}`, url: CONSOLE }]);
+    await page.goto(`${CONSOLE}/setup`);
+    await expect(page.getByRole('textbox', { name: 'Work email' })).toBeVisible();
+    await expect(banner(page)).toHaveCount(0);
+    await signIn(page, 'alice@acme.dev');
+    // The account held nothing: it takes the answer of the browser, with the day it was given.
+    await expect
+      .poll(() => answerOfAccount(context))
+      .toEqual({ consent: 'granted', at: `${landingDay}T00:00:00.000Z` });
+
+    // Today, the person refuses in another browser: that answer is newer than the cookie of this one.
+    await answerOnAccount(context, { consent: 'denied' });
+    await toTheWorkspace(page);
+    await openMyAccount(page);
+    const card = page.getByRole('region', { name: 'Cookie settings' });
+    await expect(card.getByRole('status')).toContainText(`You refused the measure on ${TODAY}.`);
+    expect(await consoleCookies(context)).toContain(`fruitback_consent=denied.${TODAY}`);
+    expect((await answerOfAccount(context)) as { consent: unknown }).toMatchObject({ consent: 'denied' });
+    await expect(banner(page)).toHaveCount(0);
   });
 
   test('a worker that answers no /analytics, as a self-hosted one, draws no banner and no « Cookie settings »', async ({

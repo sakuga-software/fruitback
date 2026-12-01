@@ -23,7 +23,7 @@ import { accessOf, askPlugin, readOf } from './trackers/routes.ts';
 import { readJsonObject } from './bounded-body.ts';
 import { type TaskDefaults, readTaskDefaultsBody } from './task-fields.ts';
 import { readAppearanceChoice } from './appearance.ts';
-import { type Funnel, readAnalyticsConsent } from './analytics.ts';
+import { type AnalyticsConsent, type Funnel, readAnalyticsConsent } from './analytics.ts';
 import {
   type InstanceAdminContext,
   type InstanceAdminReads,
@@ -659,6 +659,31 @@ export function logoPath(workspace: string, updatedAt: number): string {
   return `/console/workspaces/${encodeURIComponent(workspace)}/logo?v=${updatedAt}`;
 }
 
+/**
+ * The answer of a person to the banner of the funnel, as `GET /console/me` gives it (FRU-755, FRU-769):
+ * `analyticsConsent`, and `analyticsConsentAt` (ISO 8601) when the account holds its date. Nothing
+ * when they did not answer.
+ */
+function analyticsAnswerView(answer: { consent: AnalyticsConsent; at?: number } | undefined): {
+  analyticsConsent?: AnalyticsConsent;
+  analyticsConsentAt?: string;
+} {
+  if (answer === undefined) return {};
+
+  return answer.at === undefined
+    ? { analyticsConsent: answer.consent }
+    : { analyticsConsent: answer.consent, analyticsConsentAt: new Date(answer.at).toISOString() };
+}
+
+/** An instant written in ISO 8601 with its offset (`2026-11-30T00:00:00.000Z`), in ms; anything else is `undefined`. */
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+function readInstant(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !INSTANT.test(value)) return undefined;
+  const at = Date.parse(value);
+
+  return Number.isNaN(at) ? undefined : at;
+}
+
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /**
@@ -755,11 +780,11 @@ export async function handleConsoleApi(
 
   if (pathname === '/console/me') {
     if (request.method !== 'GET') return json(405, { error: 'method-not-allowed' }, headers);
-    const [memberships, instanceAdmin, appearance, analyticsConsent] = await Promise.all([
+    const [memberships, instanceAdmin, appearance, analyticsAnswer] = await Promise.all([
       context.accounts.memberships(account.id),
       context.accounts.isInstanceAdmin(account.id),
       context.accounts.appearanceOf(account.id),
-      context.accounts.analyticsConsentOf(account.id),
+      context.accounts.analyticsAnswerOf(account.id),
     ]);
     // FRU-715: the short names each workspace left in the last 30 days, which still open it in the console.
     const former = await context.accounts.formerSlugs(
@@ -772,10 +797,11 @@ export async function handleConsoleApi(
       {
         // FRU-716: the look of the console the person chose, for their console alone. No other answer has it.
         // FRU-755: and the answer of the person to the banner of the funnel, when they gave one.
+        // FRU-769: and when they gave it, so that the console keeps the more recent of it and its cookie.
         account: {
           ...account,
           ...(appearance === undefined ? {} : { appearance }),
-          ...(analyticsConsent === undefined ? {} : { analyticsConsent }),
+          ...analyticsAnswerView(analyticsAnswer),
         },
         instanceAdmin,
         // FRU-651: the console offers no change to a note this worker keeps when it keeps no task.
@@ -828,6 +854,8 @@ export async function handleConsoleApi(
   // The answer of the person to the banner of the funnel (FRU-755), as `/console/me/appearance`: their
   // own account only. `granted`, `denied`, or `null` to remove it. The worker reads it before a step
   // names the account; without `granted`, a step names nobody.
+  // FRU-769: `at`, optional, is when the person answered: the day of an answer the browser kept from the
+  // landing. A date to come is now. Without it, the answer is of now.
   if (pathname === '/console/me/analytics-consent') {
     if (request.method !== 'POST') return json(405, { error: 'method-not-allowed' }, headers);
     const body = await readJsonObject(request);
@@ -835,9 +863,19 @@ export async function handleConsoleApi(
     if (body?.consent !== null && consent === undefined) {
       return json(400, { error: 'invalid-consent' }, headers);
     }
-    await context.accounts.setAnalyticsConsent(account.id, consent, context.now ?? Date.now());
+    const now = context.now ?? Date.now();
+    const given = body?.at === undefined ? now : readInstant(body.at);
+    if (given === undefined) return json(400, { error: 'invalid-consent' }, headers);
+    const at = Math.min(given, now);
+    await context.accounts.setAnalyticsConsent(account.id, consent, now, at);
 
-    return json(200, { analyticsConsent: consent ?? null }, headers);
+    return json(
+      200,
+      consent === undefined
+        ? { analyticsConsent: null, analyticsConsentAt: null }
+        : { analyticsConsent: consent, analyticsConsentAt: new Date(at).toISOString() },
+      headers,
+    );
   }
 
   // The name on the notes of the person (FRU-249). Their own account only. The notes already sent

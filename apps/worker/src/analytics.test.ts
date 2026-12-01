@@ -334,7 +334,9 @@ describe('the funnel of a worker, through its routes (FRU-755)', () => {
       body: { consent: 'granted' },
     });
     assert.equal(granted.status, 200);
-    assert.deepEqual(await granted.json(), { analyticsConsent: 'granted' });
+    const kept = (await granted.json()) as { analyticsConsent: unknown; analyticsConsentAt: unknown };
+    assert.equal(kept.analyticsConsent, 'granted');
+    assert.equal(typeof kept.analyticsConsentAt, 'string');
     const second = await workspaceIn(world, alice.token, 'Globex');
     await world.funnel.settled();
     assert.equal(sent[2]?.body.distinct_id, alice.id);
@@ -385,6 +387,52 @@ describe('the funnel of a worker, through its routes (FRU-755)', () => {
     );
     assert.equal(await consentOf(alice.token), undefined);
     assert.equal(await dateOf(), null, 'no answer, no date');
+  });
+
+  it('keeps when the person answered and answers it with /console/me, so the console keeps the newer (FRU-769)', async () => {
+    const { world } = await aWorld(CLOUD_ENV);
+    const alice = await signInTo(world, 'alice@acme.dev');
+    const me = async () =>
+      (
+        (await (await callOn(world, 'GET', '/console/me', { token: alice.token })).json()) as {
+          account: { analyticsConsent?: string; analyticsConsentAt?: string };
+        }
+      ).account;
+    const answer = (body: Record<string, unknown>) =>
+      callOn(world, 'POST', '/console/me/analytics-consent', { token: alice.token, body });
+    assert.equal('analyticsConsentAt' in (await me()), false, 'no answer, no date');
+
+    // A click: the answer is of now.
+    const before = Date.now();
+    const clicked = await answer({ consent: 'denied' });
+    assert.equal(clicked.status, 200);
+    const { analyticsConsentAt: now } = (await clicked.json()) as { analyticsConsentAt: string };
+    assert.ok(Date.parse(now) >= before - 1_000 && Date.parse(now) <= Date.now(), now);
+    const kept = await me();
+    assert.equal(kept.analyticsConsent, 'denied');
+    assert.equal(kept.analyticsConsentAt, now);
+
+    // An answer the browser kept from the landing keeps its own day.
+    const landing = await answer({ consent: 'granted', at: '2026-11-20T00:00:00.000Z' });
+    assert.deepEqual(await landing.json(), {
+      analyticsConsent: 'granted',
+      analyticsConsentAt: '2026-11-20T00:00:00.000Z',
+    });
+    assert.equal((await me()).analyticsConsentAt, '2026-11-20T00:00:00.000Z');
+
+    // A date to come is now: no answer is newer than the worker's clock.
+    await answer({ consent: 'denied', at: '2999-01-01T00:00:00.000Z' });
+    assert.ok(Date.parse((await me()).analyticsConsentAt ?? '') <= Date.now());
+
+    for (const at of ['yesterday', '2026-11-20', 1_764_547_200_000, null, '2026-13-45T00:00:00.000Z']) {
+      const refused = await answer({ consent: 'granted', at });
+      assert.equal(refused.status, 400, JSON.stringify(at));
+    }
+    assert.equal((await me()).analyticsConsent, 'denied', 'a refused date changed the answer');
+
+    await answer({ consent: null });
+    const gone = await me();
+    assert.equal('analyticsConsent' in gone || 'analyticsConsentAt' in gone, false);
   });
 
   it('counts the first visit of the widget and the first note of a site once, for the owner who consented', async () => {

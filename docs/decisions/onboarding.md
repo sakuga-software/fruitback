@@ -470,8 +470,10 @@ this section.
   site, not by the person of the account. They carry the group of the workspace, and the account of
   its owner as `distinct_id`, only when that owner consented. Otherwise they carry no identifier.
 - **Who consented, on the server**: the choice of a signed-in person is written on their account
-  (`user.analytics_consent`, `granted`, `denied` or empty, with its date) by the console, when the
-  banner is answered or the choice changed. Empty is « no identifier ».
+  (`user.analyticsConsent`, `granted`, `denied` or empty, and `user.analyticsConsentAt`, its date) by
+  the console, when the banner is answered or the choice changed. Empty is « no identifier ». The
+  console keeps the more recent of the account and its cookie, by day; on the same day, the account
+  wins (FRU-769).
 
 ### What exists today
 
