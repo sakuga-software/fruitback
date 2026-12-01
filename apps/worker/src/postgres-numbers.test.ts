@@ -135,6 +135,12 @@ async function withEveryTableFilled(open: () => Promise<PgDatabase>): Promise<Pg
     `INSERT INTO agent_sessions (id, connector_id, site_id, identifiers, session_url, started_at)
        VALUES ('dlv_1', 'con_linear', 'site_acme', '["FB-1"]', 'https://claude.ai/code/session_01', 1)`,
   );
+  // The key of one run of a Cursor agent (FRU-596): its digest, never the key.
+  await rowsOf(
+    database,
+    `INSERT INTO agent_run_keys (id, key_hash, workspace_id, connector_id, delivery_id, site_id, notes, can_reply, created_by, created_at, expires_at)
+       VALUES ('run_1', 'digest-of-a-run-key', 'ws_acme', 'con_linear', 'dlv_1', 'site_acme', '["n1"]', false, 'acc_alice', 1, 1)`,
+  );
   // A write of that key (FRU-464).
   await rowsOf(
     database,
@@ -240,6 +246,8 @@ it('knows the seventy BIGINT columns of the worker, and that better-auth has non
     'agent_keys.created_at',
     'agent_keys.expires_at',
     'agent_keys.last_used_at',
+    'agent_run_keys.created_at',
+    'agent_run_keys.expires_at',
     'agent_sessions.started_at',
     'agent_writes.at',
     'connect_requests.answered_at',

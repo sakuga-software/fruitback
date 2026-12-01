@@ -175,10 +175,14 @@ clear unless this list says otherwise:
 - The sessions, of the extension and of the console: SHA-256 digests of each code and token, never
   the token, with the name and the dates of each.
 - The key of each connector, encrypted with `FRUITBACK_SECRETS_KEY`, which is in no row. The notes
-  are not encrypted by that key. The token of a Claude Code routine is one of them.
+  are not encrypted by that key. The token of a Claude Code routine is one of them, and so is the
+  API key of a Cursor agent, sealed with its repository and the id of the member who connected it.
+- The key of one run of a Cursor agent, in `agent_run_keys`: its SHA-256 digest, never the key,
+  with the site, the ids of the notes it reads, its member and its end, one hour after the call.
+  The loop of the deliveries removes it after its end.
 - The sessions a Claude Code routine started for a call, in `agent_sessions`: the site,
   what Fruitback calls the notes of the call, and the address of the session, never their text,
-  for 30 days. The read of a page tells every reader of a note that an agent works on it, and gives
+  for 30 days. The page of a Cursor agent that a call started is kept there the same way. The read of a page tells every reader of a note that an agent works on it, and gives
   the address of the session only to a session of a member of the workspace whose role sees the
   tracker. It is added to each answer after the cache, so a reader never gets it from the answer
   of another; and only an `https` address is given.
@@ -3573,7 +3577,7 @@ note », gives the framing.
 - The address is an address that receives of the same workspace (a `rest` connector): the call is
   a delivery of the REST connector, with every guard above (https, no private address at each
   attempt, no redirect, `508` on a loop), signed with its secret. It can also be a Claude
-  Code routine of the same workspace instead (below). A Linear or GitHub source, or an address of
+  Code routine or a Cursor agent of the same workspace instead (below). A Linear or GitHub source, or an address of
   another workspace, is refused.
   test:`writes the trigger of a site to an address that receives of its workspace only, and drops it with its address`.
 - The call carries ids only: the workspace, the site, the identifier and the id of the note. Not
@@ -3594,9 +3598,9 @@ note », gives the framing.
 
 A trigger of a site can call a Claude Code routine of the team in place of an address that receives:
 a `claude-routine` connector keeps the Fire URL and the token of the routine's API trigger.
-`docs/decisions/agents.md`, « Agents as destinations », gives the framing. **It is the one secret of
-a third party that is not a tracker which the Cloud holds**, and it is held only because the routine
-offers no OAuth.
+`docs/decisions/agents.md`, « Agents as destinations », gives the framing. **It is, with the API key of
+a Cursor agent (below), a secret of a third party that is not a tracker which the Cloud holds**, and
+it is held only because the routine offers no OAuth.
 
 - The token is sealed with the URL, as the key of a connector (AES-256-GCM, `FRUITBACK_SECRETS_KEY`).
   No route answers it, in the clear or encrypted: the console sends it once, and the label names the
@@ -3629,6 +3633,70 @@ offers no OAuth.
   test:`is no place for notes: a site cannot send its notes to it`.
 - What it does not protect: what the routine does once started is the team's, as for any trigger.
   Whoever holds a copy of the database and of `FRUITBACK_SECRETS_KEY` can start the routine.
+
+### A Cursor agent, and the key of one run (FRU-596)
+
+A trigger of a site can start a Cursor Cloud Agent of the team: a `cursor-agent` connector keeps an
+API key of Cursor (a user's or a service account's), the repository and its branch. Each call is a
+`POST https://api.cursor.com/v1/agents`, and gives the agent, in `mcpServers`, a key of Fruitback made
+for that run alone (Mathieu's option C, `docs/decisions/agents.md`, « Agents as destinations »).
+Cursor offers no OAuth for its API: the key is held as the token of a routine is.
+
+- The API key is sealed with the repository, its branch and the id of the member who connected it
+  (AES-256-GCM, `FRUITBACK_SECRETS_KEY`). No route answers it: the console sends it once, and the label
+  names the repository only. The owner and the admins connect it (`manage-workspace`).
+  test:`keeps the key sealed, answers it nowhere, and labels the connector by its repository`.
+- One host, fixed in the code: `https://api.cursor.com/v1/agents`. The repository is an `https` address
+  with an owner and a name, no name and password, no port, no query; the worker never calls it, Cursor
+  reads it. The request goes through the guard of every delivery (no private address, no redirect).
+  test:`takes the https address of a repository, with an owner and a name, and nothing else`,
+  test:`refuses a repository that is not one, a branch that is not one, and a key that is not one`.
+- What the API key reaches is the team's, at Cursor: it starts agents on the repositories its account
+  reads, and bills them. Fruitback sends it only in `Authorization` (Basic, as every example of the
+  documentation of 2026-11-30), and only to that host.
+- The call carries identifiers only in `prompt.text` (the reason, the site, the identifier and the id
+  of each note), never the text of a note nor its files, and asks for a pull request
+  (`autoCreatePR: true`). test:`posts /v1/agents with the key, identifiers only, a pull request and /mcp, and keeps the page of the agent`.
+- The key of one run (`fbr_` and 32 random bytes) is made at the call, and sent once, in the
+  `Authorization` of the server `fruitback` of `mcpServers`. The worker keeps its SHA-256 digest only:
+  no table holds the key. test:`is kept as its digest only: no table of the database holds the key`.
+  It is in no log, no delivery and no error kept on a delivery: the error of the database is not
+  logged when it is refused. test:`is written in no log, on a call that starts, one that fails, and a request of the agent`.
+- It reads the notes of its call only, by the ids the call names, on their site: `get_note`, and no
+  `list_notes`, no `notes_as_text`, no status and no task. Any other id, a note of the same site
+  included, answers as a note that does not exist. It replies with `reply_to_note`, on those notes
+  only, when the connector says so and its member may manage the sites; the reply reads as one of
+  « Cursor agent », never the repository. test:`reads the notes of its call, and refuses any other note, even of its site`,
+  test:`replies on the notes of its call only, when its connector says so, as « Cursor agent »`.
+- It ends one hour after the call, whatever the run does: then `/mcp` answers it as a key that does
+  not exist, and the next pass of the deliveries removes its row. test:`ends one hour after the call, and the next pass drops it`.
+- It never does more than the member who connected Cursor, read again at each request, as an agent
+  key: that member removed, suspended or no longer reading the site, the key opens nothing, and the
+  call is given up before Cursor is called. test:`gives a call up when the person who connected Cursor left the workspace`.
+  `verifiedOnly` does not apply to it: it names its notes, which the trigger of the site chose.
+- Notes sent together start one run, with one key that reads each of them.
+  test:`starts one run for a batch, with one key that reads each of its notes (FRU-124, FRU-608)`.
+- `agentId` is fixed by the delivery: an attempt whose answer was lost and that is sent again gets
+  `409 agent_id_conflict`, starts no second agent, and the key of that attempt is removed.
+  test:`starts no second run when an answer was lost: the same agentId answers 409, and the first key stays`.
+- A refusal (`400`, `401`, `403`) gives the call up at once and removes the key of the run; `401`
+  puts the connector in « Needs attention » (`key-refused`), `403` too (`key-lacks-access`). A `429` is
+  tried again. A `5xx` is tried again and keeps the key until its end: a `503` may have started the
+  agent, says the documentation. test:`gives a refused key up at once, drops the key of the run, and puts the connector in « attention »`.
+- Each key names the call that made it. The attempt that starts the agent drops the keys of the
+  attempts before it (none of them started it, or Cursor would answer `409`), and a call given up
+  drops the keys of all its attempts. After a `409` the keys of the attempts with no answer stay to
+  their end: the worker cannot tell which one the run holds. A drop that fails is said in the log (the
+  call, never the key), and the next pass of the deliveries drops the keys of every call given up. test:`drops the keys of the attempts before one that started the agent, and of every attempt of a call given up (review)`,
+  test:`drops the keys of a call given up after its last attempt, and logs a drop that fails, never the key (review)`.
+- A worker with no public address calls nothing: no agent could reach `/mcp`.
+  test:`calls nothing from a worker with no public address: no agent could reach /mcp`.
+- The answer is read up to 16 KiB, and only `agent.url` is kept, if it is an `https` address of
+  `cursor.com`. test:`takes the page of an agent on cursor.com only`.
+- What it does not protect: the key of a run is at Cursor for that hour, in the configuration of the
+  agent; whoever reads it there reads those notes, and replies on them where the connector allows it,
+  until the hour ends. What the agent does with the repository is the team's. Whoever holds a copy of
+  the database and of `FRUITBACK_SECRETS_KEY` can start an agent.
 
 ### The remote MCP server, `/mcp` (FRU-463)
 
