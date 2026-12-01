@@ -18,7 +18,8 @@ export type Late = { notes: number; calls: number; ids: readonly string[] };
  * routine (FRU-594), and a plugin that keeps nothing (FRU-624, Slack). A tracker has none.
  */
 export function receives(connector: Connector): boolean {
-  if (connector.kind === 'rest' || connector.kind === 'claude-routine') return true;
+  if (connector.kind === 'rest' || connector.kind === 'claude-routine' || connector.kind === 'cursor-agent')
+    return true;
 
   return isPluginKind(connector.kind) && trackerOf(connector.kind)?.receives === true;
 }

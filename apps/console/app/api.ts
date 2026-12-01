@@ -300,8 +300,11 @@ export function trackerTrouble(attention: ConnectorAttention | undefined): Track
 }
 export type Connector = {
   id: string;
-  /** `claude-routine` (FRU-594): what the trigger of a site calls to start a Claude Code routine. */
-  kind: 'linear' | 'rest' | 'github' | 'claude-routine' | PluginKind;
+  /**
+   * `claude-routine` (FRU-594): what the trigger of a site calls to start a Claude Code routine.
+   * `cursor-agent` (FRU-596): what it calls to start a Cursor Cloud Agent.
+   */
+  kind: 'linear' | 'rest' | 'github' | 'claude-routine' | 'cursor-agent' | PluginKind;
   label: string;
   /** The name the workspace gave it (FRU-404). Absent: none, or a worker of before. */
   name?: string;
@@ -428,7 +431,8 @@ export function settingsCount(settings: ConnectorSettings | undefined, key: stri
 }
 /**
  * The session a Claude Code routine started for a call (FRU-594): what Fruitback calls the notes of
- * the call, never their text, and the address of the session on claude.ai.
+ * the call, never their text, and the address of the session on claude.ai. For a Cursor agent
+ * (FRU-596), the address of the agent on cursor.com.
  */
 export type AgentSession = { id: string; site?: string; identifiers: string[]; url: string; startedAt: string };
 /** A note that did not reach the address of a connector yet. `nextAt` absent: the worker gave up. */

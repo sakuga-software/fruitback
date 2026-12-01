@@ -20,7 +20,7 @@ function lineOf(connector: Connector): string {
  * counted them: « 2 sites · 31 notes ». A routine is no place for notes (FRU-594): nothing.
  */
 function usedBy(connector: Connector, sites: readonly Site[] | undefined): string | undefined {
-  if (sites === undefined || connector.kind === 'claude-routine') return undefined;
+  if (sites === undefined || connector.kind === 'claude-routine' || connector.kind === 'cursor-agent') return undefined;
   const notes = connector.health?.notes;
   if (notes === undefined) return siteCount(sites.length);
 
