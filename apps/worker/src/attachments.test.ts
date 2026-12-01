@@ -54,7 +54,14 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0
 const HTML = new TextEncoder().encode('<!doctype html><script>alert(1)</script>');
 
 /** A tracker that keeps what it is given, files included, and can be told to fail. */
-function trackerDouble(options: { takes?: boolean; fails?: boolean; loses?: boolean } = {}) {
+function trackerDouble(
+  options: {
+    takes?: boolean;
+    fails?: boolean;
+    loses?: boolean;
+    capture?: { join: boolean; area: 'element' | 'window' };
+  } = {},
+) {
   const { takes = true } = options;
   const received: { note: Note; files: readonly OutgoingFile[] }[] = [];
   const kept: NoteIssue[] = [];
@@ -62,6 +69,7 @@ function trackerDouble(options: { takes?: boolean; fails?: boolean; loses?: bool
     name: 'tracker',
     scope: () => 'tracker',
     ...(takes ? { attachments: true as const } : {}),
+    ...(options.capture === undefined ? {} : { capture: options.capture }),
     async create(note, _client, _policy, files = []): Promise<CreatedWithFiles> {
       if (options.fails) throw new StoreError('the tracker is down');
       received.push({ note, files });
@@ -682,6 +690,36 @@ describe('the files of a note, sent with it (FRU-331)', () => {
 
     assert.equal((await read(trackerDouble().store, alice_token)).canAttach, true);
     assert.equal((await read(trackerDouble({ takes: false }).store, alice_token)).canAttach, false);
+  });
+
+  it('tells a reader with a session the capture the composer joins by default, beside canAttach (FRU-750)', async () => {
+    const env = await envWith();
+    const { alice_token, site } = await setUp(env);
+    const attachments = createMemoryAttachmentStore();
+    const read = async (store: NoteStore, token?: string) =>
+      (await (
+        await call(
+          env,
+          { attachments, store },
+          `/feedback?url=${encodeURIComponent('https://staging.acme.dev/')}&client=${site}`,
+          {
+            ...(token === undefined ? {} : { token }),
+            headers: { Origin: 'https://staging.acme.dev' },
+          },
+        )
+      ).json()) as { canAttach?: boolean; capture?: unknown };
+    const window = { join: true, area: 'window' } as const;
+    const off = { join: false, area: 'element' } as const;
+
+    assert.deepEqual((await read(trackerDouble({ capture: window }).store, alice_token)).capture, window);
+    assert.deepEqual((await read(trackerDouble({ capture: off }).store, alice_token)).capture, off);
+    // The control: a connector that sets none says nothing, and the composer of before joins the element.
+    assert.equal('capture' in (await read(trackerDouble().store, alice_token)), false);
+    // A place that takes no file has no capture to join, whatever is kept.
+    assert.equal('capture' in (await read(trackerDouble({ takes: false, capture: window }).store, alice_token)), false);
+    // A reader with no session sends no file, and reads neither field.
+    const visitor = await read(trackerDouble({ capture: window }).store);
+    assert.equal('capture' in visitor || 'canAttach' in visitor, false);
   });
 });
 

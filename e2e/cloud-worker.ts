@@ -12,8 +12,18 @@ export const SESSION_COOKIE = 'fruitback.session_token';
 export type Received = { method: string; path: string; authorization: boolean; cookie: boolean };
 /** An issue that the fake Linear of a worker with `linear` received (FRU-752). */
 export type TrackerIssue = { id: string; identifier: string; title: string; description: string; teamId: string };
-/** What a worker of the Cloud starts with: see `cloud-worker.fixture.ts`. */
-export type WorkerOptions = { mail?: boolean; index?: boolean; linear?: boolean; linearTeams?: number };
+/**
+ * What a worker of the Cloud starts with: see `cloud-worker.fixture.ts`. `posthog` (FRU-758): the funnel
+ * of the Cloud is on, and sends to a PostHog of the process: `GET /analytics` answers, and the console
+ * draws its banner of the cookies. Without it, `/analytics` answers `404`, as on a self-hosted worker.
+ */
+export type WorkerOptions = {
+  mail?: boolean;
+  index?: boolean;
+  linear?: boolean;
+  linearTeams?: number;
+  posthog?: boolean;
+};
 export type Worker = {
   /** Where the process of the worker listens. The console asks `WORKER_ORIGIN`: see `served`. */
   origin: string;
@@ -24,6 +34,8 @@ export type Worker = {
   received(): Promise<Received[]>;
   /** The issues that the fake Linear received, in order: `[]` without the option `linear`. */
   issues(): Promise<TrackerIssue[]>;
+  /** Each event the PostHog of the process took (FRU-755), in order. Empty without `posthog`. */
+  posthog(): Promise<{ event: string; distinct_id: string; properties: Record<string, unknown> }[]>;
   /** What the worker writes in its log for its first administrator when it starts (FRU-221). */
   firstAdminLines(email: string): Promise<string[]>;
   /**
@@ -118,6 +130,7 @@ export async function cloudWorker(options: WorkerOptions = {}): Promise<Worker> 
     mail: () => read<{ to: string; subject: string; text: string }[]>('/__test/sent'),
     received: () => read<Received[]>('/__test/received'),
     issues: async () => (await read<{ issues: TrackerIssue[] }>('/__test/tracker')).issues,
+    posthog: () => read('/__test/posthog'),
     firstAdminLines: (email) => read<string[]>(`/__test/first-admin?email=${encodeURIComponent(email)}`),
     crowd: async (workspace, members, invitations) => {
       const asked = new URLSearchParams({ workspace, members: String(members), invitations: String(invitations) });

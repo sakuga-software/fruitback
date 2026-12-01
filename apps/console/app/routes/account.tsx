@@ -3,6 +3,7 @@ import { workspaceAddress } from '../api';
 import { t } from '../i18n';
 import { useLocale } from '../use-locale';
 import { AddressesSection } from '../parts/account-addresses';
+import { CookiesSection } from '../parts/account-cookies';
 import { ProfileSection } from '../parts/account-profile';
 import { SessionsSection, SignOutButton, SignOutProblem, useSignOut } from '../parts/account-sessions';
 import { SignInSection } from '../parts/account-sign-in';
@@ -43,6 +44,7 @@ export default function Account() {
         <div className="flex min-w-0 flex-col gap-[16px]">
           <AddressesSection workspace={workspace.id} onPrimary={setPrimary} />
           <SignInSection workspace={workspace.id} primary={primary} />
+          <CookiesSection />
         </div>
       </div>
     </>

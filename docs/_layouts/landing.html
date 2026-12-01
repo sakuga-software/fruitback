@@ -7,6 +7,8 @@
     <meta name="description" content="{{ site.description }}" />
     <link rel="icon" href="{{ '/assets/favicon.svg' | relative_url }}" type="image/svg+xml" />
     <link rel="stylesheet" href="{{ '/assets/landing.css' | relative_url }}" />
+    <!-- FRU-758: the banner of the cookies, on the Cloud only. It reads `/analytics` of this worker. -->
+    <script src="{{ '/assets/consent.js' | relative_url }}" data-api="https://api.fruitback.com" defer></script>
   </head>
   <body>
     <!--
@@ -787,6 +789,9 @@ X-Fruitback-Signature: sha256=…
               <ul>
                 <li>Sakuga Software</li>
                 <li><a href="{{ '/privacy.html' | relative_url }}">Privacy</a></li>
+                <li>
+                  <button type="button" class="foot-link" data-consent-settings hidden>Cookie settings</button>
+                </li>
               </ul>
             </div>
           </nav>

@@ -46,10 +46,13 @@ If your staging site shows real customer records, keep that in mind before you i
   off: the reporter turns it on. The picture goes to your storage, and the note holds only its
   URL: whether that URL is public is your decision. A file that a person joins to a note through
   the worker goes to the ticket of the tracker, never into the note: see below.
-- In the extension, the composer joins a capture of the element to a note by default, where the
-  note takes files: it is shown in the field as a thumbnail, with a cross that removes it. It is
-  taken in the browser and stays there until the person sends the note: removed, or never sent, it
-  leaves nothing. Sent, it is a file of the note like any other, below.
+- In the extension, the composer joins a capture to a note by default, where the note takes files:
+  of the element and some page around it, unless an owner or an admin of the workspace set the
+  destination of the note to join the whole visible window of the tab, or no capture at all. It is
+  shown in the field as a thumbnail, with a cross that removes it. It is taken in the browser and
+  stays there until the person sends the note: removed, or never sent, it leaves nothing. Sent, it is
+  a file of the note like any other, below. The visible window shows whatever the tab showed then,
+  other parts of the page included, so a team that does not want them sends the element, or none.
 - The identity token never enters the note. It travels in an `Authorization` header and is
   verified, not stored. The note is kept verbatim for as long as the issue exists, and a credential
   in it would outlive its expiry by months.
@@ -661,6 +664,37 @@ What the worker sends, from its own address, after it answered the request:
   consent name nobody.
 - The key of the project of PostHog is public: `GET /analytics` gives it to a browser of the Cloud,
   and answers `404` elsewhere. No build of the console or of the landing carries it.
+
+#### The banner, and the cookie of the answer (FRU-758)
+
+- The landing, the setup and the console of the Cloud ask first, in a banner: what is measured, by
+  whom (PostHog, EU region), and a link to this page. « Refuse » and « Accept » are two buttons of
+  the same size and weight, side by side. A self-hosted console shows no banner: its worker answers
+  `404` to `GET /analytics`.
+- The answer is kept in one cookie of Fruitback, `fruitback_consent`, on `.fruitback.com`, so that
+  the landing, the setup and the console share it. It holds `granted` or `denied` and the day of the
+  answer (`granted.2026-11-30`), and no identifier. It lasts 180 days; the banner then asks again.
+  It is the one cookie written before an answer, and it is written by the answer itself.
+- A person signed in to the console also has their answer written on their account (above), so that
+  the worker knows it. A click on the banner writes the account; an
+  answer given on the landing before the sign-in fills an account that holds none, and never writes
+  over an answer the account holds, which may be newer (a refusal given in another browser).
+- « Cookie settings », in the foot of the landing and in « My account », opens the banner again.
+- Nothing of PostHog runs in the browser before « Accept »: no script, no cookie, no event.
+
+#### The steps of the browser (FRU-756)
+
+- After « Accept », and never before, the console sends one step of its own to PostHog: `setup_opened`,
+  when the setup opens (once per tab), with `from`: `landing` when the address of a site came from the
+  landing, `direct` otherwise. Its body is the one of the worker: the step, its one property, and an
+  id. No page address, no text, nothing of a site.
+- The id is random, made at « Accept » and kept in a cookie of Fruitback, `fruitback_funnel_id`, on
+  `.fruitback.com`, for 180 days. Once the person is signed in, the console says once that this id is
+  their account (`$identify`), so that PostHog links the steps of the browser and of the worker.
+- « Refuse », at any time, erases the id, and nothing more is sent.
+- No code of PostHog runs in the browser: the console posts the step itself, to the host of PostHog
+  alone, which its Content-Security-Policy allows on the Cloud and nowhere else. PostHog sees the
+  address of the browser that sends a step; the console asks it to place nobody (`$geoip_disable`).
 
 ### What the extension declares to Firefox (FRU-333)
 

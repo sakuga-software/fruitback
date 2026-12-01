@@ -26,6 +26,7 @@ const APP = new URL('./', import.meta.url);
 // `authorize-answer.ts` says why « Connect an agent » refused an answer (FRU-467).
 // `release-banner.tsx` says a newer release to the administrator of the instance (FRU-520).
 // `stages.ts` names the five stages, for every screen that shows one (FRU-508).
+// `consent-banner.tsx` asks for the consent to the funnel of the Cloud, on every screen (FRU-758).
 const screens = [
   // The screens, and their parts (FRU-614): a part left `routes/` and keeps its sentences.
   // FRU-621: the connectors of a plugin, each in its file of `trackers/`. Their French is no screen.
@@ -55,6 +56,7 @@ const screens = [
   'authorize-answer.ts',
   'release-banner.tsx',
   'stages.ts',
+  'consent-banner.tsx',
 ];
 const sources = new Map(screens.map((name) => [name, readFileSync(new URL(name, APP), 'utf8')]));
 
