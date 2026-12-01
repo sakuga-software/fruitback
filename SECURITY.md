@@ -2185,7 +2185,10 @@ the rules; `docs/privacy.md` says what is sent.
   a workspace: test:`sends no account id and no workspace id without the consent, and the account
   id with it`, and test:`names the account and its workspace when the person consented, and nobody
   when not`. A step of a site takes the consent of the owner of its workspace (test:`takes the
-  consent of the owner of the workspace for a step of a site`). Whatever the consent, no step
+  consent of the owner of the workspace for a step of a site`). A consent holds 180 days from when it
+  was given (`CONSENT_DAYS` of `@fruitback/shared`, the lifetime of the cookie of the console), and
+  an older one, or one with no date, names nobody: test:`names nobody on an answer older than 180 days, as the console asks again then`,
+  and test:`names nobody on an acceptance of the account older than 180 days, and names the person again on a new one`. Whatever the consent, no step
   carries an e-mail, a name, the text of a note, an address of a page or of a site, or anything of a
   visitor: each step has one property, its kind, written in `propertiesOf`.
 - A person writes their own answer, and nobody else's. `POST /console/me/analytics-consent`

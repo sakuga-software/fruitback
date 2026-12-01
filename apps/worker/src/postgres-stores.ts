@@ -82,7 +82,6 @@ export function accountStoreOn(database: Database): AccountStore {
     setLocale: true,
     appearanceOf: true,
     setAppearance: true,
-    analyticsConsentOf: true,
     analyticsAnswerOf: true,
     setAnalyticsConsent: true,
     ownerConsentOf: true,

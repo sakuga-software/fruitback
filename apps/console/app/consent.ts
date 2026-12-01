@@ -1,3 +1,4 @@
+import { CONSENT_DAYS, consentHolds } from '@fruitback/shared';
 import { API } from './transport.ts';
 
 /**
@@ -9,8 +10,8 @@ import { API } from './transport.ts';
  *   self-hosted worker answers `404`, and the console draws nothing.
  * - **The answer is a first-party cookie**, `fruitback_consent`, on `.fruitback.com` so that the
  *   landing, the setup and the console share it. It holds `granted` or `denied` and the day, and lasts
- *   180 days: the banner then asks again. It is the one cookie written before the consent, and it
- *   holds no identifier.
+ *   180 days (`CONSENT_DAYS` of `@fruitback/shared`, which the worker reads too): the banner then asks
+ *   again. It is the one cookie written before the consent, and it holds no identifier.
  * - **A signed-in person's answer is written on their account too** (`POST /console/me/analytics-consent`,
  *   FRU-755), so that the worker knows it. A click writes it; the cookie fills an account with no answer.
  * - **The more recent answer wins** (FRU-769), between the account and this browser, by the day each was
@@ -23,9 +24,6 @@ import { API } from './transport.ts';
  */
 
 export const CONSENT_COOKIE = 'fruitback_consent';
-
-/** How long an answer is kept: then the banner asks again. */
-export const CONSENT_DAYS = 180;
 
 export type Consent = 'granted' | 'denied';
 
@@ -190,7 +188,7 @@ function answerOfAccount(
   if (consent !== 'granted' && consent !== 'denied') return undefined;
   const at = typeof account.analyticsConsentAt === 'string' ? new Date(account.analyticsConsentAt) : undefined;
   if (at === undefined || Number.isNaN(at.getTime())) return { consent };
-  if (now.getTime() - at.getTime() >= CONSENT_DAYS * 86_400_000) return undefined;
+  if (!consentHolds(at.getTime(), now.getTime())) return undefined;
 
   return { consent, at };
 }
