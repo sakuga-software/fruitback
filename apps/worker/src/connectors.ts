@@ -596,12 +596,12 @@ export function createRoutedStore(
 
       return store.check(target, check, client, policy);
     },
-    async setStatus(target, status, client) {
+    async setStatus(target, status, client, whileOpen) {
       if (options.tasks === 'off') throw new StoreError('This server keeps no task: no status changes here');
       const store = await pick(client);
       if (store.setStatus === undefined) throw new StoreError('The store of this site takes no status');
 
-      return store.setStatus(target, status, client);
+      return store.setStatus(target, status, client, whileOpen);
     },
     async edit(target, edit, client, policy) {
       const store = await pick(client);
