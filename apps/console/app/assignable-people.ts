@@ -1,4 +1,5 @@
 import type { Answer, Member } from './api.ts';
+import { shownName } from './person-name.ts';
 
 /**
  * How many members one read asks for: the most that the worker gives in one page (`MEMBERS_PAGE` of
@@ -39,6 +40,6 @@ export async function assignablePeople(read: MembersPage): Promise<readonly Assi
 
   return [...members.values()]
     .filter((member) => member.role !== 'guest')
-    .map((member) => ({ id: member.user.id, name: member.user.name || member.user.email }))
+    .map((member) => ({ id: member.user.id, name: shownName(member.user.name) ?? member.user.email }))
     .sort((one, other) => one.name.localeCompare(other.name));
 }

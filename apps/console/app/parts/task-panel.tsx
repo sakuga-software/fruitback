@@ -32,6 +32,7 @@ import { type IndexedNote, type NoteAuthor, type NotePlace, type NoteVersion } f
 import { KINDS, connectorName } from './connector-parts';
 import { TaskMenuContext } from './task-menu';
 import { siteOfId } from '../note-id';
+import { shownName } from '../person-name';
 
 const NONE = 'none';
 const stageName = (stage: Stage) => t(STAGE_NAMES[stage]);
@@ -546,7 +547,7 @@ function placeLine(name: string | undefined, label: string | undefined): string 
 function authorWords(author: NoteAuthor): string {
   if (author.kind === 'verified' || author.kind === 'anonymous') return t('Visitor');
 
-  return author.name ?? t('Somebody of the workspace');
+  return shownName(author.name) ?? t('Somebody of the workspace');
 }
 
 /** A line of 32 px of the fields: its name in 96 px, then its value or its control. */
@@ -661,7 +662,7 @@ function Activity({ comments, synced }: { comments: NoteIssue['comments']; synce
           {list.map((comment) => {
             // FRU-775: a reply of the worker says who wrote it in its first line, in Markdown.
             const line = replyLineOf(comment.body);
-            const who = line?.name ?? comment.author ?? t('Somebody of the workspace');
+            const who = shownName(line?.name) ?? shownName(comment.author) ?? t('Somebody of the workspace');
 
             return (
               <li key={comment.id} className="flex gap-[8px]">
@@ -967,7 +968,7 @@ function TaskFields({ note, onProblem }: { note: IndexedNote; onProblem: (proble
               // The assignee of a task stays offered, even when the list of the members no longer has them.
               ...(task.assignee === undefined || seam.people.some((person) => person.id === task.assignee?.id)
                 ? []
-                : [{ value: task.assignee.id, label: task.assignee.name || t('a member') }]),
+                : [{ value: task.assignee.id, label: shownName(task.assignee.name) ?? t('a member') }]),
             ]}
           />
         </span>

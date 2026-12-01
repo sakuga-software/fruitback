@@ -10,6 +10,7 @@ import { useLocale } from '../use-locale';
 import { NoteIcon } from '../note-icons';
 import { STATUS_NOT_SAVED, STATUS_PROBLEMS, type StatusChoice, offeredFor, statusName } from '../note-status';
 import { ReadProblem } from '../read-problem';
+import { shownName } from '../person-name';
 import { type IndexedNote, type NoteAuthor, type NotePlace } from './notes-model';
 
 const AUTHOR_WORDS: Readonly<Record<NoteAuthor['kind'], string>> = {
@@ -53,9 +54,10 @@ export function hostOfLabel(label: string | undefined): string | undefined {
 export function Author({ author, site }: { author: NoteAuthor; site: string }) {
   useLocale();
   const visitor = author.kind === 'verified' || author.kind === 'anonymous';
-  const who = visitor ? t('Visitor') : (author.name ?? t('Somebody of the workspace'));
+  const name = shownName(author.name);
+  const who = visitor ? t('Visitor') : (name ?? t('Somebody of the workspace'));
   const role = author.kind === 'verified' ? t(AUTHOR_WORDS.verified, { site }) : t(AUTHOR_WORDS[author.kind]);
-  const initial = visitor ? '' : (author.name ?? '').trim().charAt(0).toUpperCase();
+  const initial = visitor ? '' : (name ?? '').charAt(0).toUpperCase();
   let round = (
     <span
       aria-hidden="true"
