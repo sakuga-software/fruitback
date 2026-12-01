@@ -1598,6 +1598,15 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
   <place> » for a tracker; and **« Technical details » folded at the end**: the element, the
   component, the file, the screen and the browser (`browser-name.ts`), its summary the screen and the
   browser. So no selector is a press away from the list.
+- **A reply shows its words, never its Markdown** (FRU-775). The worker writes each reply with a
+  first line in Markdown (`**Ana** via Fruitback · member of Acme`), then the text quoted; a tracker
+  keeps the Markdown a person typed there. The Activity reads that line as the thread of the widget
+  does (`reply-line.ts`, the expressions of `replyFromPage` and its siblings): the name as the author,
+  « member of Acme » or « not verified » beside it, the text unquoted, and an edit, a withdrawal, a
+  move or a verdict in the words of the console, with the new text of an edit and what a verdict
+  typed (never the selector of a move). The rest loses its bold, its code and its links
+  (`readable.ts`, the helper of the preview of a template; a link shows its address). No Markdown is
+  rendered: the console has no renderer, and a reply stays text that React escapes.
 - **It reads the note whole** (`GET …/notes/<note>`). A task Fruitback keeps, that this person may
   change, shows its fields as controls that save at once, as the menu does, the day as a field of
   the calendar of the browser. Any other note shows them disabled, or not at all.
