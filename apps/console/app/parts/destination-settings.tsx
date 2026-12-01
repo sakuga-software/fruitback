@@ -22,6 +22,7 @@ import {
 } from '../api';
 import { moment } from '../ago';
 import { msg, t } from '../i18n';
+import { readable } from '../readable';
 import { writeProblemOf } from '../problems';
 import { Button, Callout, Checks, Choice, Drawer, Field, Problem, Radios, TextBox, Toggle } from '../ui';
 import { STAGE_NAMES, type Stage } from '../stages';
@@ -145,14 +146,6 @@ function titleLength(kind: Connector['kind']): number {
   if (kind === 'jira' || kind === 'clickup' || kind === 'asana') return 250;
 
   return kind === 'slack' ? 150 : 80;
-}
-
-/** The words of the preview with the marks of Markdown taken away: what a person reads in the tracker. */
-function readable(text: string): string {
-  return text
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '$2');
 }
 
 /** The boxes ticked when nothing was set: every line of today, and no « Browser ». */
