@@ -17,8 +17,8 @@ Mathieu answered three questions on 2026-10-26, and took the four recommendation
   team chose, from the queue of deliveries of the REST connector. No model is called by Fruitback,
   and Fruitback holds no key of a model provider: no key that buys tokens of a model, and no key
   that can read or write a conversation. Since FRU-592 it may hold the token of an agent platform
-  that only starts a run the team set up there (the token of a Claude Code routine), and only when
-  that platform offers no OAuth. Such a token is encrypted with `FRUITBACK_SECRETS_KEY`, like the
+  that only starts a run the team set up there (the token of a Claude Code routine, the API key of
+  Cursor, FRU-596), and only when that platform offers no OAuth. Such a token is encrypted with `FRUITBACK_SECRETS_KEY`, like the
   key of a connector, and never shown again (_Agents as destinations_).
 - **The agent talks to a remote MCP server in the worker**, `/mcp`, over Streamable HTTP. A session
   of an agent that runs elsewhere (a cloud agent, CI, a scheduled task) reaches it with no browser and
@@ -170,6 +170,27 @@ with no key, nothing leaves.
   workflow names `fruitback-app[bot]` in `allowed_bots`, because the action refuses a bot that opened
   an issue unless it is listed. Measured against the documentation of 2026-11-06, not run on a
   repository: the PR of FRU-595 gives the steps of that first run.
+- **A Cursor Cloud Agent since FRU-596** (`cursor-agent.ts`): a `cursor-agent` connector keeps an API
+  key of Cursor, the repository, its branch, « Reply on the notes » and the member who connected it,
+  sealed. A trigger can name it; its call is a `POST https://api.cursor.com/v1/agents` with
+  identifiers only in `prompt.text`, `repos[0]`, `autoCreatePR: true`, an `agentId` that the delivery
+  fixes, and `mcpServers` with a key of one run (`fbr_…`, table `agent_run_keys`, digest only). That
+  key reads the notes of its call with `get_note`, replies on them with `reply_to_note` when the
+  connector says so and its member may manage the sites, and nothing else; it ends one hour after the
+  call. One call for a batch. `agent.url` is kept as the session of a routine, so the line of the thread (FRU-618) shows it. The card, the form and the panel of the console come with the recipes (FRU-593, `fru-recipes`): the worker of this ticket takes the connector through `POST …/connectors` and lists its agents in `GET …/connectors/<id>/deliveries`. Tested against a local API that follows the documentation of
+  2026-11-30 (`cursor-api.fixture.ts`); no real agent was started.
+  - **Choices of the agent, the most prudent where nothing decided**: Basic, as every example of the
+    documentation; `verifiedOnly` off for that key, since it names its notes and the trigger chose
+    them; the key goes on a refusal (`4xx`), and stays to its end on a `5xx` or no answer, which may
+    have started the run, until an attempt starts the agent (the others go) or the call is given up
+    (all go); a `409` means the agent of that `agentId` started at an attempt before,
+    and its link is the documented `https://cursor.com/agents/<id>`; no `/mcp` reachable (no
+    `FRUITBACK_PUBLIC_URL`), no call; the member gone, no call.
+  - **To measure on the bench**: the status of a created agent (the page names none: any `2xx` is
+    taken); that `headers` of a remote server in `mcpServers` reach `/mcp` (in the example of the
+    page, not in its list of fields); that Basic and Bearer both pass; the body of a `409` other than
+    `agent_id_conflict` on a create; whether a key of a service account needs a scope to start an
+    agent.
 
 ## OAuth for MCP (v2, FRU-467)
 
@@ -267,7 +288,8 @@ worker, and the board and the specs of the console play the page.
 - **No `/mcp` key is sent to a platform in v1.** The team sets the Fruitback MCP up on the side of
   the agent, as it does for a routine. For Cursor (v2), Mathieu chose a key for one run: the worker
   makes it at the call, keeps only its digest, limits it to the notes of the call and to one hour at
-  most, and sends it in `mcpServers`. FRU-596 holds it, and `SECURITY.md` gains it with its code.
+  most, and sends it in `mcpServers`. FRU-596 holds it, and `SECURITY.md` says it (« A Cursor agent,
+  and the key of one run »).
 - **What the console shows after the call: the URL of the session** that the platform returns, on
   the row of the delivery (v1). The thread of the widget says « An agent is working on this note »
   to everybody, with the link for a member of the team only. The link opens a session of the team
@@ -299,7 +321,7 @@ worker, and the board and the specs of the console play the page.
 | Platform                               | Start                                                                                                                                                                                                       | What it gives                                                                                                                                                                                                                                                                                 | Limits                                                                                                                                                                                                                                                                                                              |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code scheduled tasks (routines) | `POST https://api.anthropic.com/v1/claude_code/routines/<trig_id>/fire`, `Authorization: Bearer`, `anthropic-beta: experimental-cc-routine-2026-04-01`, `anthropic-version: 2023-06-01`, an optional `text` | The answer gives `claude_code_session_id` and `claude_code_session_url`. `text` arrives wrapped in `<routine-fire-payload>`, labelled as untrusted data, and is followed only if the saved prompt says so. The token starts that task only, is shown once, and can be regenerated or deleted. | Research preview. The beta header is dated; the two previous versions keep working. The API trigger is set at claude.ai/code/routines, and `/fire` is for claude.ai users only. Plans Pro, Max, Ultra, Team and Enterprise. 30 fires an hour per task (shared with « Run now »), 100 API fires an hour per account. |
-| Cursor Cloud Agents                    | `POST https://api.cursor.com/v1/agents`, Basic or Bearer, with `prompt.text`, `repos[]` (`url`, `startingRef`), `autoCreatePR`, `mcpServers`                                                                | `mcpServers` takes up to 50 servers, a remote one with `url` and `headers` or OAuth `auth`.                                                                                                                                                                                                   | Public beta: the API may change before GA. No webhook at the end in v1 (« coming soon »): a run is read with `GET /v1/agents/{id}/runs/{runId}`, or its SSE stream.                                                                                                                                                 |
+| Cursor Cloud Agents                    | `POST https://api.cursor.com/v1/agents`, Basic or Bearer, with `prompt.text`, `repos[]` (`url`, `startingRef`), `autoCreatePR`, `mcpServers`, `agentId` (`bc-<uuid>`, read again on 2026-11-30)             | `mcpServers` takes up to 50 servers, a remote one with `url` and `headers` or OAuth `auth`. The answer gives `agent.url` (`https://cursor.com/agents/<id>`). The same `agentId` again answers `409 agent_id_conflict`.                                                                        | Public beta: the API may change before GA. No webhook at the end in v1 (« coming soon »): a run is read with `GET /v1/agents/{id}/runs/{runId}`, or its SSE stream. On 2026-11-30 cursor.com/docs redirects to docs.grok.com, and the API stays at api.cursor.com.                                                  |
 | GitHub Copilot cloud agent             | `POST /agents/repos/{owner}/{repo}/tasks`, with `prompt`, `base_ref`, `model`, `create_pull_request`                                                                                                        | The GitHub connector already makes the issue.                                                                                                                                                                                                                                                 | Public preview. User-to-server tokens only: a token of an installation of a GitHub App is refused, so a token of a person would be needed.                                                                                                                                                                          |
 | Devin                                  | `POST https://api.devin.ai/v1/sessions`, Bearer (`apk_user_*` or `apk_*`), with `prompt`, `max_acu_limit`, `secret_ids`, and others                                                                         | A ceiling of cost per session.                                                                                                                                                                                                                                                                | Paid by use. The request takes no MCP server.                                                                                                                                                                                                                                                                       |
 | Agents of Linear                       | Delegate the issue to an agent app: it becomes the `delegate`, not the `assignee`, and an Agent Session starts (`AgentSessionEvent` webhook)                                                                | Nothing to build: the Linear connector already made the ticket.                                                                                                                                                                                                                               | On the agent's side. The page read on 2026-11-06 does not state a stage; the ticket of 2026-11-05 said Developer Preview.                                                                                                                                                                                           |
