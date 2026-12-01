@@ -21,6 +21,7 @@ import {
   VISIBILITIES,
   VISITOR_IDENTITIES,
   VISITOR_RIGHTS,
+  type VisitorOthersRights,
   type VisitorRight,
   DEFAULT_DELETED_NOTE_KEEP,
   DEFAULT_VISITOR_NOTES_PER_HOUR,
@@ -87,6 +88,12 @@ export function siteOf(row: Record<string, unknown>, destinations: Destination[]
   // FRU-703: a value that is not one of the three gives nothing to a visitor, as for `writers`.
   const visitorEdit: VisitorRight = isOneOf(row.visitor_edit, VISITOR_RIGHTS) ? row.visitor_edit : 'never';
   const visitorDelete: VisitorRight = isOneOf(row.visitor_delete, VISITOR_RIGHTS) ? row.visitor_delete : 'never';
+  // FRU-707: the same for the notes of other visitors: a value that is not one of the two opens nothing.
+  const visitorOthers = {
+    edit: isOneOf(row.visitor_edit_others, VISITOR_RIGHTS) ? row.visitor_edit_others : 'never',
+    delete: isOneOf(row.visitor_delete_others, VISITOR_RIGHTS) ? row.visitor_delete_others : 'never',
+    status: isOneOf(row.visitor_status_others, VISITOR_RIGHTS) ? row.visitor_status_others : 'never',
+  } satisfies VisitorOthersRights;
   // FRU-704: a value that is not one of the list is the default, never « No limit ».
   const visitorNotesPerHour: VisitorNoteLimit = isOneOf(row.visitor_notes_per_hour, VISITOR_NOTE_LIMITS)
     ? row.visitor_notes_per_hour
@@ -112,6 +119,7 @@ export function siteOf(row: Record<string, unknown>, destinations: Destination[]
     notifyDone,
     visitorEdit,
     visitorDelete,
+    visitorOthers,
     visitorNotesPerHour,
     holdVisitorNotes,
     keepNoteVersions,
