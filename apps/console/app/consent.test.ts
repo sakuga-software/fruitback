@@ -249,6 +249,8 @@ describe('the answer written on the account (FRU-758)', () => {
 describe('the more recent answer, of the account or of this browser (FRU-769)', () => {
   beforeEach(forgetClicks);
   const at = (iso: string) => ({ analyticsConsentAt: iso });
+  /** The cookie a click of `NOW` wrote. */
+  const CLICKED = { consent: 'denied', day: '2026-11-30' } as const;
 
   it('keeps a newer refusal of the account over an older « Accept » of this browser (#8975de)', () => {
     const { sent, kept, save, keep } = recorder();
@@ -347,17 +349,31 @@ describe('the more recent answer, of the account or of this browser (FRU-769)', 
     const { sent, kept, save, keep } = recorder();
     sendClick('denied', true, save, NOW);
     // Read before the refusal reached the worker: the account still holds an « Accept » of the morning.
-    followConsent({ analyticsConsent: 'granted', ...at('2026-11-30T08:00:00.000Z') }, save, undefined, keep, NOW);
+    followConsent({ analyticsConsent: 'granted', ...at('2026-11-30T08:00:00.000Z') }, save, CLICKED, keep, NOW);
     assert.deepEqual(kept, [], 'a stale /console/me undid the click');
     // The account holds the click: nothing more.
-    followConsent({ analyticsConsent: 'denied', ...at(NOW.toISOString()) }, save, undefined, keep, NOW);
+    followConsent({ analyticsConsent: 'denied', ...at(NOW.toISOString()) }, save, CLICKED, keep, NOW);
     // An « Accept » given later in another browser wins.
-    followConsent({ analyticsConsent: 'granted', ...at('2026-11-30T10:05:00.000Z') }, save, undefined, keep, NOW);
+    followConsent({ analyticsConsent: 'granted', ...at('2026-11-30T10:05:00.000Z') }, save, CLICKED, keep, NOW);
     assert.deepEqual(
       sent.map(({ consent }) => consent),
       ['denied', 'denied'],
     );
     assert.deepEqual(kept, [{ consent: 'granted', given: '2026-11-30T10:05:00.000Z' }]);
+  });
+
+  it('ends a click once the account holds an answer of its instant or later, which then decides by day (#2f760e)', () => {
+    const { sent, kept, save, keep } = recorder();
+    sendClick('denied', true, save, NOW);
+    // The account holds the click itself: nothing to send, and the click is no longer pending.
+    followConsent({ analyticsConsent: 'denied', ...at(NOW.toISOString()) }, save, CLICKED, keep, NOW);
+    // Another browser answers at the same instant: on a tie, the account wins.
+    followConsent({ analyticsConsent: 'granted', ...at(NOW.toISOString()) }, save, CLICKED, keep, NOW);
+    assert.deepEqual(
+      sent.map(({ consent }) => consent),
+      ['denied'],
+    );
+    assert.deepEqual(kept, [{ consent: 'granted', given: NOW.toISOString() }]);
   });
 
   it('sends a click with the instant it was given', async () => {

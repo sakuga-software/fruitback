@@ -221,13 +221,17 @@ export function followConsent(
   const held = answerOfAccount(account, now);
   // A click of this page is newer than an answer the account held before it (finding 8e26a4 of Kentō):
   // until the account holds it, each `/console/me` sends it again, so a write that failed, or a
-  // `/console/me` read before the write landed, does not undo it (findings 4f6c4b and a3c77e). Only an
-  // answer of the account given after it, in another browser, wins over it.
+  // `/console/me` read before the write landed, does not undo it (findings 4f6c4b and a3c77e). An
+  // answer of the account given at the instant of the click or after it, the click's own write or one
+  // of another browser, ends it: from there, the days decide, as for any answer (finding 2f760e).
   const click = lastClick;
-  if (click !== undefined && (held?.at === undefined || held.at.getTime() <= Date.parse(click.at))) {
-    if (held?.consent !== click.consent) void save(click);
+  if (click !== undefined) {
+    if (held?.at === undefined || held.at.getTime() < Date.parse(click.at)) {
+      if (held?.consent !== click.consent) void save(click);
 
-    return;
+      return;
+    }
+    lastClick = undefined;
   }
   if (held === undefined) {
     if (answer !== undefined) void save(sentOf(answer));
