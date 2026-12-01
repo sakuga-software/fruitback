@@ -187,7 +187,16 @@ const ROUTINE_PROBLEMS: Record<string, string> = {
  * keeps the token encrypted and never answers it. Nothing is asked of Anthropic here: a call would
  * start a run, so the first call of a trigger says whether the token works.
  */
-export function AddRoutine({ base, onDone }: { base: string; onDone: (connector: Connector | undefined) => void }) {
+export function AddRoutine({
+  base,
+  onDone,
+  cancellable = true,
+}: {
+  base: string;
+  onDone: (connector: Connector | undefined) => void;
+  /** « Cancel » closes the form of a tile. A recipe keeps its form, as a step of its page (FRU-593). */
+  cancellable?: boolean;
+}) {
   useLocale();
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
@@ -233,7 +242,7 @@ export function AddRoutine({ base, onDone }: { base: string; onDone: (connector:
         <Button type="submit" size="panel" disabled={busy || url.trim() === '' || token.trim() === ''}>
           {busy ? t('Checking…') : t('Connect')}
         </Button>
-        <LinkButton onClick={() => onDone(undefined)}>{t('Cancel')}</LinkButton>
+        {cancellable ? <LinkButton onClick={() => onDone(undefined)}>{t('Cancel')}</LinkButton> : null}
       </div>
     </form>
   );
