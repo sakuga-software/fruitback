@@ -23,7 +23,7 @@ import {
 import { moment } from '../ago';
 import { msg, t } from '../i18n';
 import { writeProblemOf } from '../problems';
-import { Button, Callout, Checks, Choice, Drawer, Field, Problem, TextBox, Toggle } from '../ui';
+import { Button, Callout, Checks, Choice, Drawer, Field, Problem, Radios, TextBox, Toggle } from '../ui';
 import { STAGE_NAMES, type Stage } from '../stages';
 import { useLocale } from '../use-locale';
 import { KINDS, sourceLine } from './connector-parts';
@@ -160,6 +160,14 @@ function boxesOf(details: ConnectorSettings['details']): DetailLine[] {
   return DETAIL_LINES.filter((line) => detailShown(details, line));
 }
 
+/**
+ * The capture kept, `undefined` for the element joined: the composer of before, whatever the worker
+ * stored for it (FRU-750, raised in review). A save that changes nothing then sends nothing.
+ */
+function keptCapture(capture: ConnectorSettings['capture']): ConnectorSettings['capture'] {
+  return capture?.join === true && capture.area === 'element' ? undefined : capture;
+}
+
 /** Whether two settings are the same, absent and `null` alike: the panel sends a change only. */
 function same(one: unknown, other: unknown): boolean {
   return JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
@@ -216,6 +224,9 @@ export function DestinationSettings({
   const [title, setTitle] = useState(connector.settings.template?.title ?? '');
   const [description, setDescription] = useState(connector.settings.template?.description ?? '');
   const [boxes, setBoxes] = useState<DetailLine[]>(boxesOf(connector.settings.details));
+  // FRU-750: the capture the composer of the extension joins by default. Absent: the element, as before.
+  const [join, setJoin] = useState(connector.settings.capture?.join ?? true);
+  const [area, setArea] = useState<'element' | 'window'>(connector.settings.capture?.area ?? 'element');
   const [fieldProblem, setFieldProblem] = useState<FieldProblem | undefined>();
   // FRU-745: the status of arrival, and the states of the team, read from Linear when the panel opens.
   const own = connector.settings.places?.[key] ?? {};
@@ -344,6 +355,11 @@ export function DestinationSettings({
     return Object.keys(kept).length === 0 ? null : kept;
   }
 
+  /** The capture to keep, or `null`: the element joined, the composer of before, which needs no setting. */
+  function captureToKeep(): { join: boolean; area: 'element' | 'window' } | null {
+    return join && area === 'element' ? null : { join, area };
+  }
+
   /** The boxes to keep, or `null`: the ones of today, which need no setting. */
   function detailsToKeep(): Record<DetailLine, boolean> | null {
     return DETAIL_LINES.every((line) => details[line] === detailShown(undefined, line)) ? null : details;
@@ -376,6 +392,9 @@ export function DestinationSettings({
       ...(takes.includes('replies') && showComments !== connector.settings.showComments ? { showComments } : {}),
       ...(takes.includes('template') && !same(template, connector.settings.template) ? { template } : {}),
       ...(takes.includes('details') && !same(kept, connector.settings.details) ? { details: kept } : {}),
+      ...(takes.includes('capture') && !same(captureToKeep(), keptCapture(connector.settings.capture))
+        ? { capture: captureToKeep() }
+        : {}),
       ...(stateChanged || assigneeChanged || labelsChanged || priorityChanged || milestoneChanged
         ? { places: { [key]: placeToKeep() } }
         : {}),
@@ -641,6 +660,35 @@ export function DestinationSettings({
               value={showComments}
               onChange={setShowComments}
             />
+          </section>
+        ) : null}
+        {takes.includes('capture') ? (
+          <section className="flex flex-col gap-[12px]" data-settings-capture>
+            <h3 className="text-small leading-auto font-semibold">{t('Capture')}</h3>
+            <Toggle
+              label={t('Join a capture by default')}
+              hint={t('The person can still remove it, or add a file.')}
+              value={join}
+              onChange={setJoin}
+            />
+            <Radios
+              label={t('What it shows')}
+              value={area}
+              onChange={setArea}
+              disabled={!join}
+              options={[
+                { value: 'element', label: t('The element') },
+                { value: 'window', label: t('The visible window') },
+              ]}
+              hint={t('In the composer of the extension. The widget of a site joins one only when the site takes it.')}
+            />
+          </section>
+        ) : null}
+        {/* FRU-750: GitHub takes no file, so no capture: one line says why, in place of a control. */}
+        {connector.kind === 'github' ? (
+          <section className="flex flex-col gap-[8px]" data-settings-capture-none>
+            <h3 className="text-small leading-auto font-semibold">{t('Capture')}</h3>
+            <p className="text-hint text-muted">{t('GitHub takes no file: no capture is sent there.')}</p>
           </section>
         ) : null}
         {takes.includes('template') ? (

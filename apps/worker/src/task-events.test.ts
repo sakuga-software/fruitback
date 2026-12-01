@@ -314,7 +314,8 @@ describe('the fields of a task sent to an address (FRU-660)', () => {
     assert.equal(bodies.length, 1);
     assert.equal(bodies[0]?.event, 'note.updated');
     assert.deepEqual(bodies[0]?.fields, ['assignee', 'priority', 'labels', 'dueOn']);
-    const text = JSON.stringify(bodies[0]);
+    // Without `at`: it is the moment of the event, and on the day of `dueOn` it holds that date too.
+    const text = JSON.stringify({ ...bodies[0], at: undefined });
     for (const value of [owner.id, 'high', label.label.id, '2026-12-01']) {
       assert.ok(!text.includes(value), `the value ${value} is not sent`);
     }

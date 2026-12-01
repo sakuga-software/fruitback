@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Links, Meta, Outlet, Scripts, ScrollRestoration } from 'react-router';
 import { type Left, call, checkTab, onLeft, onReachability, onSignedOut } from './api';
 import { followAppearance } from './appearance';
+import { ConsentBanner } from './consent-banner';
 import '@fontsource-variable/inter';
 import './app.css';
 import { ready, t } from './i18n';
@@ -89,6 +90,8 @@ export default function Root() {
       <Unreachable />
       <SignedOut />
       <Outlet />
+      {/* FRU-758: the banner of the cookies of the Cloud, on every screen, the setup included. */}
+      <ConsentBanner />
     </>
   );
 }

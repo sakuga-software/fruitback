@@ -5,7 +5,7 @@ import {
   type NoteReporter,
   attachmentKindOf,
 } from '@fruitback/shared';
-import type { Destination } from './destinations.ts';
+import { type Destination, placeToOpenOn } from './destinations.ts';
 import { isElement } from './dom.ts';
 import { deepActiveElement, holdFocus } from './focus.ts';
 import { createIcon } from './icons.ts';
@@ -1737,7 +1737,7 @@ export function createComposer(options: ComposerOptions): Composer {
         gone.textContent = t.text('composer.destinationGone', { destination: nameOf(before, shownBefore) });
       }
       const remembered = choice?.remembered();
-      selected = (offered.find((place) => place.id === remembered) ?? offered[0])?.id;
+      selected = placeToOpenOn(offered, remembered);
     }
 
     const hadFocus = placeList.contains(deepActiveElement(document));

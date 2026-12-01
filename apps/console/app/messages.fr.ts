@@ -25,6 +25,20 @@ export const FRENCH: Readonly<Record<string, string>> = {
     'Vous n’êtes toujours pas connecté. Connectez-vous dans l’autre onglet, puis continuez.',
   'Loading…': 'Chargement…',
 
+  // FRU-758: the banner of the cookies of the Cloud, and « Cookie settings » of My account.
+  'Cookies on Fruitback Cloud': 'Les cookies de Fruitback Cloud',
+  'With your consent, Fruitback Cloud measures how teams get started, from the account to the first note, with PostHog in the EU. Nothing is loaded and no cookie of PostHog is set until you accept. Your notes, your pages and your visitors are never measured.':
+    'Avec votre accord, Fruitback Cloud mesure comment les équipes démarrent, du compte à la première note, avec PostHog dans l’UE. Rien n’est chargé et aucun cookie de PostHog n’est posé avant que vous acceptiez. Vos notes, vos pages et vos visiteurs ne sont jamais mesurés.',
+  'What is measured': 'Ce qui est mesuré',
+  Refuse: 'Refuser',
+  Accept: 'Accepter',
+  'Cookie settings': 'Réglages des cookies',
+  'You have not answered yet.': 'Vous n’avez pas encore répondu.',
+  'You accepted the measure on {day}.': 'Vous avez accepté la mesure le {day}.',
+  'You refused the measure on {day}.': 'Vous avez refusé la mesure le {day}.',
+  'Fruitback Cloud measures how teams get started with PostHog in the EU, and only with your consent.':
+    'Fruitback Cloud mesure comment les équipes démarrent avec PostHog dans l’UE, et seulement avec votre accord.',
+
   'My account': 'Mon compte',
   'Your name on notes, your addresses and how you sign in.':
     'Votre nom sur les notes, vos adresses et comment vous vous connectez.',
@@ -1363,6 +1377,16 @@ export const FRENCH: Readonly<Record<string, string>> = {
   '{count} settings': '{count} réglages',
   'Settings of {place}': 'Réglages de {place}',
   'Action required': 'Action requise',
+  // FRU-750: the section « Capture » of the panel, in the words of `design/destination-settings/`.
+  Capture: 'Capture',
+  'Join a capture by default': 'Joindre une capture par défaut',
+  'The person can still remove it, or add a file.': 'La personne peut toujours la retirer, ou ajouter un fichier.',
+  'What it shows': 'Ce qu’elle montre',
+  'The element': 'L’élément',
+  'The visible window': 'La fenêtre visible',
+  'In the composer of the extension. The widget of a site joins one only when the site takes it.':
+    'Dans le composer de l’extension. Le widget d’un site n’en joint une que si le site la prend.',
+  'GitHub takes no file: no capture is sent there.': 'GitHub ne prend aucun fichier : aucune capture n’y part.',
   // FRU-751: the row « Fruitback » of a site with no destination, and its panel « Settings ».
   'The settings did not load.': 'Les réglages n’ont pas été lus.',
   'Where the notes of {site} stay': 'Où restent les notes de {site}',
@@ -2295,12 +2319,70 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'Claude Code in GitHub Actions': 'Claude Code dans GitHub Actions',
   'Each note becomes a GitHub issue, and a workflow of your repository opens a pull request for it.':
     'Chaque note devient un ticket GitHub, et un workflow de votre dépôt ouvre une pull request pour elle.',
-  'Start an agent, with no code': 'Lancer un agent, sans code',
-  'They use the issue a connector makes of each note. No secret goes to Fruitback.':
-    'Elles partent du ticket qu’un connecteur crée pour chaque note. Aucun secret ne va à Fruitback.',
   'No code': 'Sans code',
   'Open the recipe': 'Ouvrir la recette',
   'Open the recipe: {name}': 'Ouvrir la recette : {name}',
+  // FRU-593: the section « Start an agent » of Connectors, and the steps of each recipe.
+  'Claude Code': 'Claude Code',
+  'A note of a known person starts a Claude Code session that opens a pull request.':
+    'Une note d’une personne connue lance une session Claude Code qui ouvre une pull request.',
+  'Beta at the provider': 'Bêta chez le fournisseur',
+  'A recipe is a guided way to an agent of your team: the agent works on the notes, and opens a pull request for review. Fruitback calls no model.':
+    'Une recette est un chemin guidé vers un agent de votre équipe : l’agent travaille sur les notes, et ouvre une pull request à relire. Fruitback n’appelle aucun modèle.',
+  'No field here: no secret goes to Fruitback.': 'Aucun champ ici : aucun secret ne va à Fruitback.',
+  'The whole recipe, in the guide': 'La recette entière, dans le guide',
+  done: 'fait',
+  'This routine is not in the workspace any more. Connect it again at step 3.':
+    'Cette routine n’est plus dans l’espace. Connectez-la de nouveau à l’étape 3.',
+  'Give the routine access to Fruitback': 'Donnez à la routine l’accès à Fruitback',
+  'The routine reads the notes through the MCP server of Fruitback. Add it to the routine as a connector, with OAuth, or with an agent key.':
+    'La routine lit les notes par le serveur MCP de Fruitback. Ajoutez-le à la routine comme connecteur, avec OAuth, ou avec une clé d’agent.',
+  'Address of the MCP server': 'Adresse du serveur MCP',
+  'Make an agent key': 'Créer une clé d’agent',
+  'Make the routine at claude.ai': 'Créez la routine sur claude.ai',
+  'At claude.ai/code/routines, make a routine with the repository to fix and this prompt. Then open Edit, Trigger, API: copy the Fire URL, and generate a token.':
+    'Sur claude.ai/code/routines, créez une routine avec le dépôt à corriger et ce prompt. Puis ouvrez Edit, Trigger, API : copiez la Fire URL, et générez un jeton.',
+  'Prompt of the routine': 'Prompt de la routine',
+  'Copy the prompt': 'Copier le prompt',
+  'The browser refused the copy. Select the prompt above and copy it by hand.':
+    'Le navigateur a refusé la copie. Sélectionnez le prompt ci-dessus et copiez-le à la main.',
+  'Paste the Fire URL and the token': 'Collez la Fire URL et le jeton',
+  '{name} is connected.': '{name} est connectée.',
+  'Or call a routine already connected, at step 4.': 'Ou appelez à l’étape 4 une routine déjà connectée.',
+  'Choose the site and the moment': 'Choisissez le site et le moment',
+  'Connect the routine first, at step 3.': 'Connectez d’abord la routine, à l’étape 3.',
+  'The sites did not load. Close this recipe, and try again.':
+    'Les sites ne se sont pas chargés. Fermez cette recette, et réessayez.',
+  'This site calls {place} today. Turning it on here calls the routine instead.':
+    'Ce site appelle {place} aujourd’hui. L’activer ici appelle la routine à la place.',
+  'Turn on for this site': 'Activer pour ce site',
+  'On. {site} calls {routine}.': 'Activé. {site} appelle {routine}.',
+  'See it on the page of the site': 'Le voir sur la page du site',
+  'Send the notes of a site to {source}': 'Envoyez les notes d’un site vers {source}',
+  '{source} is connected. Choose it where the notes of a site go: each note becomes an issue with the label fruitback.':
+    '{source} est connecté. Choisissez-le là où vont les notes d’un site : chaque note devient un ticket avec le label fruitback.',
+  'Connect {source}, then choose it where the notes of a site go. Each note becomes an issue with the label fruitback.':
+    'Connectez {source}, puis choisissez-le là où vont les notes d’un site. Chaque note devient un ticket avec le label fruitback.',
+  'Connect {source}': 'Connecter {source}',
+  'Install an agent in Linear': 'Installez un agent dans Linear',
+  'From the integrations of Linear. An agent is not a paid seat of Linear, but its provider may charge for it.':
+    'Depuis les intégrations de Linear. Un agent n’est pas un siège payant de Linear, mais son fournisseur peut le facturer.',
+  'Delegate an issue to the agent': 'Déléguez un ticket à l’agent',
+  'Assign the issue to the agent: Linear keeps a person as its owner, and the agent starts a session on it. A triage rule of Linear can do it for each issue with the label fruitback.':
+    'Assignez le ticket à l’agent : Linear garde une personne comme responsable, et l’agent lance une session dessus. Une règle de triage de Linear peut le faire pour chaque ticket qui porte le label fruitback.',
+  'Install the Claude GitHub App': 'Installez l’App GitHub de Claude',
+  'On the repository, then add the secret ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN for a Claude subscription.':
+    'Sur le dépôt, puis ajoutez le secret ANTHROPIC_API_KEY, ou CLAUDE_CODE_OAUTH_TOKEN pour un abonnement Claude.',
+  'The Claude GitHub App': 'L’App GitHub de Claude',
+  'Add this workflow to the repository': 'Ajoutez ce workflow au dépôt',
+  'In .github/workflows/fruitback-notes.yml. It runs on each issue with the label fruitback, and opens a pull request for review.':
+    'Dans .github/workflows/fruitback-notes.yml. Il tourne sur chaque ticket qui porte le label fruitback, et ouvre une pull request à relire.',
+  'The workflow': 'Le workflow',
+  'Copy the workflow': 'Copier le workflow',
+  'The browser refused the copy. Select the workflow above and copy it by hand.':
+    'Le navigateur a refusé la copie. Sélectionnez le workflow ci-dessus et copiez-le à la main.',
+  'fruitback-app[bot] is the App of Fruitback Cloud. On your own Fruitback, write the name of your App followed by [bot].':
+    'fruitback-app[bot] est l’App de Fruitback Cloud. Sur votre propre Fruitback, écrivez le nom de votre App suivi de [bot].',
 
   // FRU-621: what every connector of a plugin says, with the name of its service.
   'Use a token': 'Utiliser un jeton',
