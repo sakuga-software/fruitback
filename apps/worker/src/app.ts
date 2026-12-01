@@ -43,7 +43,8 @@ import { REPLY_LENGTH } from './reply-text.ts';
 import { EDIT_PATH, PLACE_PATH, WITHDRAW_PATH, postEdit, postMove, postWithdraw } from './edit-routes.ts';
 import { getFeedback, postFeedback, readPage, sendHeldNote } from './feedback-routes.ts';
 import { MCP_PATH, handleMcp } from './mcp.ts';
-import { KEY_PREFIX, resolveAgentKey } from './agent-keys.ts';
+import { KEY_PREFIX, resolveAgentKey, resolveRunKey } from './agent-keys.ts';
+import { RUN_KEY_PREFIX } from './cursor-agent.ts';
 import { handleOAuth, isOAuthRoute, issuerOf, resolveAccessToken, resourceMetadataUrl } from './oauth.ts';
 import { agentTools } from './agent-tools.ts';
 import type { SessionIdentity } from './session.ts';
@@ -658,20 +659,26 @@ async function routed(
     const issuer = served.consoleUrl === undefined ? undefined : issuerOf(served.publicUrl);
 
     return handleMcp(request, {
-      // An agent key of the console (FRU-461), or an access token of OAuth (FRU-467).
-      grantOf: (key) =>
-        key.startsWith(KEY_PREFIX)
-          ? resolveAgentKey(accounts, key, Date.now())
-          : resolveAccessToken(accounts, key, Date.now()),
+      // An agent key of the console (FRU-461), the key of one run of a Cursor agent (FRU-596), or an
+      // access token of OAuth (FRU-467).
+      grantOf: (key) => {
+        if (key.startsWith(KEY_PREFIX)) return resolveAgentKey(accounts, key, Date.now());
+        if (key.startsWith(RUN_KEY_PREFIX)) return resolveRunKey(accounts, key, Date.now());
+
+        return resolveAccessToken(accounts, key, Date.now());
+      },
       ...(issuer === undefined ? {} : { resourceMetadata: resourceMetadataUrl(issuer) }),
       suspended: async (workspace) => (await accounts.suspension(workspace)) !== undefined,
       // The last use of a key is what the console shows (FRU-462): a failure to write it refuses nothing.
-      used: (grant) =>
-        accounts.markAgentKeyUsed(grant.key, Date.now()).catch((error: unknown) => {
+      // The key of a run (FRU-596) is no key of the console: it has no last use to show.
+      used: async (grant) => {
+        if (grant.notes !== undefined) return;
+        await accounts.markAgentKeyUsed(grant.key, Date.now()).catch((error: unknown) => {
           console.error(
             `[fruitback] the last use of an agent key was not written: ${error instanceof Error ? error.message : String(error)}`,
           );
-        }),
+        });
+      },
       tools: (grant) =>
         agentTools({
           grant,

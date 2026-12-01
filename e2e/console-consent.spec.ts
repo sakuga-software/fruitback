@@ -44,6 +44,12 @@ async function consoleCookies(context: BrowserContext): Promise<string[]> {
   return (await context.cookies(CONSOLE)).map((each) => `${each.name}=${each.value}`);
 }
 
+/**
+ * The cookies after « Accept »: the answer, and the id of the funnel that FRU-756 writes with it, a
+ * random id of ours. Its value is not compared: it changes at each run.
+ */
+const ACCEPTED = [`fruitback_consent=granted.${TODAY}`, expect.stringMatching(/^fruitback_funnel_id=[0-9a-f-]{36}$/)];
+
 const banner = (page: Page) => page.getByRole('region', { name: 'Cookies on Fruitback Cloud' });
 
 /** Signs `email` in by the link of the mail, from the setup, as a person does. */
@@ -126,7 +132,7 @@ test.describe('the banner of the cookies of the Cloud (FRU-758)', () => {
 
     await banner(page).getByRole('button', { name: 'Accept' }).click();
     await expect(banner(page)).toHaveCount(0);
-    expect(await consoleCookies(context)).toEqual([`fruitback_consent=granted.${TODAY}`]);
+    expect((await consoleCookies(context)).toSorted()).toEqual(ACCEPTED);
     await expect.poll(() => consentOfAccount(context)).toBe('granted');
   });
 
@@ -147,7 +153,7 @@ test.describe('the banner of the cookies of the Cloud (FRU-758)', () => {
     await card.getByRole('button', { name: 'Change' }).click();
     await banner(page).getByRole('button', { name: 'Accept' }).click();
     await expect(card.getByRole('status')).toContainText(`You accepted the measure on ${TODAY}.`);
-    expect(await consoleCookies(context)).toEqual([`fruitback_consent=granted.${TODAY}`]);
+    expect((await consoleCookies(context)).toSorted()).toEqual(ACCEPTED);
     await expect.poll(() => consentOfAccount(context)).toBe('granted');
   });
 
@@ -219,7 +225,7 @@ test.describe('the banner of the cookies on the landing (FRU-758)', () => {
 
     await page.getByRole('button', { name: 'Cookie settings' }).click();
     await banner(page).getByRole('button', { name: 'Accept' }).click();
-    expect(await cookies()).toEqual([`fruitback_consent=granted.${TODAY}`]);
+    expect((await cookies()).toSorted()).toEqual(ACCEPTED);
   });
 
   test('shows no banner and no « Cookie settings » when the worker answers no /analytics', async ({ page }) => {

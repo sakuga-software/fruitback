@@ -106,6 +106,18 @@ on the slate tokens of the console below. `tools/build.mjs` writes it (edit the 
 HTML); `shots/` holds a picture of each frame. The agent fru-specs drew it, and nothing of it is built
 yet.
 
+## The recipes that start an agent (FRU-593, 2026-11-30)
+
+`agent-recipes/agent-recipes.html` is the board of the section « Start an agent » of the screen
+« Connectors » ([agents.md](../docs/decisions/agents.md), « Agents as destinations »): a card for
+each recipe (Claude Code, an agent of Linear, Claude Code in GitHub Actions), a recipe with a
+connector in its dialog (the access to `/mcp`, the prompt to copy, the Fire URL and the token, the
+site and the moment), a recipe with no code, the error of a refused Fire URL, and 390 px in French.
+It ends with its decisions and every text in both languages. It is drawn on the slate tokens of the
+console. `tools/build.mjs` writes it (edit the script, not the HTML); `shots/` holds a picture of
+each frame. The agent fru-recipes decided its choices, as the orchestrator asked; the section
+(`apps/console/app/parts/agent-recipes.tsx`) follows it.
+
 ## The export of 2026-10-07
 
 `fruitback-design-export.html` is the export of the Claude Design project « Application overlay

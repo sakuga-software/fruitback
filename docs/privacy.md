@@ -120,7 +120,15 @@ the identifiers of the notes and of the site, never their text: the routine read
 its own access, as any agent does. Fruitback keeps the address of the session it started for 30
 days, to show it to your team. Whoever reads a note on its page is told that an agent works on it;
 the address of the session is given only to a member of the workspace whose role sees the tracker,
-never to a guest, a reviewer of the site, or a visitor. With no key, no note leaves this way. On a site that everyone reads, a key reads only
+never to a guest, a reviewer of the site, or a visitor. When a site starts a Cursor agent of your
+team, the call to Cursor carries the identifiers of the notes and of the site, the address of your
+repository, and a key of Fruitback made for that run alone: never the text of a note. With that key
+the agent reads the notes of that call through `/mcp`, whole, name and e-mail of the reporter
+included, and no other note; it can reply on them only if your team allowed it when connecting
+Cursor. The key ends one hour after the call, and Fruitback keeps only its digest. From there the
+notes go where the agent of Cursor runs, and to the model it uses: Cursor is then a processor of
+those notes that your team chose. Fruitback keeps the address of the agent at Cursor for 30 days, as
+the address of a session of a routine. With no key, no note leaves this way. On a site that everyone reads, a key reads only
 the notes of a known person unless the team made it otherwise. A reply that an agent writes is
 stored where the note is, under the name of the key and the word « agent ».
 
@@ -681,6 +689,20 @@ What the worker sends, from its own address, after it answered the request:
   over an answer the account holds, which may be newer (a refusal given in another browser).
 - « Cookie settings », in the foot of the landing and in « My account », opens the banner again.
 - Nothing of PostHog runs in the browser before « Accept »: no script, no cookie, no event.
+
+#### The steps of the browser (FRU-756)
+
+- After « Accept », and never before, the console sends one step of its own to PostHog: `setup_opened`,
+  when the setup opens (once per tab), with `from`: `landing` when the address of a site came from the
+  landing, `direct` otherwise. Its body is the one of the worker: the step, its one property, and an
+  id. No page address, no text, nothing of a site.
+- The id is random, made at « Accept » and kept in a cookie of Fruitback, `fruitback_funnel_id`, on
+  `.fruitback.com`, for 180 days. Once the person is signed in, the console says once that this id is
+  their account (`$identify`), so that PostHog links the steps of the browser and of the worker.
+- « Refuse », at any time, erases the id, and nothing more is sent.
+- No code of PostHog runs in the browser: the console posts the step itself, to the host of PostHog
+  alone, which its Content-Security-Policy allows on the Cloud and nowhere else. PostHog sees the
+  address of the browser that sends a step; the console asks it to place nobody (`$geoip_disable`).
 
 ### What the extension declares to Firefox (FRU-333)
 

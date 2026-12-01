@@ -123,6 +123,7 @@ export const MAX_TASK_MEMBERS = 200;
 export function agentTools(context: AgentToolsContext): McpTool[] {
   const { grant } = context;
   const seesTracker = can(grant.role, 'see-tracker');
+  if (grant.notes !== undefined) return runTools(context, grant.notes, seesTracker);
 
   return [
     {
@@ -204,6 +205,48 @@ export function agentTools(context: AgentToolsContext): McpTool[] {
       : []),
     ...(grant.write ? writeTools(context) : []),
   ];
+}
+
+/**
+ * The tools of the key of one run of a Cursor agent (FRU-596): `get_note`, and `reply_to_note` when the
+ * key may write, each on the notes of its call only. Any other id answers as a note that does not
+ * exist, before the store is read. No list, no text of a site, no status and no task: the run was
+ * started for these notes, and the key reaches nothing else.
+ */
+function runTools(context: AgentToolsContext, notes: readonly string[], seesTracker: boolean): McpTool[] {
+  const named = (args: Record<string, unknown>): boolean => typeof args.id === 'string' && notes.includes(args.id);
+  const only = (tool: McpTool): McpTool => ({
+    ...tool,
+    call: (args, grant) => (named(args) ? tool.call(args, grant) : Promise.resolve({ ok: false, error: NO_NOTE })),
+  });
+  const ids = `One of: ${notes.join(', ')}`;
+  const tools: McpTool[] = [
+    {
+      name: 'get_note',
+      description: 'One note of this run, with its whole content, by an id the prompt of the run names.',
+      inputSchema: {
+        type: 'object',
+        properties: { id: { type: 'string', description: ids } },
+        required: ['id'],
+        additionalProperties: false,
+      },
+      call: (args) => getNote(context, seesTracker, args),
+    },
+  ];
+  if (context.grant.write) {
+    const reply = writeTools(context).find((tool) => tool.name === 'reply_to_note');
+    if (reply !== undefined) {
+      tools.push({
+        ...reply,
+        inputSchema: {
+          ...reply.inputSchema,
+          properties: { ...(reply.inputSchema.properties as object), id: { type: 'string', description: ids } },
+        },
+      });
+    }
+  }
+
+  return tools.map(only);
 }
 
 /** The most writes of one key in a minute (FRU-464), whatever the address it calls from. */

@@ -26,7 +26,7 @@ import { StoreError } from './store.ts';
 const ALICE = { provider: 'email', subject: 'alice@acme.dev', email: 'alice@acme.dev' } as const;
 const BOB = { provider: 'email', subject: 'bob@acme.dev', email: 'bob@acme.dev' } as const;
 
-async function world(store: AccountStore): Promise<{ alice: Account; workspace: Workspace }> {
+export async function world(store: AccountStore): Promise<{ alice: Account; workspace: Workspace }> {
   const alice = await store.signIn(ALICE);
 
   return { alice, workspace: await store.createWorkspace('Acme', alice.id) };
@@ -309,6 +309,8 @@ export function accountCases(it: Declare<AccountStore>): void {
       // FRU-703: the level « Contribute » of the mockup, for a new site.
       visitorEdit: 'while-open',
       visitorDelete: 'while-open',
+      // FRU-707: no right on the notes of other visitors, for a new site.
+      visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
       // FRU-704: the notes of a visitor in an hour of the mockup, for a new site.
       visitorNotesPerHour: 10,
       // FRU-704: « Hold new visitor notes » is off for a new site, as the mockup draws it.

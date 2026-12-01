@@ -274,7 +274,7 @@ export function createPostgresNoteStore(database: Database): NoteStore {
       ),
     // FRU-367: the status of a note, and its stage with it, in one statement. The route says which
     // status, of this site, and who may; the store writes it and answers what it wrote.
-    setStatus: (target, status) =>
+    setStatus: (target, status, _client, whileOpen) =>
       through('keep the status', ({ transaction }) =>
         transaction(async (tx) => {
           const id = Number(target.issue);
@@ -310,6 +310,8 @@ export function createPostgresNoteStore(database: Database): NoteStore {
             .where(and(eq(notes.id, id), eq(notes.client_id, target.clientId)))
             .for('update');
           if (before === undefined) return undefined;
+          // FRU-707: a visitor changes the status of an open note only, read under this lock.
+          if (whileOpen === true && !EDITABLE_STAGES.has(stageOf(before.stage))) return 'status-changed' as const;
           const now = Date.now();
           const [note] = await tx
             .update(notes)

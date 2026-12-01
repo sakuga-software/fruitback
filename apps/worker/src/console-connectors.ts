@@ -8,6 +8,7 @@ import {
   type Connector,
   type ConnectorAttention,
   type ConnectorSettings,
+  isAgentPlatform,
   workspaceName,
 } from './accounts.ts';
 import {
@@ -42,6 +43,7 @@ import {
 import { isAcceptableSecret, newSecret, parseTargetUrl, sealTarget, targetLabel } from './rest-connector.ts';
 import { OAUTH_LABEL_PREFIX, linearAuthorization, linearTicket, revokeLinear } from './linear-oauth.ts';
 import { isAcceptableToken, parseFireUrl, routineLabel, sealRoutine } from './claude-routine.ts';
+import { cursorLabel, isAcceptableCursorKey, parseRepository, parseStartingRef, sealCursor } from './cursor-agent.ts';
 import { seal } from './secrets.ts';
 import { StoreError, type TrackerState } from './store.ts';
 import { COMPLETED } from './trackers/asana.ts';
@@ -442,6 +444,36 @@ export async function handleConnectors(
 
       return json(201, connectorView(connector), headers);
     }
+    if (body?.kind === 'cursor-agent') {
+      // FRU-596: an API key of Cursor, the repository and its branch. Nothing is asked of Cursor now:
+      // a call would start an agent. The first call says whether the key works. The member who
+      // connects it is kept with the key: the key of each run does no more than this member.
+      const repository = parseRepository(body.repository);
+      if (repository === undefined) return json(400, { error: 'invalid-repository' }, headers);
+      const startingRef = parseStartingRef(body.startingRef);
+      if (startingRef === undefined) return json(400, { error: 'invalid-starting-ref' }, headers);
+      const cursorKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : undefined;
+      if (!isAcceptableCursorKey(cursorKey)) return json(400, { error: 'invalid-api-key' }, headers);
+      if (body.reply !== undefined && typeof body.reply !== 'boolean') {
+        return json(400, { error: 'invalid-reply' }, headers);
+      }
+      const connector = await context.accounts.addConnector(workspaceId as string, {
+        kind: 'cursor-agent',
+        label: cursorLabel(repository),
+        sealed: sealCursor(
+          {
+            apiKey: cursorKey,
+            repository,
+            ...(startingRef === null ? {} : { startingRef }),
+            reply: body.reply === true,
+            account: account.id,
+          },
+          context.secretsKey,
+        ),
+      });
+
+      return json(201, connectorView(connector), headers);
+    }
     const apiKey = typeof body?.apiKey === 'string' ? body.apiKey.trim() : '';
     if (body?.kind !== 'linear' || apiKey === '') return json(400, { error: 'invalid-connector' }, headers);
 
@@ -552,7 +584,8 @@ export async function handleConnectors(
 
       const pending = await context.accounts.deliveries(workspaceId as string, id);
       // FRU-594: a routine says the sessions its calls started, beside the calls that did not arrive.
-      if (kept.kind === 'claude-routine') {
+      // FRU-596: a Cursor connector says the agents its calls started, the same way.
+      if (isAgentPlatform(kept.kind)) {
         return json(
           200,
           { deliveries: pending, sessions: await context.accounts.agentSessions(workspaceId as string, id) },

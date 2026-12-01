@@ -193,6 +193,8 @@ for (const { label, open, skip } of DATABASES) {
           // FRU-703: a visitor of a site of before changes and takes back nothing, as before.
           visitorEdit: 'never',
           visitorDelete: 'never',
+          // FRU-707: a site of before lets no visitor act on the note of another.
+          visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
           // FRU-704: 10 notes of a visitor an hour, for a site of before too.
           visitorNotesPerHour: 10,
           // FRU-704: a site of before holds no note of a visitor.

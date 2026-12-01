@@ -72,6 +72,7 @@ import {
   agent_key_sites,
   agent_keys,
   agent_writes,
+  agent_run_keys,
   agent_sessions,
   connectors,
   deliveries,
@@ -200,6 +201,9 @@ const SITE_WITH_DESTINATION = {
   notify_done: sites.notify_done,
   visitor_edit: sites.visitor_edit,
   visitor_delete: sites.visitor_delete,
+  visitor_edit_others: sites.visitor_edit_others,
+  visitor_delete_others: sites.visitor_delete_others,
+  visitor_status_others: sites.visitor_status_others,
   visitor_notes_per_hour: sites.visitor_notes_per_hour,
   hold_visitor_notes: sites.hold_visitor_notes,
   keep_note_versions: sites.keep_note_versions,
@@ -1970,6 +1974,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
         notifyDone,
         visitorEdit,
         visitorDelete,
+        visitorOthers,
         visitorNotesPerHour,
         holdVisitorNotes,
         keepNoteVersions,
@@ -1995,6 +2000,10 @@ export function createPostgresAccountStore(database: Database): AccountStore {
               notify_done: notifyDone ?? false,
               visitor_edit: visitorEdit ?? DEFAULT_VISITOR_RIGHT,
               visitor_delete: visitorDelete ?? DEFAULT_VISITOR_RIGHT,
+              // FRU-707: every right on the notes of others closed, unless the caller opens one.
+              visitor_edit_others: visitorOthers?.edit ?? 'never',
+              visitor_delete_others: visitorOthers?.delete ?? 'never',
+              visitor_status_others: visitorOthers?.status ?? 'never',
               visitor_notes_per_hour: visitorNotesPerHour ?? DEFAULT_VISITOR_NOTES_PER_HOUR,
               hold_visitor_notes: holdVisitorNotes ?? false,
               // FRU-704: on unless the caller says, as the mockup draws it.
@@ -2014,6 +2023,9 @@ export function createPostgresAccountStore(database: Database): AccountStore {
                 ...(notifyDone === undefined ? {} : { notify_done: notifyDone }),
                 ...(visitorEdit === undefined ? {} : { visitor_edit: visitorEdit }),
                 ...(visitorDelete === undefined ? {} : { visitor_delete: visitorDelete }),
+                ...(visitorOthers?.edit === undefined ? {} : { visitor_edit_others: visitorOthers.edit }),
+                ...(visitorOthers?.delete === undefined ? {} : { visitor_delete_others: visitorOthers.delete }),
+                ...(visitorOthers?.status === undefined ? {} : { visitor_status_others: visitorOthers.status }),
                 ...(visitorNotesPerHour === undefined ? {} : { visitor_notes_per_hour: visitorNotesPerHour }),
                 ...(holdVisitorNotes === undefined ? {} : { hold_visitor_notes: holdVisitorNotes }),
                 ...(keepNoteVersions === undefined ? {} : { keep_note_versions: keepNoteVersions }),
@@ -2030,6 +2042,9 @@ export function createPostgresAccountStore(database: Database): AccountStore {
               notify_done: sites.notify_done,
               visitor_edit: sites.visitor_edit,
               visitor_delete: sites.visitor_delete,
+              visitor_edit_others: sites.visitor_edit_others,
+              visitor_delete_others: sites.visitor_delete_others,
+              visitor_status_others: sites.visitor_status_others,
               visitor_notes_per_hour: sites.visitor_notes_per_hour,
               hold_visitor_notes: sites.hold_visitor_notes,
               keep_note_versions: sites.keep_note_versions,
@@ -2050,6 +2065,9 @@ export function createPostgresAccountStore(database: Database): AccountStore {
             notify_done: site.notify_done,
             visitor_edit: site.visitor_edit,
             visitor_delete: site.visitor_delete,
+            visitor_edit_others: site.visitor_edit_others,
+            visitor_delete_others: site.visitor_delete_others,
+            visitor_status_others: site.visitor_status_others,
             visitor_notes_per_hour: site.visitor_notes_per_hour,
             hold_visitor_notes: site.hold_visitor_notes,
             keep_note_versions: site.keep_note_versions,
@@ -3538,6 +3556,109 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       given(before, 'dropAgentSessions: before');
       const dropped = await run((db) =>
         db.delete(agent_sessions).where(lt(agent_sessions.started_at, before)).returning({ id: agent_sessions.id }),
+      );
+
+      return dropped.length;
+    },
+
+    async createRunKey(key) {
+      given(key.createdAt, 'createRunKey: createdAt');
+      given(key.expiresAt, 'createRunKey: expiresAt');
+      await run((db) =>
+        db.insert(agent_run_keys).values({
+          id: key.id,
+          key_hash: key.keyHash,
+          workspace_id: key.workspaceId,
+          connector_id: key.connectorId,
+          delivery_id: key.delivery,
+          site_id: key.site,
+          notes: JSON.stringify(key.notes),
+          can_reply: key.reply,
+          created_by: key.createdBy,
+          created_at: key.createdAt,
+          expires_at: key.expiresAt,
+        }),
+      );
+    },
+
+    async runKeyOf(keyHash) {
+      // As `keyAndReach`: the key and its member in one statement, and a key with no member is no key.
+      const rows = await run((db) =>
+        db
+          .select({ key: agent_run_keys, role: member.role, shared: site_shares.site_id })
+          .from(agent_run_keys)
+          .innerJoin(
+            member,
+            and(eq(member.organizationId, agent_run_keys.workspace_id), eq(member.userId, agent_run_keys.created_by)),
+          )
+          .innerJoin(user, eq(user.id, member.userId))
+          .leftJoin(
+            site_shares,
+            and(eq(site_shares.workspace_id, member.organizationId), eq(site_shares.account_id, member.userId)),
+          )
+          .where(and(eq(agent_run_keys.key_hash, keyHash), NOT_SUSPENDED)),
+      );
+      const first = rows[0];
+      const role = roleOf(first?.role);
+      if (first === undefined || role === undefined) return undefined;
+      const notes = readJson(first.key.notes);
+      if (!Array.isArray(notes) || !notes.every((note) => typeof note === 'string')) return undefined;
+      const shared = rows.flatMap((row) => (row.shared === null ? [] : [row.shared]));
+
+      return {
+        key: {
+          id: first.key.id,
+          workspaceId: first.key.workspace_id,
+          connectorId: first.key.connector_id,
+          delivery: first.key.delivery_id,
+          site: first.key.site_id,
+          notes: notes as string[],
+          reply: first.key.can_reply,
+          createdBy: first.key.created_by,
+          createdAt: first.key.created_at,
+          expiresAt: first.key.expires_at,
+        },
+        reach: role === 'guest' ? { role, sites: shared } : { role, sites: 'every' },
+      };
+    },
+
+    async dropRunKey(id) {
+      const dropped = await run((db) =>
+        db.delete(agent_run_keys).where(eq(agent_run_keys.id, id)).returning({ id: agent_run_keys.id }),
+      );
+
+      return dropped.length > 0;
+    },
+
+    async dropRunKeysOf(delivery, keep) {
+      const dropped = await run((db) =>
+        db
+          .delete(agent_run_keys)
+          .where(
+            and(eq(agent_run_keys.delivery_id, delivery), keep === undefined ? undefined : ne(agent_run_keys.id, keep)),
+          )
+          .returning({ id: agent_run_keys.id }),
+      );
+
+      return dropped.length;
+    },
+
+    async dropRunKeys(before) {
+      given(before, 'dropRunKeys: before');
+      const dropped = await run((db) =>
+        db
+          .delete(agent_run_keys)
+          .where(
+            or(
+              lt(agent_run_keys.expires_at, before),
+              // A call given up started no agent: a drop that failed at its attempt is done here.
+              inArray(
+                agent_run_keys.delivery_id,
+                db.select({ id: deliveries.id }).from(deliveries).where(isNull(deliveries.next_at)),
+              ),
+            ),
+          )
+          .returning({ id: agent_run_keys.id }),
       );
 
       return dropped.length;

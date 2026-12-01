@@ -342,8 +342,8 @@ export function defaultWriters(visibility: Visibility): Writers {
 
 /**
  * What a visitor with no account may do to a note of their own (FRU-703): change its text
- * (`visitorEdit`) or take it back (`visitorDelete`). A note of another visitor stays out of reach
- * until FRU-707.
+ * (`visitorEdit`) or take it back (`visitorDelete`). FRU-707: the same values say what a visitor may do
+ * to a note of another visitor (`VisitorOthersRights`), on a site that holds the notes of its visitors.
  *
  * - `never`: not at all.
  * - `while-open`: while the note is not done nor closed. The default of a new site (the mockup).
@@ -360,6 +360,31 @@ export type VisitorRight = (typeof VISITOR_RIGHTS)[number];
 
 /** What a new site takes when nobody chose (FRU-703): the level « Contribute » of the mockup. */
 export const DEFAULT_VISITOR_RIGHT: VisitorRight = 'while-open';
+
+/**
+ * What a visitor with no account may do to an open note of **another visitor** (FRU-707), the column
+ * « On notes of others » of the tab « Access »: change its text (`edit`), take it back (`delete`), or
+ * put it in another status of the site (`status`). The level « Collaborate » opens the three.
+ *
+ * - Each is `never` or `while-open`, and `never` on every site until an admin opens it: the migration
+ *   `0068` gives `never` to every site, and so does a new site.
+ * - Only on a site that holds the notes of its visitors (`holdVisitorNotes`): a member approved each
+ *   note before it showed on the page. The console refuses the setting without it (`400
+ *   collaborate-needs-hold`), and `clientOf` gives none of them to a site without it.
+ * - **Never on a note of a member**, nor on a note done or closed: the routes read the author in the
+ *   index (`visitor:` only) and the stage in the store.
+ * - Every action keeps what was before, whatever « Keep every version » says, so a member undoes it:
+ *   the text of before for an edit and a deletion, the status of before for a status (`note-versions.ts`).
+ */
+export type VisitorOthersRights = { edit: VisitorRight; delete: VisitorRight; status: VisitorRight };
+
+/** Every right closed: a new site, and every site of before FRU-707. */
+export const NO_RIGHTS_ON_OTHERS: VisitorOthersRights = { edit: 'never', delete: 'never', status: 'never' };
+
+/** Whether a visitor may do anything to the notes of others: one right at least is open. */
+export function opensOthers(rights: VisitorOthersRights): boolean {
+  return rights.edit !== 'never' || rights.delete !== 'never' || rights.status !== 'never';
+}
 
 /**
  * The notes a visitor with no account may leave on a site in an hour (FRU-704), as the card
@@ -459,6 +484,8 @@ export type Site = {
   visitorEdit: VisitorRight;
   /** Whether a visitor takes back their own note (FRU-703). */
   visitorDelete: VisitorRight;
+  /** What a visitor does to an open note of another visitor (FRU-707): `VisitorOthersRights`. */
+  visitorOthers: VisitorOthersRights;
   /** The notes a visitor with no account leaves in an hour, `0` for no limit (FRU-704). */
   visitorNotesPerHour: VisitorNoteLimit;
   /** Whether a note of a visitor waits for a member before it goes to its place (FRU-704). */
@@ -533,12 +560,13 @@ export function destinationId(site: string, destination: Destination): string {
  *
  * A `claude-routine` connector (FRU-594) is no place of a note: it is what the trigger of a site
  * calls to start a Claude Code routine (`claude-routine.ts`). It keeps the Fire URL and the token,
- * sealed.
+ * sealed. A `cursor-agent` connector (FRU-596) is one too: it starts a Cursor Cloud Agent
+ * (`cursor-agent.ts`), and keeps an API key of Cursor, the repository and its member, sealed.
  *
  * The kinds of `PLUGIN_KINDS` (FRU-621) are the trackers that come as a plugin of `trackers/`: Jira,
  * GitLab, Slack, ClickUp, Asana. Each keeps its credential sealed, as `trackers/plugin.ts` says.
  */
-export const CONNECTOR_KINDS = ['linear', 'rest', 'github', 'claude-routine', ...PLUGIN_KINDS] as const;
+export const CONNECTOR_KINDS = ['linear', 'rest', 'github', 'claude-routine', 'cursor-agent', ...PLUGIN_KINDS] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
 
 export type DueDelivery = { id: string; connectorId: string; body: string; attempts: number };
@@ -568,8 +596,38 @@ export const DELIVERY_EVENTS = [
 ] as const;
 export type DeliveryEvent = (typeof DELIVERY_EVENTS)[number];
 
-/** The kinds of connector the trigger of a site can call (FRU-468, FRU-594). */
-export const AGENT_RECEIVER_KINDS = ['rest', 'claude-routine'] as const satisfies readonly ConnectorKind[];
+/** The kinds of connector the trigger of a site can call (FRU-468, FRU-594, FRU-596). */
+export const AGENT_RECEIVER_KINDS = [
+  'rest',
+  'claude-routine',
+  'cursor-agent',
+] as const satisfies readonly ConnectorKind[];
+
+/** The kinds of connector that start an agent on a platform, and are no place of a note (FRU-594, FRU-596). */
+export const AGENT_PLATFORM_KINDS = ['claude-routine', 'cursor-agent'] as const satisfies readonly ConnectorKind[];
+
+export function isAgentPlatform(kind: string): kind is (typeof AGENT_PLATFORM_KINDS)[number] {
+  return (AGENT_PLATFORM_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * The key of one run of a Cursor Cloud Agent (FRU-596), as the store answers it: never the key, and
+ * never its digest. `notes` are the ids `get_note` takes; `createdBy` is the member whose rights it
+ * reads at each request.
+ */
+export type RunKey = {
+  id: string;
+  workspaceId: string;
+  connectorId: string;
+  /** The call of the queue that made it: its other attempts' keys go with it (`dropRunKeysOf`). */
+  delivery: string;
+  site: string;
+  notes: string[];
+  reply: boolean;
+  createdBy: string;
+  createdAt: number;
+  expiresAt: number;
+};
 
 /**
  * The session a routine started for a call (FRU-594): the site and what Fruitback calls its notes,
@@ -899,7 +957,8 @@ export type AccountStore = {
    * `visitorEdit` and `visitorDelete` (FRU-703), with `DEFAULT_VISITOR_RIGHT` for a new site, and for
    * `visitorNotesPerHour` (FRU-704), with `DEFAULT_VISITOR_NOTES_PER_HOUR`, and `holdVisitorNotes`, off, and
    * `keepNoteVersions`, on, and `deletedNotesKeepDays`, with `DEFAULT_DELETED_NOTE_KEEP`, and
-   * `visitorIdentity` (FRU-706), `browser`. `addSite` never writes the key of the site.
+   * `visitorIdentity` (FRU-706), `browser`, and `visitorOthers` (FRU-707), every right closed, each
+   * right on its own. `addSite` never writes the key of the site.
    */
   addSite(
     workspace: string,
@@ -910,6 +969,7 @@ export type AccountStore = {
       notifyDone?: boolean;
       visitorEdit?: VisitorRight;
       visitorDelete?: VisitorRight;
+      visitorOthers?: Partial<VisitorOthersRights>;
       visitorNotesPerHour?: VisitorNoteLimit;
       holdVisitorNotes?: boolean;
       keepNoteVersions?: boolean;
@@ -1398,6 +1458,25 @@ export type AccountStore = {
   /** Removes the sessions started before `before`. Answers how many. */
   dropAgentSessions(before: number): Promise<number>;
   /**
+   * Keeps the digest of the key of one run (FRU-596), never the key. A site, a connector, a workspace
+   * or a member that does not exist refuses it (the database throws).
+   */
+  createRunKey(key: RunKey & { keyHash: string }): Promise<void>;
+  /**
+   * The key of a run of this digest and its member as `reach` reads them, in one statement; `undefined`
+   * for none, a member who is gone or suspended. The caller checks its end.
+   */
+  runKeyOf(keyHash: string): Promise<{ key: RunKey; reach: Reach } | undefined>;
+  /** Removes the key of a run that started nothing. Answers whether one went. */
+  dropRunKey(id: string): Promise<boolean>;
+  /** Removes the keys of the attempts of a call, but `keep`. Answers how many went. */
+  dropRunKeysOf(delivery: string, keep?: string): Promise<number>;
+  /**
+   * Removes the keys of the runs that ended before `before`, and the keys of the calls given up (a
+   * delivery with no next attempt), whose drop failed at the attempt. Answers how many.
+   */
+  dropRunKeys(before: number): Promise<number>;
+  /**
    * Keeps a domain for a workspace (FRU-103), not proven yet. The same domain twice is the same row,
    * as it stands. The caller gives the domain as `readDomain` wrote it, and bounds the count.
    */
@@ -1484,6 +1563,9 @@ export function clientOf(site: Site): ClientMap[string] {
           ...(site.visitorNotesPerHour > 0 ? { visitorNotesPerHour: site.visitorNotesPerHour } : {}),
           // FRU-704: a note of a visitor waits for a member. Absent: it goes at once.
           ...(site.holdVisitorNotes ? { holdVisitorNotes: true as const } : {}),
+          // FRU-707: what a visitor does to a note of another visitor, only where a member approved
+          // each note first, and only when one right is open. Absent: nothing.
+          ...(site.holdVisitorNotes && opensOthers(site.visitorOthers) ? { visitorOthers: site.visitorOthers } : {}),
           // FRU-704: an edit or a deletion keeps the version of before. Absent: none is kept.
           ...(site.keepNoteVersions ? { keepNoteVersions: true as const } : {}),
           // FRU-706: how a visitor is recognised, and the key of the site, still sealed: `app.ts`
