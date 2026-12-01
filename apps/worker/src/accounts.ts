@@ -560,12 +560,13 @@ export function destinationId(site: string, destination: Destination): string {
  *
  * A `claude-routine` connector (FRU-594) is no place of a note: it is what the trigger of a site
  * calls to start a Claude Code routine (`claude-routine.ts`). It keeps the Fire URL and the token,
- * sealed.
+ * sealed. A `cursor-agent` connector (FRU-596) is one too: it starts a Cursor Cloud Agent
+ * (`cursor-agent.ts`), and keeps an API key of Cursor, the repository and its member, sealed.
  *
  * The kinds of `PLUGIN_KINDS` (FRU-621) are the trackers that come as a plugin of `trackers/`: Jira,
  * GitLab, Slack, ClickUp, Asana. Each keeps its credential sealed, as `trackers/plugin.ts` says.
  */
-export const CONNECTOR_KINDS = ['linear', 'rest', 'github', 'claude-routine', ...PLUGIN_KINDS] as const;
+export const CONNECTOR_KINDS = ['linear', 'rest', 'github', 'claude-routine', 'cursor-agent', ...PLUGIN_KINDS] as const;
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number];
 
 export type DueDelivery = { id: string; connectorId: string; body: string; attempts: number };
@@ -595,8 +596,38 @@ export const DELIVERY_EVENTS = [
 ] as const;
 export type DeliveryEvent = (typeof DELIVERY_EVENTS)[number];
 
-/** The kinds of connector the trigger of a site can call (FRU-468, FRU-594). */
-export const AGENT_RECEIVER_KINDS = ['rest', 'claude-routine'] as const satisfies readonly ConnectorKind[];
+/** The kinds of connector the trigger of a site can call (FRU-468, FRU-594, FRU-596). */
+export const AGENT_RECEIVER_KINDS = [
+  'rest',
+  'claude-routine',
+  'cursor-agent',
+] as const satisfies readonly ConnectorKind[];
+
+/** The kinds of connector that start an agent on a platform, and are no place of a note (FRU-594, FRU-596). */
+export const AGENT_PLATFORM_KINDS = ['claude-routine', 'cursor-agent'] as const satisfies readonly ConnectorKind[];
+
+export function isAgentPlatform(kind: string): kind is (typeof AGENT_PLATFORM_KINDS)[number] {
+  return (AGENT_PLATFORM_KINDS as readonly string[]).includes(kind);
+}
+
+/**
+ * The key of one run of a Cursor Cloud Agent (FRU-596), as the store answers it: never the key, and
+ * never its digest. `notes` are the ids `get_note` takes; `createdBy` is the member whose rights it
+ * reads at each request.
+ */
+export type RunKey = {
+  id: string;
+  workspaceId: string;
+  connectorId: string;
+  /** The call of the queue that made it: its other attempts' keys go with it (`dropRunKeysOf`). */
+  delivery: string;
+  site: string;
+  notes: string[];
+  reply: boolean;
+  createdBy: string;
+  createdAt: number;
+  expiresAt: number;
+};
 
 /**
  * The session a routine started for a call (FRU-594): the site and what Fruitback calls its notes,
@@ -1426,6 +1457,25 @@ export type AccountStore = {
   agentSessionsOfSite(workspace: string, site: string, identifiers: readonly string[]): Promise<AgentSession[]>;
   /** Removes the sessions started before `before`. Answers how many. */
   dropAgentSessions(before: number): Promise<number>;
+  /**
+   * Keeps the digest of the key of one run (FRU-596), never the key. A site, a connector, a workspace
+   * or a member that does not exist refuses it (the database throws).
+   */
+  createRunKey(key: RunKey & { keyHash: string }): Promise<void>;
+  /**
+   * The key of a run of this digest and its member as `reach` reads them, in one statement; `undefined`
+   * for none, a member who is gone or suspended. The caller checks its end.
+   */
+  runKeyOf(keyHash: string): Promise<{ key: RunKey; reach: Reach } | undefined>;
+  /** Removes the key of a run that started nothing. Answers whether one went. */
+  dropRunKey(id: string): Promise<boolean>;
+  /** Removes the keys of the attempts of a call, but `keep`. Answers how many went. */
+  dropRunKeysOf(delivery: string, keep?: string): Promise<number>;
+  /**
+   * Removes the keys of the runs that ended before `before`, and the keys of the calls given up (a
+   * delivery with no next attempt), whose drop failed at the attempt. Answers how many.
+   */
+  dropRunKeys(before: number): Promise<number>;
   /**
    * Keeps a domain for a workspace (FRU-103), not proven yet. The same domain twice is the same row,
    * as it stands. The caller gives the domain as `readDomain` wrote it, and bounds the count.
