@@ -20,6 +20,26 @@ const NOTE = noteFixture({
 type Reply = { status: number; error?: string };
 
 /**
+ * FRU-775: the replies as the worker writes them (`reply-text.ts`): a first line in Markdown that
+ * names the person, then what they typed, quoted, or the line of a verdict. And a reply typed in
+ * Linear, in Markdown, with markup that must stay text.
+ */
+const WRITTEN = [
+  { id: 'w1', body: '**Léa** via Fruitback · not verified\n\n> The **Buy** button is grey', createdAt: AT },
+  {
+    id: 'w2',
+    body: '**Ana Martin** via Fruitback · member of Acme\nReopened: still wrong\n\n> Still cut off',
+    createdAt: AT,
+  },
+  {
+    id: 'w3',
+    body: 'Fixed in [the PR](https://example.test/pr/1), **deployed** to staging. **<img src=x onerror=alert(1)>**',
+    createdAt: AT,
+    author: 'Ben Martin',
+  },
+];
+
+/**
  * Two notes in Linear, and one the worker keeps with no read of its replies (a site that hides them).
  * `replies` answers each `POST` in turn; with none left, the reply is written.
  */
@@ -73,7 +93,7 @@ async function worker(p: Page, replies: Reply[] = []): Promise<{ path: string; b
         return route.fulfill({ json: read('ACM-12', NOTE.text, thread) });
       }
       if (pathname === '/console/workspaces/w1/notes/n2') {
-        return route.fulfill({ json: read('ACM-13', 'The returns policy says "recieve".', []) });
+        return route.fulfill({ json: read('ACM-13', 'The returns policy says "recieve".', WRITTEN) });
       }
       if (pathname === '/console/workspaces/w1/notes/n3') {
         // A site that hides its replies: the read has none, not even an empty list.
@@ -84,7 +104,17 @@ async function worker(p: Page, replies: Reply[] = []): Promise<{ path: string; b
         sent.push({ path: pathname, body });
         const refused = replies.shift();
         if (refused !== undefined) return route.fulfill({ status: refused.status, json: { error: refused.error } });
-        const comment = { id: `c${thread.length + 1}`, body: body.body, createdAt: AT, author: 'Ana' };
+        // As the worker writes it (FRU-775): the line of who wrote it, then the text, quoted.
+        const quoted = body.body
+          .split('\n')
+          .map((line) => (line === '' ? '>' : `> ${line}`))
+          .join('\n');
+        const comment = {
+          id: `c${thread.length + 1}`,
+          body: `**Ana** via Fruitback · member of Acme\n\n${quoted}`,
+          createdAt: AT,
+          author: 'Fruitback',
+        };
         thread.push(comment);
 
         return route.fulfill({ status: 201, json: { comment } });
@@ -121,7 +151,10 @@ test('a reply leaves from the foot of the panel, and a refusal keeps the text', 
   // Enter sends it again: the reply is under the note, and the field is empty.
   await field.press('Enter');
   await expect(panel.locator('[data-task-replies] li')).toHaveCount(2);
-  await expect(panel.locator('[data-task-replies] li').last()).toContainText('Fixed on staging, try again?');
+  // FRU-775: the name of the line, and the text as it was typed, without the marks of Markdown.
+  await expect(panel.locator('[data-task-replies] li').last()).toContainText(
+    /^AAna member of Acme · .+Fixed on staging, try again\?$/,
+  );
   await expect(field).toHaveValue('');
   await expect(reply.getByRole('alert')).toHaveCount(0);
   expect(sent).toEqual([
@@ -165,4 +198,28 @@ test('a note whose read has no replies shows no field to write one', async ({ pa
   const panel = p.getByRole('dialog', { name: /The logo is blurry/ });
   await expect(panel.locator('[data-task-reference]')).toHaveText('FB-3');
   await expect(panel.locator('[data-task-reply]')).toHaveCount(0);
+});
+
+test('a reply shows its words, not the Markdown the worker or the tracker wrote (FRU-775)', async ({ page: p }) => {
+  await worker(p);
+  await p.goto(`${CONSOLE}/w/w1/notes?task=n2`);
+  const panel = p.getByRole('dialog', { name: /The returns policy/ });
+  const replies = panel.locator('[data-task-replies] li');
+  await expect(replies).toHaveCount(3);
+
+  // A reply of a visitor: their name and what the worker knows of them, then their text, unquoted.
+  await expect(replies.nth(0)).toContainText('Léa not verified · ');
+  await expect(replies.nth(0)).toContainText(/The Buy button is grey$/);
+  // A verdict: the words of the console, then what the member typed.
+  await expect(replies.nth(1)).toContainText('Ana Martin member of Acme · ');
+  await expect(replies.nth(1)).toContainText(/Reopened: still wrong\s*Still cut off$/);
+  // A reply typed in Linear: its words, a link by its address, and markup as text.
+  await expect(replies.nth(2)).toContainText(
+    'Fixed in https://example.test/pr/1, deployed to staging. <img src=x onerror=alert(1)>',
+  );
+  await expect(replies.nth(2).locator('img')).toHaveCount(0);
+  for (const each of await replies.all()) {
+    await expect(each).not.toContainText('**');
+    await expect(each).not.toContainText('via Fruitback');
+  }
 });
