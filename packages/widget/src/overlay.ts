@@ -1866,7 +1866,13 @@ function youChip(
  * visitor known by their browser, with what the worker offers them now.
  */
 function youMay(document: Document, issue: NoteIssue, t: Translator, byBrowser: boolean): HTMLElement[] {
-  if (!byBrowser || issue.mine !== true || DRAFTS.has(issue)) return [];
+  if (!byBrowser || DRAFTS.has(issue)) return [];
+  // FRU-707: the open note of another visitor, where the site lets a visitor act on it.
+  if (issue.mine !== true) {
+    const acts = issue.editable === true || issue.withdrawable === true || issue.canSetStatus === true;
+
+    return acts ? [element(document, 'p', 'fruitback-thread-you-may', t.text('thread.othersMay'))] : [];
+  }
   const edits = issue.editable === true;
   const deletes = issue.withdrawable === true;
   if (!edits && !deletes) return [];

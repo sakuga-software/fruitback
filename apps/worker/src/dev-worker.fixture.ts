@@ -55,6 +55,11 @@ import { setMemoryNoteStage } from './linear-memory.ts';
  *   owner, at the origin of the playground: a spec of a safeguard mounts the widget with this id, and
  *   the other specs, which share the site `playground`, are never counted by it. The site `playground`
  *   says « No limit »: the suite sends many notes from one address.
+ * - **`POST /__dev/collaborate`** `{ open }` (FRU-707): the site `collaborate`, made at the first call,
+ *   at the origin of the playground, in a workspace of its own, « No limit ». `open: true` holds the
+ *   notes of its visitors and opens every right of « On notes of others » (the level « Collaborate »);
+ *   `open: false` closes them and holds nothing, so a visitor's note goes on at once. A spec leaves its
+ *   notes with it closed, then opens it.
  * - **`POST /__dev/signed`** (FRU-706): the site `signed`, made at the first call, at the origin of the
  *   playground, in a workspace of its own, « No limit »: it signs its visitors, with a new key at each
  *   call, which the answer holds (`{ id, key }`) for a spec to sign a token with, as a backend does.
@@ -75,6 +80,8 @@ export const DEV_PLAYGROUND = 'http://localhost:5177';
 export const DEV_CONSOLE = 'http://localhost:5178';
 /** The site of the specs of the safeguards (FRU-704), in a workspace of its own. */
 export const DEV_GUARDS_SITE = 'guards';
+/** The site of the specs of the level « Collaborate » (FRU-707), in a workspace of its own. */
+export const DEV_COLLABORATE_SITE = 'collaborate';
 /** The site of the specs of a visitor the site signs (FRU-706), in a workspace of its own. */
 export const DEV_SIGNED_SITE = 'signed';
 /** The site of the specs of a visitor known by a confirmed address (FRU-705), in a workspace of its own. */
@@ -297,6 +304,54 @@ async function setSigned(
   response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: DEV_SIGNED_SITE, key }));
 }
 
+/** The owner of the workspace of the site `collaborate` (FRU-707). */
+const DEV_COLLABORATE_OWNER = 'collaborate@fruitback.test';
+
+/** `POST /__dev/collaborate` (FRU-707): the site `collaborate`, made at the first call, opened or closed. */
+async function setCollaborate(
+  database: PgDatabase,
+  made: { workspace?: Promise<string> },
+  incoming: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  const asked = await bodyOf(incoming);
+  if (typeof asked.open !== 'boolean') {
+    response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'invalid-open' }));
+
+    return;
+  }
+  const accounts = createPostgresAccountStore(database);
+  made.workspace ??= (async () => {
+    const owner = await accounts.signIn({
+      provider: 'email',
+      subject: DEV_COLLABORATE_OWNER,
+      email: DEV_COLLABORATE_OWNER,
+      name: 'Collaborate',
+    });
+    const workspace = await accounts.createWorkspace('Collaborate', owner.id);
+    const site = await accounts.addSite(workspace.id, {
+      origin: DEV_PLAYGROUND,
+      visibility: 'everyone',
+      writers: 'anyone',
+      visitorNotesPerHour: 0,
+    });
+    await renameSite(database, site.id, DEV_COLLABORATE_SITE);
+
+    return workspace.id;
+  })();
+  const right = asked.open ? 'while-open' : 'never';
+  const site = await accounts.addSite(await made.workspace, {
+    origin: DEV_PLAYGROUND,
+    visibility: 'everyone',
+    writers: 'anyone',
+    holdVisitorNotes: asked.open,
+    visitorOthers: { edit: right, delete: right, status: right },
+  });
+  response
+    .writeHead(200, { 'Content-Type': 'application/json' })
+    .end(JSON.stringify({ id: site.id, holdVisitorNotes: site.holdVisitorNotes, visitorOthers: site.visitorOthers }));
+}
+
 /** The owner of the workspace of the site `email` (FRU-705). */
 const DEV_EMAIL_OWNER = 'email@fruitback.test';
 
@@ -496,6 +551,7 @@ export async function startDevWorker(given: WorkerEnv = process.env): Promise<vo
   // FRU-704: the workspace of the site `guards`, once a spec asked for it.
   const guards: { workspace?: Promise<string> } = {};
   const signed: { workspace?: Promise<string> } = {};
+  const collaborate: { workspace?: Promise<string> } = {};
   const emailSite: { workspace?: Promise<string> } = {};
   // FRU-604: what a note done would send, kept here for `GET /__dev/mail`.
   const mailed: MailMessage[] = [];
@@ -543,6 +599,13 @@ export async function startDevWorker(given: WorkerEnv = process.env): Promise<vo
     }
     if (incoming.method === 'POST' && incoming.url === '/__dev/signed') {
       void setSigned(database, signed, response, config.config.secretsKey).catch((error: unknown) => {
+        response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(error) }));
+      });
+
+      return;
+    }
+    if (incoming.method === 'POST' && incoming.url === '/__dev/collaborate') {
+      void setCollaborate(database, collaborate, incoming, response).catch((error: unknown) => {
         response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(error) }));
       });
 

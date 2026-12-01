@@ -1004,6 +1004,22 @@ describe('every word the widget shows', () => {
     snapshots.push(...shown(host.root));
     byBrowser.destroy();
 
+    // FRU-707: the open note of another visitor, on a site that lets a visitor act on it: its menu,
+    // and the line under it.
+    const onOthers = createOverlay({
+      document: page.document,
+      host: host.root,
+      dock: host.dock,
+      translator,
+      byBrowser: () => true,
+      edit: { send: () => new Promise(() => {}) },
+    });
+    const another = noteIssueFixture({ stage: 'new', editable: true, withdrawable: true, note: found.note });
+    onOthers.render([another]);
+    onOthers.select(another.note.id);
+    snapshots.push(...shown(host.root));
+    onOthers.destroy();
+
     // FRU-705: the form of an address, on a note of the reader and on another, then each thing it says.
     const confirmState: { email: string; said: ConfirmWords | undefined; inFlight: boolean } = {
       email: '',
@@ -1104,6 +1120,18 @@ describe('every word the widget shows', () => {
     });
     deletes.render([ownStore]);
     deletes.select(ownStore.note.id);
+    (host.root.querySelector('.fruitback-thread-more') as HTMLButtonElement).click();
+    [...host.root.querySelectorAll<HTMLButtonElement>('.fruitback-thread-more-item')].at(-1)?.click();
+    snapshots.push(...shown(host.root));
+    // FRU-707: the question on the open note of another visitor.
+    const anotherToDelete = noteIssueFixture({
+      stage: 'new',
+      withdrawable: true,
+      url: 'https://acme.test/FB-2',
+      note: found.note,
+    });
+    deletes.render([anotherToDelete]);
+    deletes.select(anotherToDelete.note.id);
     (host.root.querySelector('.fruitback-thread-more') as HTMLButtonElement).click();
     [...host.root.querySelectorAll<HTMLButtonElement>('.fruitback-thread-more-item')].at(-1)?.click();
     snapshots.push(...shown(host.root));
