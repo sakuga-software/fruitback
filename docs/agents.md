@@ -318,13 +318,22 @@ A Cursor Cloud Agent works on a repository in the cloud, and opens a pull reques
 one for each call, with no receiver of your own and no agent key to set up: it gives the agent a key
 made for that run alone, which reads the notes of the call and nothing else.
 
+In the console, an owner or an admin follows these steps in « Connectors », « Start an agent »,
+card « Cursor » (marked « Beta at the provider »: the API of Cloud Agents is a public beta at
+Cursor). The steps are on one page:
+
 1. In Cursor, make an API key: a key of a user, or of a service account of your team that may start
-   agents. The account must read the repository.
-2. In Fruitback, « Connectors », « New connector », « Cursor agent »: paste the key, the address of
-   the repository (`https://github.com/acme/shop`) and, if you like, the branch to start from.
-   Check « Reply on the notes » to let the agent answer in the thread of each note. Fruitback keeps
-   the key encrypted, sends it to `api.cursor.com` only, and never shows it again.
-3. On the page of a site, « Start an agent », « Call »: choose the Cursor agent.
+   agents. The account must read the repository. Paste it in the first step.
+2. Paste the address of the repository (`https://github.com/acme/shop`) and, if you like, the branch
+   to start from. Empty, the agent starts from the default branch.
+3. Check « Reply on the notes » to let the agent answer in the thread of each note, then press
+   « Connect ». Fruitback keeps the key encrypted, sends it to `api.cursor.com` only, and never
+   shows it again.
+4. Choose the site and the moment, then « Turn on for this site ». If the site called another
+   connector, the step says so first: the trigger of a site calls one connector.
+
+The tile « Cursor agent » of « Add a connector » connects it in one form too. Then, on the page of a
+site, « Start an agent », « Call »: choose the Cursor agent.
 
 The call is a `POST https://api.cursor.com/v1/agents` with your key, the repository, a pull request at
 the end (`autoCreatePR`), a prompt like this one, and the MCP server of Fruitback:
@@ -366,7 +375,7 @@ and the link opens it.
 
 Two recipes start an agent with no receiver of your own and no new secret in Fruitback. In the
 console, « Connectors », « Start an agent » leads an owner or an admin through each recipe of this
-page, the routine above included, step by step. They use
+page, the routine and Cursor above included, step by step. They use
 the issue that a connector already makes of each note: Linear or GitHub. The issue holds the whole
 note, the text, the page, the element, the component, and the file and line, in its block of
 Fruitback; the files of a note do not go to GitHub. An agent reads the issue there, and a comment
