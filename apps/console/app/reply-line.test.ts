@@ -41,8 +41,14 @@ describe('a reply of the worker, as the Activity of a note reads it (FRU-775)', 
     for (const locale of ['en', 'fr'] as const) {
       const said = words[locale];
       assert.equal(replyLineOf(`${line[locale]}\n${said.edited}`)?.kind, 'edited');
-      // In a tracker the new text follows the line: the Activity says the edit, as the widget does.
-      assert.deepEqual(replyLineOf(`${line[locale]}\n${said.edited}\n\n> New\n>\n> words`)?.text, '');
+      assert.equal(replyLineOf(`${line[locale]}\n${said.edited}`)?.text, '');
+      // In a tracker the new text follows the line, quoted: the Activity keeps it (review of #1055).
+      assert.deepEqual(replyLineOf(`${line[locale]}\n${said.edited}\n\n> New\n>\n> words`), {
+        name: 'Ana Martin',
+        who: locale === 'fr' ? 'membre de Acme' : 'member of Acme',
+        kind: 'edited',
+        text: 'New\n\nwords',
+      });
       assert.equal(replyLineOf(`${line[locale]}\n${said.withdrawn}`)?.kind, 'withdrawn');
       assert.equal(replyLineOf(`${line[locale]}\n${said.moved}\n\n> #promo >>> #buy`)?.kind, 'moved');
       assert.equal(

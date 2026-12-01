@@ -20,7 +20,7 @@ export type ReplyLine = { name: string; who: string; kind: ReplyKind; text: stri
 
 const FROM_PAGE = /^\*\*([^*\n]+)\*\* via Fruitback · ([^\n]+)\n\n((?:>(?: [^\n]*)?(?:\n|$))+)$/u;
 const EDITED =
-  /^\*\*([^*\n]+)\*\* via Fruitback · ([^\n]+)\n(?:Edited the note|A modifié la note)(?:\n\n(?:>(?: [^\n]*)?(?:\n|$))+)?$/u;
+  /^\*\*([^*\n]+)\*\* via Fruitback · ([^\n]+)\n(?:Edited the note|A modifié la note)(?:\n\n((?:>(?: [^\n]*)?(?:\n|$))+))?$/u;
 const WITHDREW = /^\*\*([^*\n]+)\*\* via Fruitback · ([^\n]+)\n(?:Withdrew the note|A retiré la note)$/u;
 const MOVED =
   /^\*\*([^*\n]+)\*\* via Fruitback · ([^\n]+)\n(?:Moved the note|A déplacé la note)\n\n> [^\n]*(?:\n\n```fruitback-place\n[A-Za-z0-9_-]+\n```)?$/u;
@@ -56,8 +56,14 @@ export function replyLineOf(body: string): ReplyLine | undefined {
       text: unquoted(verdict[4]),
     };
   }
+  // In a tracker an edit holds its new text, quoted (FRU-605): the Activity keeps it under the words.
+  // The worker's own store writes none, and its History holds the text of before.
+  const edited = EDITED.exec(text);
+  if (edited !== null)
+    return { name: edited[1] ?? '', who: edited[2] ?? '', kind: 'edited', text: unquoted(edited[3]) };
+  // A move quotes the element it points at now: a selector, which the panel keeps under « Technical
+  // details » (FRU-687). The Activity says the move alone, as the widget does.
   for (const [kind, expression] of [
-    ['edited', EDITED],
     ['withdrawn', WITHDREW],
     ['moved', MOVED],
   ] as const) {
