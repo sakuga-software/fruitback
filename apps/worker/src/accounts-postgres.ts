@@ -604,6 +604,20 @@ async function ownStatusOf(
 }
 
 /**
+ * The status a kept note is in, as `own:<key>`, with its row held until the transaction ends (FRU-771):
+ * a visitor's status written on the same row waits, so the status read is the one the write replaces.
+ */
+async function heldStatusOf(db: Db, site: string, id: number): Promise<string | undefined> {
+  const [row] = await db
+    .select({ status: notes.status_key, stage: notes.stage })
+    .from(notes)
+    .where(and(eq(notes.id, id), eq(notes.client_id, site)))
+    .for('update');
+
+  return row === undefined ? undefined : ownStatusName(row.status, row.stage);
+}
+
+/**
  * Puts a kept note in a status, and its row of the index in its stage. FRU-660: the address of the
  * note is told, in this transaction, and not for the status the note is in already.
  */
@@ -2459,6 +2473,10 @@ export function createPostgresAccountStore(database: Database): AccountStore {
         if (!(await siteHeld(db, workspace, site))) return refused('not-found');
         const kept = await keptTaskOf(db, workspace, site, noteId, who);
         if ('refused' in kept) return refused(kept.refused);
+        // FRU-771: the status the note must still be in, read with the row held until the write.
+        if (who.from !== undefined && (await heldStatusOf(db, site, kept.id)) !== who.from) {
+          return refused('status-moved');
+        }
         const chosen = await ownStatusOf(db, site, key);
         if (typeof chosen === 'string') return refused(chosen);
         await writeStatus(db, site, kept.id, chosen, Date.now());

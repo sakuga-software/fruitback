@@ -545,8 +545,9 @@ async function chosenStatus(
  *   under the lock of the write (`whileOpen`): `409 not-open`, or `409 status-changed` when a member
  *   closed it in between. Then it is the team's.
  * - **Where.** A note the worker keeps, on a site with one place: `403 statuses-not-taken` elsewhere.
- * - **What it keeps.** The status of before, in the versions of the note, by « a visitor » and nothing
- *   more, on every site: a member reads it in the history and puts it back. The change counts with the
+ * - **What it keeps.** The status of before and the status set, in the versions of the note, by « a
+ *   visitor » and nothing more, on every site: a member reads it in the history and puts it back while
+ *   the note is still in the status set (FRU-771). The change counts with the
  *   replies of the minute of the visitor (`checkReplyLimit`).
  * - **What it does not do.** No e-mail of a note done, no call of the trigger of the site: a visitor
  *   does not speak for the team. The address of the note is told, as for any status (FRU-660).
@@ -614,6 +615,8 @@ async function postVisitorStatus(
           kind: 'status',
           text: found.note.text,
           status: before,
+          // FRU-771: the status set, so that the status of before goes back only while it holds.
+          statusAfter: asked.asked,
           author: { kind: 'visitor' },
           at: Date.now(),
         };

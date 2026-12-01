@@ -1283,14 +1283,20 @@ Each holds under these conditions, which the worker checks, never the widget alo
   (test:`closes it, and then it is the team’s: no visitor moves it again`).
 - Undone by a member. Each action writes a version of the note on every site, whatever « Keep every
   version » says, by « a visitor » and nothing more (no key, no digest, no address): the text of
-  before an edit, the text then for a deletion, the status of before for a status. A member who sees
-  the tracker puts the text or the status back from the history of the note
-  (`POST …/notes/<note>/versions/<version>/restore`), and restores a deleted note, which is closed and
-  kept, never erased by the visitor
+  before an edit, the text then for a deletion, the status of before and the status set for a
+  status. A member who sees the tracker puts the text or the status back from the history of the
+  note (`POST …/notes/<note>/versions/<version>/restore`), and restores a deleted note, which is
+  closed and kept, never erased by the visitor
   (test:`lets a member put the text of before back from the history`,
   test:`moves it, keeps the status of before, and a member puts it back from the history`,
   test:`lets any member who sees the tracker put back a status a visitor changed, and no guest`,
   test:`takes it off the page, closed and kept, and a member restores it`).
+  The status of before goes back only while the note is still in the status the visitor set, read
+  under the lock of the write: a status somebody set since stays, `409 status-moved`
+  (test:`puts no status back once somebody moved the note since the visitor, and puts it back while it holds`,
+  test:`puts back no status from a version that does not say the status set, as one of before 0070`).
+  The text has no such check: a text put back is kept as a version on a site that keeps every
+  version, and goes back whatever the text is now.
   The reply of an edit or of a deletion names « a visitor », never the name the note was sent with.
 - A visitor's status sends no e-mail of a note done and calls no trigger of the site: a visitor does
   not speak for the team. Each action counts with the replies of the minute of the visitor.

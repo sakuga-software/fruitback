@@ -1085,6 +1085,9 @@ export type AccountStore = {
    * - `not-kept`: the note is in a tracker, whose status changes there.
    * - `not-allowed`: the caller neither wrote it nor manages the sites.
    * - `unknown-status`: no such status for this site. `status-hidden`: it is hidden.
+   * - `status-moved` (FRU-771): `who.from` is given, and the note is no longer in that status, read
+   *   under the lock of the write. « Put this status back » gives the status a visitor set there, so a
+   *   status the team set since is never undone.
    *
    * `page`: the page of the note, whose cached reads are now wrong. `was`: its stage before, and
    * `identifier` what Fruitback calls it (FRU-468: a move to To do starts the agent of its site).
@@ -1094,10 +1097,13 @@ export type AccountStore = {
     site: string,
     note: string,
     key: string,
-    who: { account: string; manages: boolean },
+    who: { account: string; manages: boolean; from?: string },
   ): Promise<
     | { set: true; stage: NoteStage; was: NoteStage; identifier: string; page: string }
-    | { set: false; reason: 'not-found' | 'not-kept' | 'not-allowed' | 'unknown-status' | 'status-hidden' }
+    | {
+        set: false;
+        reason: 'not-found' | 'not-kept' | 'not-allowed' | 'unknown-status' | 'status-hidden' | 'status-moved';
+      }
   >;
   /**
    * Changes the fields of a task the worker keeps (FRU-652), with the rights of `setNoteStatus`: the

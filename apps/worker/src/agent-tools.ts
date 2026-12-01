@@ -990,6 +990,8 @@ const STATUS_REFUSED = {
   'not-kept': IN_TRACKER,
   'unknown-status': 'No status of this site has this key.',
   'status-hidden': 'This status is hidden on its site.',
+  // FRU-771: only « Put this status back » of the console names a status to move from.
+  'status-moved': 'The status of this note changed since. Read it again.',
 } as const;
 
 /**

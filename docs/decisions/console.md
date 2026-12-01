@@ -1759,7 +1759,9 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
   and the text of before. Only a role that sees the tracker gets them; the section is not drawn for a
   note with none. FRU-707: and who changed its status, with the status of before; « Put this text
   back » and « Put this status back » under a version of an edit or of a status, which read the note
-  again once done, and say why when the worker refuses (a note done or closed, a right).
+  again once done, and say why when the worker refuses (a note done or closed, a right). FRU-771:
+  and when someone moved the status since the visitor (`409 status-moved`): nothing was put back, and
+  the member sets the status by hand if they still want it.
 - **« Hold new visitor notes » is the second line of « Safeguards » (FRU-704)**, a switch, sent where
   anybody writes, « n/a » elsewhere. Its notes wait in the screen « To approve » (`/w/<id>/approve`),
   an entry of « Views » in the bar for a role that sees the tracker, shown while notes wait or while

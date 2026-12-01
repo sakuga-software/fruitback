@@ -1957,6 +1957,21 @@ site opened to anyone, a site closed again when a caller names no `writers`, and
   A member undoes any action of a visitor (the decision for FRU-707): the status of before that a
   visitor changed goes back for any role that sees the tracker and reaches the site, even one that
   does not manage the sites. A guest, who does not see the tracker, gets `403 forbidden`.
+- **A status goes back only while the note is still in the status the visitor set** (FRU-771, Kentō
+  #6b3f1f on #1038). The version keeps it too (`note_versions.status_after`, `0070`, `asked` of
+  `postVisitorStatus`). `setNoteStatus(…, { from })` reads the status of the row of `notes` with the
+  row held (`heldStatusOf`, `FOR UPDATE`) before it writes, and refuses `status-moved` when it
+  differs: `409 status-moved`. A visitor's status on the same row waits for that lock, so no status
+  slips in between. Only the value counts: a note moved away and back to the status the visitor set
+  goes back. A version of before `0070` has no `status_after` and is refused the same way: undoing
+  a status the team may have set is the one loss to avoid, and a member still sets it by hand.
+- **The text keeps no such check** (FRU-771). A version of an edit keeps the text of before, so the
+  text an edit set is the next version's, or the note's. On a site that keeps every version, « Put
+  this text back » is how a member goes back several edits at once: a check that the text is still
+  the one the edit set would refuse every version but the last. And there the text it replaces is
+  kept as a version of the member, so nothing is lost. On a site that keeps no version, a newer edit
+  of the author writes no version, and a text put back over it is not kept: that gap stays, named
+  here.
 - **A version that did not happen is taken back**: when a member closes the note between the read
   and the write of a visitor's status, the store answers `status-changed`, `withVersion` forgets the
   version it kept, and the history shows nothing the visitor did not do.

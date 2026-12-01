@@ -61,9 +61,10 @@ async function worker(page: Page, locale: 'en' | 'fr' = 'en'): Promise<void> {
               row('n2', 'The logo is blurry.'),
               row('n3', 'The menu hides the cart.'),
               row('n4', 'The cart is empty.'),
+              row('n5', 'The footer overlaps the form.'),
             ],
-            total: 4,
-            counts: { all: 4 },
+            total: 5,
+            counts: { all: 5 },
           },
         });
       }
@@ -132,6 +133,24 @@ async function worker(page: Page, locale: 'en' | 'fr' = 'en'): Promise<void> {
         statusBack = true;
 
         return route.fulfill({ json: { status: 'own:progress', stage: 'progress' } });
+      }
+      // FRU-771: a status a visitor set, which the team moved since: the worker keeps the team's.
+      if (pathname === '/console/workspaces/w1/notes/n5') {
+        return route.fulfill({
+          json: read('The footer overlaps the form.', [
+            {
+              id: 'ver_5',
+              kind: 'status',
+              text: 'The footer overlaps the form.',
+              status: 'own:new',
+              author: { kind: 'anonymous' },
+              at: '2026-11-30T10:07:00.000Z',
+            },
+          ]),
+        });
+      }
+      if (pathname === '/console/workspaces/w1/notes/n5/versions/ver_5/restore') {
+        return route.fulfill({ status: 409, json: { error: 'status-moved' } });
       }
       if (pathname === '/console/workspaces/w1/notes/n3/restore') {
         restores += 1;
@@ -223,3 +242,32 @@ test('a member puts back the status and the text a visitor changed, from the his
   const results = await new AxeBuilder({ page }).include('[data-task-panel]').analyze();
   expect(results.violations.map((each) => each.id)).toEqual([]);
 });
+
+/** FRU-771: the refusal of a status someone moved since the visitor, said in each language. */
+const MOVED = [
+  {
+    locale: 'en',
+    button: 'Put this status back',
+    said: 'Someone changed the status since the visitor did. Nothing was put back: set this status by hand if you still want it.',
+  },
+  {
+    locale: 'fr',
+    button: 'Remettre ce statut',
+    said: 'Quelqu’un a changé le statut depuis le changement du visiteur. Rien n’a été remis : posez ce statut à la main si vous le voulez toujours.',
+  },
+] as const;
+
+for (const { locale, button, said } of MOVED) {
+  test(`says why a status is not put back once someone moved the note since the visitor, in ${locale} (FRU-771)`, async ({
+    page,
+  }) => {
+    await worker(page, locale);
+    await page.goto(`${CONSOLE}/w/w1/notes?task=n5`);
+    const version = page.locator('[data-task-history] [data-task-version]');
+
+    await version.getByRole('button', { name: button }).click();
+    await expect(version).toContainText(said);
+    // The button stays: the member may try again once the status is the visitor's again.
+    await expect(version.getByRole('button', { name: button })).toBeEnabled();
+  });
+}
