@@ -1,5 +1,17 @@
 # @fruitback/shared
 
+## 0.9.0
+
+### Minor Changes
+
+- 1d58b73: A destination sets the words of its issues (FRU-744): a template of the title and of the description with variables in double braces (`{{note}}`, `{{page.url}}`, `{{component}}`, `{{reporter}}`…), and five boxes for the lines of the technical details. A variable the list does not have is refused on save with its name, an empty one writes nothing, and a line left empty goes. The panel « Settings » shows a preview with a note of example. Linear, GitHub, GitLab, ClickUp, Asana, Jira and Slack follow them. The JSON block of the note is written after the words, whole, always. `@fruitback/shared` exports `renderTemplate`, `checkTemplate`, `templateValues`, `issueProse`, `TEMPLATE_VARIABLES` and `DETAIL_LINES`.
+- 0dcf745: A site can keep every version of its notes: « Keep every version », the third line of the card « Safeguards » in its tab « Access », on by default. An edit of the text of a note keeps the text of before, and a deletion keeps the note as it was, with who did it and when. The members of the workspace read them in a section « History » of the panel of the note; a guest reads none. The widget tells the author, in the form of an edit, that the team keeps the text of before (`versionsKept` of a read). A note keeps 50 versions at most, and they go with the note.
+- 5925594: A member changes the status of a note from the head of its thread: the chip of the status becomes a button with a chevron, and its menu lists the five stages, the one of the note checked. The widget sends the built-in status of the stage through `POST /feedback/<id>/status`, the route the console and the extension already had, with its rights: the person who left the note or a role that manages the sites, with a session. The read says `canSetStatus` on each note the reader may move, after the cache. A visitor, a guest with no right on the note and a note of a tracker keep the status read only. The extension relays `/feedback/<id>/status` with the session.
+
+### Patch Changes
+
+- f242718: The routes of the level « Collaborate » (FRU-707): on a site that holds the notes of its visitors, a visitor may edit, delete or change the status of the open note of another visitor, each as the site's « On notes of others » rights allow it, never on a note of a member nor on a note done or closed. Every such action is kept in the history of the note with « a visitor » and nothing more, and a member puts the text or the status back from the console API (`POST …/notes/<note>/versions/<version>/restore`), or restores a deleted note. The read contract only widens the documentation of `editable`, `withdrawable` and `canSetStatus`.
+
 ## 0.8.0
 
 ### Minor Changes
