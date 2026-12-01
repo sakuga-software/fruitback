@@ -4,9 +4,9 @@ import { type FormEvent, type ReactNode, useContext, useEffect, useId, useLayout
 import { type Connector, call } from '../api';
 import { ago, agoInSentence, dayOf } from '../ago';
 import { ConnectorMark } from '../connector-marks';
-import { t } from '../i18n';
+import { msg, t } from '../i18n';
 import { NoteIcon } from '../note-icons';
-import { statusName } from '../note-status';
+import { type StatusChoice, statusName } from '../note-status';
 import { STAGE_NAMES, type Stage } from '../stages';
 import {
   Button,
@@ -372,7 +372,17 @@ export function TaskPanel({
             )}
             {issue === undefined ? null : <Preview issue={issue} />}
             <Activity comments={replies} synced={placeName} />
-            {versions === undefined || versions.length === 0 ? null : <History versions={versions} />}
+            {versions === undefined || versions.length === 0 ? null : (
+              <History
+                key={id}
+                versions={versions}
+                to={`${base}/notes/${encodeURIComponent(id)}/versions`}
+                statusWord={(status) =>
+                  statusWordOf(status, listed === undefined ? undefined : seam?.statusesOf(listed))
+                }
+                onPutBack={() => setAttempt((count) => count + 1)}
+              />
+            )}
             {issue === undefined ? null : <Technical issue={issue} />}
           </>
         )}
@@ -688,7 +698,7 @@ function Deleted({
   return (
     <div className="flex flex-col gap-[8px] rounded-card border border-line bg-surface p-[12px]" data-task-deleted="">
       <p className="text-small text-ink">
-        {t('Its visitor deleted this note {when}. Fruitback erases it for good on {day}.', {
+        {t('A visitor deleted this note {when}. Fruitback erases it for good on {day}.', {
           when: agoInSentence(deleted.at),
           day: dayOf(deleted.until),
         })}
@@ -705,11 +715,62 @@ function Deleted({
 }
 
 /**
+ * The name of a status of before (FRU-707), as `own:<key>` names it: the name the site gives it when the
+ * list of its statuses is read, the name of a built-in stage, or the key.
+ */
+function statusWordOf(status: string, statuses: readonly StatusChoice[] | undefined): string {
+  const named = statuses?.find((each) => each.key === status);
+  if (named !== undefined) return statusName(named, stageName);
+  const key = status.replace(/^own:/u, '');
+
+  return key in STAGE_NAMES ? stageName(key as Stage) : key;
+}
+
+/** The words of a version, by its kind (FRU-704, FRU-707). */
+const VERSION_WORDS: Readonly<Record<NoteVersion['kind'], { did: string; before: string; back?: string }>> = {
+  edit: { did: msg('edited the note'), before: msg('Before'), back: msg('Put this text back') },
+  delete: { did: msg('deleted the note'), before: msg('Its text then') },
+  status: { did: msg('changed the status'), before: msg('Before'), back: msg('Put this status back') },
+};
+
+/**
  * The versions of a note (FRU-704), oldest first: who edited it and when, with the text of before, and
  * who deleted it. Only a member reads them: the worker gives a guest none.
+ *
+ * FRU-707: and who changed its status, with the status of before. A version of an edit or of a status
+ * puts back what it kept (« Put this text back », « Put this status back »): a member undoes what a
+ * visitor did. A deletion is undone by « Restore » above. A refusal says why, and nothing changes.
  */
-function History({ versions }: { versions: readonly NoteVersion[] }) {
+function History({
+  versions,
+  to,
+  statusWord,
+  onPutBack,
+}: {
+  versions: readonly NoteVersion[];
+  to: string;
+  statusWord: (status: string) => string;
+  onPutBack: () => void;
+}) {
   useLocale();
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ of: string; text: string } | undefined>();
+
+  async function putBack(version: NoteVersion) {
+    setBusy(true);
+    setSaid(undefined);
+    const answer = await call('POST', `${to}/${encodeURIComponent(version.id)}/restore`);
+    setBusy(false);
+    if (answer.ok) {
+      onPutBack();
+      return;
+    }
+    const why: Readonly<Record<number, string>> = {
+      403: t('You may not change this note.'),
+      409: t('This note is done or closed: open it again with its status first.'),
+    };
+    setSaid({ of: version.id, text: why[answer.status] ?? t('Nothing was put back. Try again in a moment.') });
+  }
 
   return (
     <section className="flex flex-col gap-[12px]" data-task-history="">
@@ -718,19 +779,30 @@ function History({ versions }: { versions: readonly NoteVersion[] }) {
         <span className="font-normal text-muted tabular-nums">{versions.length}</span>
       </h3>
       <ol className="m-0 flex list-none flex-col gap-[14px] p-0">
-        {versions.map((version) => (
-          <li key={version.id} className="flex flex-col gap-[4px]" data-task-version={version.kind}>
-            <span className="text-hint">
-              <span className="font-semibold text-ink">{authorWords(version.author)}</span>{' '}
-              <span className="text-ink">{version.kind === 'edit' ? t('edited the note') : t('deleted the note')}</span>{' '}
-              <span className="text-muted">{ago(version.at)}</span>
-            </span>
-            <span className="text-hint text-muted">{version.kind === 'edit' ? t('Before') : t('Its text then')}</span>
-            <span className="border-l-2 border-line pl-[8px] text-small whitespace-pre-wrap text-ink-soft [overflow-wrap:anywhere]">
-              {version.text}
-            </span>
-          </li>
-        ))}
+        {versions.map((version) => {
+          const words = VERSION_WORDS[version.kind];
+
+          return (
+            <li key={version.id} className="flex flex-col gap-[4px]" data-task-version={version.kind}>
+              <span className="text-hint">
+                <span className="font-semibold text-ink">{authorWords(version.author)}</span>{' '}
+                <span className="text-ink">{t(words.did)}</span> <span className="text-muted">{ago(version.at)}</span>
+              </span>
+              <span className="text-hint text-muted">{t(words.before)}</span>
+              <span className="border-l-2 border-line pl-[8px] text-small whitespace-pre-wrap text-ink-soft [overflow-wrap:anywhere]">
+                {version.kind === 'status' && version.status !== undefined ? statusWord(version.status) : version.text}
+              </span>
+              {words.back === undefined || (version.kind === 'status' && version.status === undefined) ? null : (
+                <span className="flex items-center gap-[8px]">
+                  <Button tone="outline" size="panel" disabled={busy} onClick={() => void putBack(version)}>
+                    {t(words.back)}
+                  </Button>
+                </span>
+              )}
+              {said?.of === version.id ? <Problem>{said.text}</Problem> : null}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

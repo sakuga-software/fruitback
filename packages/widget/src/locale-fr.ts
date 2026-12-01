@@ -221,6 +221,7 @@ export const FRENCH: Catalog = {
   'edit.refused':
     'Cette note ne peut plus être modifiée : l’équipe l’a marquée comme faite ou l’a fermée. Votre texte est toujours là.',
   'more.open': 'Autres actions sur votre note',
+  'more.openOthers': 'Autres actions sur cette note',
   'more.edit': 'Modifier la note',
   'more.editText': 'Modifier le texte',
   'more.delete': 'Supprimer la note',
@@ -235,6 +236,7 @@ export const FRENCH: Catalog = {
   'move.failed': 'Pas déplacée. Réessayez.',
   'move.failedBusy': 'Pas déplacée : un autre déplacement de cette note est en cours. Réessayez dans quelques minutes.',
   'delete.ask': 'Supprimer votre note ?',
+  'delete.askOthers': 'Supprimer cette note ?',
   'delete.detail': 'Le repère disparaît pour tout le monde. Le ticket dans {tracker} est fermé comme retiré.',
   'delete.detailOwn': 'Le repère disparaît pour tout le monde. L’équipe la garde, fermée.',
   'delete.confirm': 'Supprimer',
@@ -281,6 +283,8 @@ export const FRENCH: Catalog = {
   'thread.youMayEdit': 'Vous pouvez la modifier tant qu’un membre ne l’a pas prise en charge.',
   'thread.youMayEditOrDelete': 'Vous pouvez la modifier ou la supprimer tant qu’un membre ne l’a pas prise en charge.',
   'thread.youMayDelete': 'Vous pouvez la supprimer tant qu’un membre ne l’a pas prise en charge.',
+  'thread.othersMay':
+    'Ce site laisse les visiteurs changer les notes des autres. L’équipe garde ce qu’il y avait avant.',
   'thread.anonymous': 'Anonyme',
   'thread.orphan': 'Élément introuvable. La position est approximative.',
   'thread.uncertain':

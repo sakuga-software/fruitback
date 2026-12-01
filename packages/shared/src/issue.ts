@@ -223,14 +223,16 @@ export const noteIssueSchema = z.object({
   mine: z.literal(true).optional(),
   /**
    * `true` on a note that the reader may edit now (FRU-475): their own (`mine`), open (`new`, `todo`,
-   * `progress`, FRU-605), on a site with one place whose store takes an edit. Absent for every other
-   * note and reader. Read-envelope field.
+   * `progress`, FRU-605), on a site with one place whose store takes an edit. FRU-707: or, for a
+   * visitor of a site at « Collaborate », the open note of another visitor, with no `mine`. Absent for
+   * every other note and reader. Read-envelope field.
    */
   editable: z.literal(true).optional(),
   /**
    * `true` on a note that the reader may withdraw now (FRU-605): their own (`mine`), open (`new`,
-   * `todo`, `progress`), on a site with one place whose store takes a withdrawal. Absent for every
-   * other note and reader. Read-envelope field.
+   * `todo`, `progress`), on a site with one place whose store takes a withdrawal. FRU-707: or, for a
+   * visitor of a site at « Collaborate », the open note of another visitor, with no `mine`. Absent for
+   * every other note and reader. Read-envelope field.
    */
   withdrawable: z.literal(true).optional(),
   /**
@@ -242,8 +244,9 @@ export const noteIssueSchema = z.object({
   /**
    * `true` on a note whose status the reader may change from its thread (FRU-718), with the rights of
    * `POST /feedback/<id>/status`: a member who left it, or a role that manages the sites, with a
-   * session, on a site whose store keeps statuses. Absent for every other note and reader: a visitor,
-   * a guest with no right on the site, a note of a tracker. Read-envelope field.
+   * session, on a site whose store keeps statuses. FRU-707: or, for a visitor of a site at
+   * « Collaborate », the open note of another visitor. Absent for every other note and reader: a
+   * visitor on any other note, a guest with no right on the site, a note of a tracker. Read-envelope field.
    */
   canSetStatus: z.literal(true).optional(),
   /**

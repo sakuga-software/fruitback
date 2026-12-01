@@ -4,7 +4,7 @@ import { readJsonObject } from './bounded-body.ts';
 import { json } from './http.ts';
 import { invalidatePages, withoutTracker } from './note-helpers.ts';
 import { NO_PAGE, NO_SITE } from './note-rows.ts';
-import { type NotesContext, authorView, noteIdOf } from './console-notes.ts';
+import { type NotesContext, authorView, noteIdOf, writeNoteStatus } from './console-notes.ts';
 import { notesOf, readLabel, readNewTask, readTaskChange, readTasksChange } from './task-fields.ts';
 import { afterStatusMoved, ownKeyOf } from './console-status.ts';
 import { withoutTrackerStatus } from './site-statuses.ts';
@@ -22,6 +22,8 @@ import { withoutTrackerStatus } from './site-statuses.ts';
  *   for a note its visitor deleted, until when it is kept (`deleted`, `deleted-notes.ts`).
  * - `POST …/notes/<note>/restore` (FRU-704): a role that sees the tracker restores a note its visitor
  *   deleted, while its site keeps it: its pin shows on its page again. `204`; `404` for any other note.
+ * - `POST …/notes/<note>/versions/<version>/restore` (FRU-707): a role that sees the tracker puts back
+ *   what a version of the history kept: the text of before an edit, or the status of before a status.
  * - `GET …/labels`: the labels of the workspace, for whoever reads its notes.
  * - `POST …/labels`, `POST …/labels/<id>` (a change), `DELETE …/labels/<id>`: for a role that manages the sites.
  *
@@ -42,14 +44,24 @@ export async function handleTasks(
   const label = /^\/labels\/([A-Za-z0-9_-]+)$/.exec(rest);
   const one = /^\/notes\/([A-Za-z0-9_-]+)$/.exec(rest);
   const restore = /^\/notes\/([A-Za-z0-9_-]+)\/restore$/.exec(rest);
+  const putBack = /^\/notes\/([A-Za-z0-9_-]+)\/versions\/([A-Za-z0-9_-]+)\/restore$/.exec(rest);
   // FRU-657: `POST …/notes` writes a task; `GET …/notes` is the list, in `console-notes.ts`.
   const create = rest === '/notes' && request.method === 'POST';
-  if (task === null && label === null && one === null && restore === null && rest !== '/labels' && !create) {
+  if (
+    task === null &&
+    label === null &&
+    one === null &&
+    restore === null &&
+    putBack === null &&
+    rest !== '/labels' &&
+    !create
+  ) {
     return undefined;
   }
   const { headers } = context;
   if (!context.allowed('read-feedback')) return json(403, { error: 'forbidden' }, headers);
   if (restore !== null) return restoreNote(restore[1] as string, request, context, noteKeyOf);
+  if (putBack !== null) return restoreVersion(putBack[1] as string, putBack[2] as string, request, context, noteKeyOf);
   if (create) return createTask(request, context);
 
   // FRU-653: one note, whole, as its page reads it: the page of a task in the console.
@@ -331,6 +343,8 @@ async function versionsOf(context: NotesContext, site: string, note: string) {
       id: version.id,
       kind: version.kind,
       text: version.text,
+      // FRU-707: the status of before, for a version of a status.
+      ...(version.status === undefined ? {} : { status: version.status }),
       author: authorView(version.author, context.account),
       at: new Date(version.at).toISOString(),
     }));
@@ -386,4 +400,61 @@ async function restoreNote(
   if (context.kv !== undefined) await invalidatePages(context.kv, [restored.page]);
 
   return new Response(null, { status: 204, headers });
+}
+
+/**
+ * `POST …/notes/<note>/versions/<version>/restore` (FRU-707): a member undoes what a visitor did to a
+ * note, from its history. A role that sees the tracker (who reads the history), on a site it reads:
+ *
+ * - **An edit**: the text of before goes back on the note, the way of an edit, with its reply in the
+ *   name of the member (`putTextBack`). `409 not-open` on a note done or closed: its status first.
+ * - **A status**: the status of before that a visitor changed, as `POST …/notes/<note>/status` writes
+ *   it. Any role that sees the tracker may: a member undoes any action of a visitor, whether or not
+ *   the role manages the sites (`writeNoteStatus` with `undoesVisitor`).
+ * - **A deletion** is undone by « Restore » of the note (`POST …/notes/<note>/restore`): `409
+ *   not-restorable` here.
+ *
+ * `404` for a version that is not of this note, of this workspace.
+ */
+async function restoreVersion(
+  id: string,
+  versionId: string,
+  request: Request,
+  context: NotesContext,
+  noteKeyOf: (id: string) => { site: string; note: string } | undefined,
+): Promise<Response> {
+  const { headers } = context;
+  if (request.method !== 'POST') return json(405, { error: 'method-not-allowed' }, headers);
+  if (!context.allowed('see-tracker')) return json(403, { error: 'forbidden' }, headers);
+  const note = noteKeyOf(id);
+  if (note === undefined || context.versions === undefined) return json(404, { error: 'not-found' }, headers);
+  const reach = await context.reach();
+  if (reach === undefined || (reach.sites !== 'every' && !reach.sites.includes(note.site))) {
+    return json(404, { error: 'not-found' }, headers);
+  }
+  const version = (await context.versions.list(context.workspace, note.site, note.note)).find(
+    (each) => each.id === versionId,
+  );
+  if (version === undefined) return json(404, { error: 'not-found' }, headers);
+
+  if (version.kind === 'status') {
+    if (context.tasks === 'off') return json(403, { error: 'tasks-off' }, headers);
+    const own = ownKeyOf(version.status);
+    if ('error' in own) return json(409, { error: 'not-restorable' }, headers);
+
+    return writeNoteStatus(context, note, own.key, version.status, version.author.kind === 'visitor');
+  }
+  if (version.kind !== 'edit') return json(409, { error: 'not-restorable' }, headers);
+  // Read now: a person who left the workspace a second ago is refused, as for a reply.
+  const author = await context.replier?.();
+  if (author === undefined || context.putTextBack === undefined) return json(404, { error: 'not-found' }, headers);
+  const put = await context.putTextBack(context.workspace, note.site, note.note, {
+    text: version.text,
+    account: context.account,
+    author,
+  });
+  if (put.ok) return json(200, { text: put.text }, headers);
+  if (put.error === 'not-found') return json(404, { error: 'not-found' }, headers);
+
+  return json(put.error === 'not-open' ? 409 : 403, { error: put.error }, headers);
 }

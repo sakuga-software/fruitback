@@ -218,6 +218,25 @@ for its members, what an edit or a deletion takes away from a note, wherever the
   take a text out for good turns the switch off: nothing is kept from then, and an edit is again the
   only copy. The versions kept before stay with their note.
 
+### What a visitor does to the note of another visitor (FRU-707)
+
+On a site at the level « Collaborate » of its tab « Access », which also holds the notes of its
+visitors for a member, a visitor may edit, delete or change the status of the open note of another
+visitor, as the site allows each. Fruitback keeps what each such action takes away, on every site
+(whatever « Keep every version » says), in the table `note_versions`:
+
+- What: the text before an edit, the text of the note when it was deleted, and for a change of status
+  the text then and the status of before. With the moment, and « a visitor » and nothing more: no key,
+  no digest of it, no name, no address, no IP.
+- Who reads it: the members, admins and owners of the workspace, in the history of the note in the
+  console, who put the text or the status back from there. A guest and the widget read none.
+- How long: as the versions above, as long as the note is in the index of its site, 50 at most.
+- Why: so that a member can undo anything a visitor did to the note of somebody else.
+
+A note deleted this way is kept and restored as a note deleted by its visitor (below). The reply that
+an edit or a deletion writes under the note names « a visitor », never the name the note was sent
+with. The site keeps three settings more, the rights of « On notes of others »: no personal data.
+
 ### A note moved by its author
 
 The person who left a note can move it to another element of its page while it is open. The worker

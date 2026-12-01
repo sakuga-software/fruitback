@@ -724,8 +724,18 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'Visitors leave notes, edit and delete their own':
     'Les visiteurs laissent des notes, modifient et suppriment les leurs',
   "Visitors also edit and close each other's notes": 'Les visiteurs modifient et ferment aussi les notes des autres',
-  'Comes later. Visitors edit their own notes until then.':
-    'Arrive plus tard. D’ici là, les visiteurs modifient leurs propres notes.',
+  // FRU-707: « Collaborate » and « On notes of others ».
+  'Turn on « Hold new visitor notes » first, in Safeguards.':
+    'Activez d’abord « Retenir les nouvelles notes des visiteurs », dans Garde-fous.',
+  'Edit the text of the notes of others': 'Modifier le texte des notes des autres',
+  'Delete the notes of others': 'Supprimer les notes des autres',
+  'Change the status of the notes of others': 'Changer le statut des notes des autres',
+  'Visitors act on the notes of others only when « Hold new visitor notes » is on: a member approves each note first.':
+    'Les visiteurs n’agissent sur les notes des autres que si « Retenir les nouvelles notes des visiteurs » est activé : un membre approuve d’abord chaque note.',
+  'Never on a note of a member. The history of the note keeps what a visitor changed, and a member puts it back.':
+    'Jamais sur la note d’un membre. L’historique de la note garde ce qu’un visiteur a changé, et un membre le remet.',
+  'Turn on « Hold new visitor notes » before visitors act on the notes of others.':
+    'Activez « Retenir les nouvelles notes des visiteurs » avant que les visiteurs agissent sur les notes des autres.',
   'What a visitor can do': 'Ce qu’un visiteur peut faire',
   Action: 'Action',
   'On their own notes': 'Sur ses propres notes',
@@ -811,13 +821,21 @@ export const FRENCH: Readonly<Record<string, string>> = {
   History: 'Historique',
   'edited the note': 'a modifié la note',
   'deleted the note': 'a supprimé la note',
+  // FRU-707: a status in the history, and what a member puts back from it.
+  'changed the status': 'a changé le statut',
+  'Put this text back': 'Remettre ce texte',
+  'Put this status back': 'Remettre ce statut',
+  'You may not change this note.': 'Vous ne pouvez pas changer cette note.',
+  'This note is done or closed: open it again with its status first.':
+    'Cette note est terminée ou fermée : rouvrez-la d’abord avec son statut.',
+  'Nothing was put back. Try again in a moment.': 'Rien n’a été remis. Réessayez dans un instant.',
   Before: 'Avant',
   'Its text then': 'Son texte à ce moment',
   'Deleted notes': 'Notes supprimées',
   'Kept, then gone for good': 'Gardées, puis effacées pour de bon',
   '{count} days': '{count} jours',
-  'Its visitor deleted this note {when}. Fruitback erases it for good on {day}.':
-    'Son visiteur a supprimé cette note {when}. Fruitback l’efface pour de bon le {day}.',
+  'A visitor deleted this note {when}. Fruitback erases it for good on {day}.':
+    'Un visiteur a supprimé cette note {when}. Fruitback l’efface pour de bon le {day}.',
   'Its pin shows on its page again, closed.': 'Son repère revient sur sa page, fermé.',
   'This note can no longer be restored: its days ran out.':
     'Cette note ne peut plus être restaurée : son délai est passé.',

@@ -292,6 +292,8 @@ export const ENGLISH = {
   'edit.refused': 'This note can no longer be edited: the team marked it done or closed it. Your text is still here.',
   // FRU-605: the menu « ⋯ » of the author, in the head of the thread of an open note.
   'more.open': 'More actions on your note',
+  // FRU-707: the menu on the open note of another visitor, where the site lets a visitor act on it.
+  'more.openOthers': 'More actions on this note',
   'more.edit': 'Edit the note',
   'more.editText': 'Edit the text',
   'more.delete': 'Delete the note',
@@ -308,6 +310,8 @@ export const ENGLISH = {
   'move.failedBusy': 'Not moved: another move of this note is under way. Try again in a few minutes.',
   // FRU-605: the author withdraws their note. It is closed for the team, and nothing is deleted.
   'delete.ask': 'Delete your note?',
+  // FRU-707: the open note of another visitor, where the site lets a visitor delete it.
+  'delete.askOthers': 'Delete this note?',
   'delete.detail': 'The pin goes away for everyone. The issue in {tracker} is closed as withdrawn.',
   'delete.detailOwn': 'The pin goes away for everyone. The team keeps it, closed.',
   'delete.confirm': 'Delete',
@@ -353,6 +357,8 @@ export const ENGLISH = {
   'thread.youMayEdit': 'You can edit it until a member picks it up.',
   'thread.youMayEditOrDelete': 'You can edit or delete it until a member picks it up.',
   'thread.youMayDelete': 'You can delete it until a member picks it up.',
+  // FRU-707: under the open note of another visitor, where the site lets a visitor act on it.
+  'thread.othersMay': 'This site lets visitors change each other’s notes. The team keeps what was there before.',
   'thread.anonymous': 'Anonymous',
   'thread.orphan': 'Element not found. The position is approximate.',
   'thread.uncertain': 'Element found by its position, not by its identity. The page may have changed under the pin.',

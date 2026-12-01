@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { isOneOf } from './one-of.ts';
 import { seal } from './secrets.ts';
 import { json } from './http.ts';
-import { handleNotes } from './console-notes.ts';
+import { type PutTextBack, handleNotes } from './console-notes.ts';
 import type { ReplyToNote } from './console-replies.ts';
 import { handleRail } from './console-rail.ts';
 import { handleSavedViews } from './console-saved-views.ts';
@@ -126,6 +126,8 @@ export type ConsoleApiContext = {
   readNote?: (workspace: string, site: string, note: string) => Promise<NoteIssue | undefined>;
   /** FRU-712: writes a reply under a note of a page. Absent: the console writes no reply. */
   replyToNote?: ReplyToNote;
+  /** FRU-707: puts a text back on a note of a page. Absent: « Put this text back » answers 404. */
+  putTextBack?: PutTextBack;
   /** Who to tell when a note is done (FRU-604). */
   done?: DoneNoticeSeams;
   /** FRU-704: the notes of visitors that wait for a member. Absent: the queue is empty. */
@@ -980,6 +982,7 @@ export async function handleConsoleApi(
     ...(context.noteVersions === undefined ? {} : { versions: context.noteVersions }),
     ...(context.deletedNotes === undefined ? {} : { deleted: context.deletedNotes }),
     ...(context.replyToNote === undefined ? {} : { replyToNote: context.replyToNote }),
+    ...(context.putTextBack === undefined ? {} : { putTextBack: context.putTextBack }),
     // FRU-712: who writes a reply from the console, as the widget names a session of the workspace.
     replier: async () => {
       const membership = (await context.accounts.memberships(account.id)).find(

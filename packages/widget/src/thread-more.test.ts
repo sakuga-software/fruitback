@@ -112,6 +112,33 @@ describe('the menu of the author in a thread (FRU-605)', () => {
     assert.equal(thread.more(), null);
   });
 
+  it('is offered on the open note of another visitor where the read offers an edit or a deletion of it (FRU-707)', async () => {
+    const page = mounted();
+    const sent: string[] = [];
+    const withdraw: WithdrawSeam = {
+      send: async (issue) => {
+        sent.push(issue.id);
+
+        return { stage: 'closed' };
+      },
+    };
+    let thread = open(page, anIssue({ mine: undefined, editable: true, withdrawable: true }), withdraw);
+    assert.equal(thread.more()?.getAttribute('aria-label'), 'More actions on this note');
+    thread.more()?.click();
+    assert.deepEqual(thread.items(), ['Edit the note', 'Copy link to the note', 'Withdraw the note']);
+    overlay?.destroy();
+
+    // Done or closed: the team's, and nothing is offered.
+    thread = open(page, anIssue({ mine: undefined, editable: true, withdrawable: true, stage: 'done' }), withdraw);
+    assert.equal(thread.more(), null);
+    overlay?.destroy();
+    thread = open(page, anIssue({ mine: undefined, withdrawable: true }), withdraw);
+    thread.more()?.click();
+    assert.deepEqual(thread.items(), ['Copy link to the note', 'Withdraw the note']);
+    await settle();
+    assert.deepEqual(sent, []);
+  });
+
   it('offers « Edit the note » only where the worker offers the edit', () => {
     const page = mounted();
     let thread = open(page, anIssue({ stage: 'new', editable: true }));

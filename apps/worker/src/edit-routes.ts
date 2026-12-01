@@ -20,7 +20,7 @@ import {
   takesEdits,
   takesWithdrawals,
 } from './store.ts';
-import { type VisitorAction, visitorAuthor } from './visitor-key.ts';
+import { type VisitorAction, type VisitorNoteOwner, isVisitorAuthor, visitorAuthor } from './visitor-key.ts';
 
 /** `POST /feedback/<id>/text`: the text of a note, edited by the person who left it (FRU-475, FRU-605). */
 export const EDIT_PATH = /^\/feedback\/([A-Za-z0-9_-]{1,100})\/text$/;
@@ -38,7 +38,8 @@ export const EDIT_PATH = /^\/feedback\/([A-Za-z0-9_-]{1,100})\/text$/;
  *   told so.
  *
  * Anybody else: `401 identity-required`, or `403 not-allowed` for a person or a visitor this site does
- * not let write.
+ * not let write. FRU-707: a visitor goes on when the site lets them `action` a note of their own or a
+ * note of another visitor; `actsOn` decides once the author of the note is read.
  */
 type Caller =
   | { ok: true; kind: 'member'; author: string }
@@ -60,7 +61,10 @@ async function callerOf(
     // A session of the worker, even one that ended, is never one, and is told `401`.
     const visitor = await checks.visitorOf(request, route.policy, site);
     if (visitor === undefined) return { ok: false, status: 401, error: 'identity-required' };
-    if (!checks.visitorMay(route.client, action)) return { ok: false, status: 403, error: 'not-allowed' };
+    const mayOwn = checks.visitorMay(route.client, action, 'own');
+    if (!mayOwn && !checks.visitorMay(route.client, action, 'others')) {
+      return { ok: false, status: 403, error: 'not-allowed' };
+    }
     // FRU-705: on a site that asks for a confirmed address, a browser that confirmed none has no right.
     if (visitor.unconfirmed === true) return { ok: false, status: 403, error: 'email-required' };
 
@@ -80,8 +84,32 @@ async function callerOf(
 }
 
 /**
+ * Whose note the caller acts on (FRU-707), with the author `NoteIndex.authors` names, or `undefined`
+ * when they may not act on it at all:
+ *
+ * - `own`: the caller left it. A member always; a visitor where the site lets them `action` their own.
+ * - `others`: a visitor, on the note of **another visitor** (`visitor:` in the index), where « On notes
+ *   of others » lets them `action` it. Never a note of a member, never a note with no author known, and
+ *   never for a member: a role that manages the sites acts in the console.
+ */
+export function actsOn(
+  caller: { kind: 'member' | 'visitor'; author: string },
+  author: string | undefined,
+  client: Parameters<CallerChecks['visitorMay']>[0],
+  action: VisitorAction,
+  may: CallerChecks['visitorMay'],
+): VisitorNoteOwner | undefined {
+  if (author === undefined) return undefined;
+  if (author === caller.author) return caller.kind === 'member' || may(client, action, 'own') ? 'own' : undefined;
+  if (caller.kind === 'visitor' && isVisitorAuthor(author) && may(client, action, 'others')) return 'others';
+
+  return undefined;
+}
+
+/**
  * The name that the reply of an edit or of a withdrawal gives its author (FRU-257): a member by their account and their
  * workspace, read now; a visitor by the name the note was sent with, their word, « not verified ».
+ * FRU-707: a visitor on the note of another visitor by nothing: the name of the note is the other's.
  * `undefined`: the account or its membership is gone since the session was read.
  */
 async function replyAuthorOf(
@@ -89,8 +117,10 @@ async function replyAuthorOf(
   accounts: AccountStore,
   workspace: string,
   note: { reporter?: { name?: string } },
+  whose: VisitorNoteOwner = 'own',
 ): Promise<NewEdit['author'] | undefined> {
   if (caller.kind === 'visitor') {
+    if (whose === 'others') return { kind: 'visitor' };
     const name = note.reporter?.name;
 
     return name === undefined ? { kind: 'visitor' } : { kind: 'visitor', name };
@@ -111,7 +141,7 @@ async function replyAuthorOf(
  * back, so the history holds only what was changed. A store of versions that does not answer is a
  * store that does not answer: `StoreError`, `502`, and nothing changes.
  */
-async function withVersion<T>(
+export async function withVersion<T>(
   versions: NoteVersions | undefined,
   version: NewNoteVersion | undefined,
   change: () => Promise<T>,
@@ -242,11 +272,13 @@ export async function postEdit(
     if (found === undefined) return json(404, { error: 'not-found' }, corsHeaders);
 
     const author = await indexedAuthorOf(context.noteIndex, workspace, clientId, found.note.id);
-    if (author === undefined || author !== caller.author) return json(403, { error: 'not-allowed' }, corsHeaders);
+    // FRU-707: their own note, or the note of another visitor where the site lets a visitor edit it.
+    const whose = actsOn(caller, author, route.client, 'edit', checks.visitorMay);
+    if (whose === undefined) return json(403, { error: 'not-allowed' }, corsHeaders);
     if (!(await takesEdits(store, target, route.policy))) return json(403, { error: 'edits-not-taken' }, corsHeaders);
     if (!EDITABLE_STAGES.has(found.stage)) return json(409, { error: 'not-open', stage: found.stage }, corsHeaders);
 
-    const named = await replyAuthorOf(caller, accounts, workspace, found.note);
+    const named = await replyAuthorOf(caller, accounts, workspace, found.note, whose);
     if (named === undefined) return json(401, { error: 'identity-required' }, corsHeaders);
     // FRU-701: an edit writes a reply, and a visitor's counts with their replies of the minute.
     if (caller.kind === 'visitor' && !(await checkReplyLimit(kv, context.context.clientIp))) {
@@ -254,8 +286,9 @@ export async function postEdit(
     }
 
     // FRU-704: the text of before, on a site that keeps every version. The same text again is no version.
+    // FRU-707: on every site for the note of another visitor: a member reads it, and puts it back.
     const version: NewNoteVersion | undefined =
-      target?.keepNoteVersions === true && text !== found.note.text
+      (target?.keepNoteVersions === true || whose === 'others') && text !== found.note.text
         ? {
             workspace,
             site: clientId,
@@ -401,11 +434,13 @@ export async function postWithdraw(
     if (found === undefined) return json(404, { error: 'not-found' }, corsHeaders);
 
     const author = await indexedAuthorOf(context.noteIndex, workspace, clientId, found.note.id);
-    if (author === undefined || author !== caller.author) return json(403, { error: 'not-allowed' }, corsHeaders);
+    // FRU-707: their own note, or the note of another visitor where the site lets a visitor delete it.
+    const whose = actsOn(caller, author, route.client, 'withdraw', checks.visitorMay);
+    if (whose === undefined) return json(403, { error: 'not-allowed' }, corsHeaders);
     if (!(await takesWithdrawals(store, target))) return json(403, { error: 'withdrawals-not-taken' }, corsHeaders);
     if (!EDITABLE_STAGES.has(found.stage)) return json(409, { error: 'not-open', stage: found.stage }, corsHeaders);
 
-    const named = await replyAuthorOf(caller, accounts, workspace, found.note);
+    const named = await replyAuthorOf(caller, accounts, workspace, found.note, whose);
     if (named === undefined) return json(401, { error: 'identity-required' }, corsHeaders);
     // FRU-702: a withdrawal writes a reply, and a visitor's counts with their replies of the minute.
     if (caller.kind === 'visitor' && !(await checkReplyLimit(kv, context.context.clientIp))) {
@@ -426,9 +461,10 @@ export async function postWithdraw(
       indexed(index, (each) => each.remove(workspace, clientId, found.note.id, null));
     try {
       let answer: Awaited<ReturnType<NonNullable<NoteStore['withdraw']>>> | undefined;
-      // FRU-704: the note as it was, on a site that keeps every version.
+      // FRU-704: the note as it was, on a site that keeps every version. FRU-707: on every site for the
+      // note of another visitor, which a member restores (« Deleted notes »).
       const version: NewNoteVersion | undefined =
-        target?.keepNoteVersions === true
+        target?.keepNoteVersions === true || whose === 'others'
           ? {
               workspace,
               site: clientId,
@@ -631,4 +667,80 @@ export async function postMove(
     if (error instanceof KvError) return json(503, { error: 'limiter-unavailable' }, corsHeaders);
     throw error;
   }
+}
+
+/** What putting back the text of a note came to (FRU-707). */
+export type TextPutBack =
+  | { ok: true; text: string }
+  | { ok: false; error: 'not-found' | 'edits-not-taken' | 'not-open' };
+
+/** Where `putTextBack` writes: the store, the cache of the reads, the index, the versions and the site. */
+export type TextPlaces = {
+  store: NoteStore;
+  kv: Kv;
+  noteIndex: NoteIndex | undefined;
+  versions: NoteVersions | undefined;
+  route: Extract<ClientResolution, { ok: true }>;
+};
+
+/**
+ * Puts a text back on a note of a page (FRU-707): « Put this text back » of the history of a note, in
+ * the console, after a visitor changed the text of the note of another visitor. The route checked who
+ * asks, and their right on the site; this writes it the way of an edit (`store.edit`), with its reply,
+ * by the member who asked:
+ *
+ * - On a site with one place whose store takes an edit (`403 edits-not-taken` elsewhere), while the
+ *   note is open (`409 not-open`: a member opens it again with its status first).
+ * - The text of before is kept as a version by the member, on a site that keeps every version.
+ * - The same text again writes nothing.
+ */
+export async function putTextBack(
+  places: TextPlaces,
+  at: { workspace: string; site: string; page: string; note: string },
+  edit: { text: string; account: string; author: Extract<NewEdit['author'], { kind: 'member' }> },
+): Promise<TextPutBack> {
+  const { store, route } = places;
+  const target = route.client;
+  if ((target?.destinations?.length ?? 0) > 1) return { ok: false, error: 'edits-not-taken' };
+  const found = await findNote(
+    store,
+    { url: at.page, clientId: at.site, id: at.note, by: 'note' },
+    target,
+    route.policy,
+  );
+  if (found === undefined) return { ok: false, error: 'not-found' };
+  if (!(await takesEdits(store, target, route.policy))) return { ok: false, error: 'edits-not-taken' };
+  if (!EDITABLE_STAGES.has(found.stage)) return { ok: false, error: 'not-open' };
+  if (edit.text === found.note.text) return { ok: true, text: found.note.text };
+
+  const version: NewNoteVersion | undefined =
+    target?.keepNoteVersions === true
+      ? {
+          workspace: at.workspace,
+          site: at.site,
+          note: found.note.id,
+          kind: 'edit',
+          text: found.note.text,
+          author: { kind: 'member', account: edit.account },
+          at: Date.now(),
+        }
+      : undefined;
+  const answer = await withVersion(
+    places.versions,
+    version,
+    async () =>
+      store.edit?.(
+        { issue: found.id, clientId: at.site },
+        { text: edit.text, author: edit.author, note: found.note, identifier: found.identifier },
+        target,
+        route.policy,
+      ),
+    (edited) => edited !== undefined && edited !== 'not-open',
+  );
+  if (answer === undefined) return { ok: false, error: 'not-found' };
+  if (answer === 'not-open') return { ok: false, error: 'not-open' };
+  await invalidatePages(places.kv, [at.page]);
+  await indexed(places.noteIndex, (index) => index.reword(at.workspace, at.site, found.note.id, answer.note.text));
+
+  return { ok: true, text: answer.note.text };
 }

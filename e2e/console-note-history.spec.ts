@@ -22,6 +22,9 @@ const NOTE = noteFixture({
 async function worker(page: Page, locale: 'en' | 'fr' = 'en'): Promise<void> {
   let restores = 0;
   let restored = false;
+  // FRU-707: what a member put back on the note n4.
+  let textBack = false;
+  let statusBack = false;
   const row = (id: string, excerpt: string) => ({
     id,
     excerpt,
@@ -53,9 +56,14 @@ async function worker(page: Page, locale: 'en' | 'fr' = 'en'): Promise<void> {
       if (pathname === '/console/workspaces/w1/notes') {
         return route.fulfill({
           json: {
-            notes: [row('n1', NOTE.text), row('n2', 'The logo is blurry.'), row('n3', 'The menu hides the cart.')],
-            total: 3,
-            counts: { all: 3 },
+            notes: [
+              row('n1', NOTE.text),
+              row('n2', 'The logo is blurry.'),
+              row('n3', 'The menu hides the cart.'),
+              row('n4', 'The cart is empty.'),
+            ],
+            total: 4,
+            counts: { all: 4 },
           },
         });
       }
@@ -90,6 +98,40 @@ async function worker(page: Page, locale: 'en' | 'fr' = 'en'): Promise<void> {
             ...(restored ? {} : { deleted: { at: '2026-11-25T10:00:00.000Z', until: '2026-12-25T10:00:00.000Z' } }),
           },
         });
+      }
+      // FRU-707: a note another visitor edited, then closed; a member puts the text and the status back.
+      if (pathname === '/console/workspaces/w1/notes/n4') {
+        const json = read(textBack ? 'The cart is empty on a phone.' : 'The cart is fine.', [
+          {
+            id: 'ver_3',
+            kind: 'edit',
+            text: 'The cart is empty on a phone.',
+            author: { kind: 'anonymous' },
+            at: '2026-11-30T10:05:00.000Z',
+          },
+          {
+            id: 'ver_4',
+            kind: 'status',
+            text: 'The cart is fine.',
+            status: 'own:progress',
+            author: { kind: 'anonymous' },
+            at: '2026-11-30T10:06:00.000Z',
+          },
+        ]);
+
+        return route.fulfill({ json: { ...json, note: { ...json.note, stage: statusBack ? 'progress' : 'closed' } } });
+      }
+      if (pathname === '/console/workspaces/w1/notes/n4/versions/ver_3/restore') {
+        // Closed: the worker refuses the text until the status is back.
+        if (!statusBack) return route.fulfill({ status: 409, json: { error: 'not-open' } });
+        textBack = true;
+
+        return route.fulfill({ json: { text: 'The cart is empty on a phone.' } });
+      }
+      if (pathname === '/console/workspaces/w1/notes/n4/versions/ver_4/restore') {
+        statusBack = true;
+
+        return route.fulfill({ json: { status: 'own:progress', stage: 'progress' } });
       }
       if (pathname === '/console/workspaces/w1/notes/n3/restore') {
         restores += 1;
@@ -149,13 +191,35 @@ test('the panel of a note its visitor deleted says until when it is kept, and re
   const panel = page.getByRole('dialog', { name: /The menu hides the cart/ });
   const deleted = panel.locator('[data-task-deleted]');
 
-  await expect(deleted).toContainText('Its visitor deleted this note');
+  await expect(deleted).toContainText('A visitor deleted this note');
   await expect(deleted).toContainText('Fruitback erases it for good on 25 Dec');
   // A refusal says why, and the note stays as it is.
   await deleted.getByRole('button', { name: 'Restore' }).click();
   await expect(deleted).toContainText('The note was not restored. Try again in a moment.');
   await deleted.getByRole('button', { name: 'Restore' }).click();
   await expect(panel.locator('[data-task-deleted]')).toHaveCount(0);
+  const results = await new AxeBuilder({ page }).include('[data-task-panel]').analyze();
+  expect(results.violations.map((each) => each.id)).toEqual([]);
+});
+
+test('a member puts back the status and the text a visitor changed, from the history (FRU-707)', async ({ page }) => {
+  await worker(page);
+  await page.goto(`${CONSOLE}/w/w1/notes?task=n4`);
+  const panel = page.getByRole('dialog', { name: /The cart is fine/ });
+  const versions = panel.locator('[data-task-history] [data-task-version]');
+
+  await expect(versions).toHaveCount(2);
+  await expect(versions.nth(0)).toContainText('Visitor edited the note');
+  await expect(versions.nth(1)).toContainText('Visitor changed the status');
+  // The status of before, by its name.
+  await expect(versions.nth(1)).toContainText('In progress');
+  // The note is closed: the text is refused, and the history says why.
+  await versions.nth(0).getByRole('button', { name: 'Put this text back' }).click();
+  await expect(versions.nth(0)).toContainText('This note is done or closed: open it again with its status first.');
+
+  await versions.nth(1).getByRole('button', { name: 'Put this status back' }).click();
+  await versions.nth(0).getByRole('button', { name: 'Put this text back' }).click();
+  await expect(page.getByRole('dialog', { name: /The cart is empty on a phone/ })).toBeVisible();
   const results = await new AxeBuilder({ page }).include('[data-task-panel]').analyze();
   expect(results.violations.map((each) => each.id)).toEqual([]);
 });
