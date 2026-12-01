@@ -34,6 +34,7 @@ import {
   NoDestination,
   PlaceUnavailable,
   StoreError,
+  captureDefault,
   takesAttachments,
   takesChecks,
   EDITABLE_STAGES,
@@ -244,9 +245,7 @@ export async function getFeedback(
               places.map(async (place) => ({
                 id: place.id,
                 ...(place.label === undefined ? {} : { label: place.label }),
-                ...(attaches
-                  ? { canAttach: await takesAttachments(store, placedAt(route.client as ClientConfig, place)) }
-                  : {}),
+                ...(attaches ? await filesOf(store, placedAt(route.client as ClientConfig, place)) : {}),
               })),
             ),
           }
@@ -273,7 +272,8 @@ export async function getFeedback(
         ...((await writesHere(request, route.policy)) ? {} : { canWrite: false }),
         // FRU-331: `false` says that the notes of this site stay in Fruitback, or go to a tracker that
         // takes no file: the widget offers no file and says why. Absent: this reader sends none.
-        ...(attaches ? { canAttach: await takesAttachments(store, route.client) } : {}),
+        // FRU-750: and `capture`, the capture the composer joins by default for the first place.
+        ...(attaches ? await filesOf(store, route.client) : {}),
         ...batchOffer(config),
       },
       // No browser cache, deliberately. The read cache above is what protects the Linear
@@ -691,6 +691,21 @@ export async function postFeedback(
     }
     throw error;
   }
+}
+
+/**
+ * What a note of this client takes of files, for a reader who may send some (FRU-331): `canAttach`,
+ * and FRU-750 `capture`, the capture the composer of the extension joins by default, when the
+ * connector of the place sets one. Absent: the composer of before, which joins the element. A widget
+ * of before ignores the field.
+ */
+async function filesOf(
+  store: NoteStore,
+  client: ClientConfig | undefined,
+): Promise<{ canAttach: boolean; capture?: { join: boolean; area: 'element' | 'window' } }> {
+  const capture = await captureDefault(store, client);
+
+  return { canAttach: await takesAttachments(store, client), ...(capture === undefined ? {} : { capture }) };
 }
 
 /**

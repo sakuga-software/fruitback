@@ -54,6 +54,12 @@ export class NoDestination extends StoreError {}
 export type CreatedIssue = { id: string; identifier: string; url?: string };
 
 /**
+ * FRU-750: the capture by default of a place, as `connectors.settings.capture` keeps it: joined or
+ * not, and of the element or of the visible window.
+ */
+export type CaptureDefault = { join: boolean; area: 'element' | 'window' };
+
+/**
  * What became of the files of a note (FRU-331), by their ids in transit, for a store that takes them.
  *
  * - `sent`: the tracker has the file. The worker removes it from the transit.
@@ -139,6 +145,14 @@ export type NoteStore = {
   readonly attachments?: true;
   /** Whether the store of this client takes files, for a store that routes by client. */
   attachmentsFor?(client: ClientConfig | undefined): Promise<boolean>;
+  /**
+   * FRU-750: the capture the composer of the extension joins by default to a note for this store,
+   * as its connector sets it (« Join a capture by default »). Absent: the composer of before, which
+   * joins the element. Only a store that takes files says it.
+   */
+  readonly capture?: CaptureDefault;
+  /** The capture by default of the store of this client, for a store that routes by client. */
+  captureFor?(client: ClientConfig | undefined): Promise<CaptureDefault | undefined>;
   /**
    * Plant several notes as one batch (FRU-124): a tracker groups them under one parent, and each
    * note is still its own issue, with its own state. One answer for each note, in order.
@@ -389,6 +403,19 @@ export async function findNote(
 /** Whether a store takes the files of a note for this client (FRU-331). */
 export async function takesAttachments(store: NoteStore, client: ClientConfig | undefined): Promise<boolean> {
   return store.attachmentsFor === undefined ? store.attachments === true : store.attachmentsFor(client);
+}
+
+/**
+ * FRU-750: what the composer joins by default to a note of this client: `undefined` when the store
+ * sets nothing, or takes no file (a capture would not be sent).
+ */
+export async function captureDefault(
+  store: NoteStore,
+  client: ClientConfig | undefined,
+): Promise<CaptureDefault | undefined> {
+  if (!(await takesAttachments(store, client))) return undefined;
+
+  return store.captureFor === undefined ? store.capture : store.captureFor(client);
 }
 
 /** Whether a store takes a reply for this client. */

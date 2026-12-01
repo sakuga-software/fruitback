@@ -9,6 +9,8 @@
  */
 
 import { type Appearance, forgetAppearance } from './appearance.ts';
+import { type Consent, followConsent, oneAtATime } from './consent.ts';
+import { followAccount } from './funnel.ts';
 import { locale } from './i18n.ts';
 import type { PluginKind } from './trackers/plugin.ts';
 import { WORKSPACE_SUSPENDED_ERROR } from './problems.ts';
@@ -18,7 +20,15 @@ import { API, UNREACHABLE, reach } from './transport.ts';
 export { API, UNREACHABLE, onReachability } from './transport.ts';
 
 /** `appearance`: the look of the console the person chose (FRU-716), read by `readAppearance`. */
-export type Account = { id: string; email: string; name?: string; locale?: string; appearance?: unknown };
+export type Account = {
+  id: string;
+  email: string;
+  name?: string;
+  locale?: string;
+  appearance?: unknown;
+  /** The answer of the person to the banner of the funnel of the Cloud (FRU-755), when they gave one. */
+  analyticsConsent?: 'granted' | 'denied';
+};
 export type Role = 'owner' | 'admin' | 'member' | 'guest';
 /**
  * A workspace of the person, as `/console/me` lists it. A suspended one says since when (FRU-282),
@@ -721,6 +731,11 @@ async function ask<T>(
       tabAccount = id;
       endSeen = false;
       lastMe = result.data as Me;
+      // FRU-758: the answer of this browser fills an account that holds none (`followConsent`); an answer
+      // the account holds may be newer, and stays.
+      followConsent(lastMe.account, saveConsent);
+      // FRU-756: PostHog learns who the browser is once signed in, after « Accept » only.
+      followAccount(id);
     }
   }
 
@@ -730,6 +745,20 @@ async function ask<T>(
 /** Keeps the look of the console with the account (FRU-716), `null` for the default. `false` when it did not take it. */
 export function saveAppearance(appearance: Appearance | null): Promise<boolean> {
   return call('POST', '/console/me/appearance', { appearance }).then((answer) => answer.ok);
+}
+
+/**
+ * Keeps the answer of the person to the banner of the funnel with their account (FRU-755, FRU-758),
+ * so that the worker knows it. `false` when it did not take it: the cookie of this browser keeps it,
+ * and the next `/console/me` sends it again.
+ */
+export const saveConsent: (consent: Consent) => Promise<boolean> = oneAtATime((consent: Consent) =>
+  call('POST', '/console/me/analytics-consent', { consent }, { quiet: true }).then((answer) => answer.ok),
+);
+
+/** Whether a person is signed in in this tab: a `/console/me` answered, and no `401` since. */
+export function signedIn(): boolean {
+  return lastMe !== undefined && left === undefined;
 }
 
 /** Tells the account the language its person chose (FRU-119). `false` when it did not take it. */
