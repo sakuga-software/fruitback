@@ -98,6 +98,7 @@ import { freeSlugFor, readWorkspaceSlug } from './workspace-slug.ts';
 import { handleLogo } from './workspace-logo.ts';
 import { handleAgentKeys } from './agent-keys.ts';
 import { handleAgentTrigger } from './agent-triggers.ts';
+import { shownName } from './person-name.ts';
 
 /**
  * What the console reads and writes (FRU-99): the account, its workspaces, their sites, and the code
@@ -1029,7 +1030,7 @@ export async function handleConsoleApi(
 
       return membership === undefined
         ? undefined
-        : { kind: 'member', name: account.name ?? account.email, workspace: membership.workspace.name };
+        : { kind: 'member', name: shownName(account.name) ?? account.email, workspace: membership.workspace.name };
     },
     ...(context.done === undefined ? {} : { done: context.done }),
     accounts: context.accounts,

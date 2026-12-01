@@ -34,6 +34,7 @@ import { OWN_SOURCE, isBuiltIn, readSiteStatus } from './site-statuses.ts';
 import { visitorAuthor } from './visitor-key.ts';
 import { DEFAULT_NOTE_STAGE, type NoteComment, type NoteStage } from '@fruitback/shared';
 import type { ClientConfig, ClientPolicy } from './clients.ts';
+import { shownName } from './person-name.ts';
 
 /**
  * The routes that write under a note (FRU-363), out of `app.ts` so that a review reads them in one
@@ -320,7 +321,11 @@ export async function postCheck(
           { issue: found.id, clientId, identifier: found.identifier },
           {
             verdict: verdict as CheckVerdict,
-            author: { kind: 'member', name: person.name ?? person.email, workspace: membership.workspace.name },
+            author: {
+              kind: 'member',
+              name: shownName(person.name) ?? person.email,
+              workspace: membership.workspace.name,
+            },
             ...typed,
           },
           target,

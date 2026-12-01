@@ -149,6 +149,21 @@ describe('a note moved by the person who left it (FRU-605)', () => {
     assert.deepEqual(read.note.anchor, ANCHOR);
   });
 
+  it('names a member with a blank name by their address, never « Visitor » (FRU-776)', async () => {
+    const { world, store, site, tokens, note } = await aNote();
+    await rowsOf(world.database, `UPDATE "user" SET name = '   ' WHERE email = 'bob@acme.dev'`);
+
+    const moved = await move(world, site, note, tokens.bob, store);
+
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    assert.match(moved.body.comment.body, /^\*\*bob@acme\.dev\*\* via Fruitback · member of Acme\nMoved the note\n/u);
+    const kept = await rowsOf(world.database, 'SELECT body FROM note_comments');
+    assert.deepEqual(
+      kept.map((row) => String(row.body)),
+      [moved.body.comment.body],
+    );
+  });
+
   it('takes a note the team took, and refuses a note done or closed with `409 not-open`', async () => {
     const { world, store, site, tokens, note } = await aNote();
     assert.equal((await moveTo(world, site, note, PROGRESS, tokens.alice, store)).status, 200);

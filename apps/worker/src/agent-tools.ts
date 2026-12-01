@@ -32,6 +32,7 @@ import type { ListedNote, NoteIndex } from './notes-index.ts';
 import { withoutTrackerStatus } from './site-statuses.ts';
 import { type NoteStore, StoreError, findNote, takesChecks, takesReplies, takesStatuses } from './store.ts';
 import { TASK_PRIORITIES, type TaskChange, type TaskFields, readNewTask, readTaskChange } from './task-fields.ts';
+import { shownName } from './person-name.ts';
 
 /**
  * The read tools of `/mcp` (FRU-463): the notes of the sites of an agent key, with their whole
@@ -1147,7 +1148,7 @@ function taskChoices(context: AgentToolsContext): Promise<ToolAnswer> {
       ? (await context.accounts.membersOf(workspace, { limit: MAX_TASK_MEMBERS, offset: 0 })).members
           .filter((member) => member.role !== 'guest')
           // As the menu of the console names them: a member who gave no name is named by their address.
-          .map((member) => ({ id: member.user.id, name: member.user.name || member.user.email }))
+          .map((member) => ({ id: member.user.id, name: shownName(member.user.name) ?? member.user.email }))
       : [];
 
     return { ok: true, content: { labels, members } };

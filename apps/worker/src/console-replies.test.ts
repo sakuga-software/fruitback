@@ -145,6 +145,25 @@ describe('a reply from the panel of a note in the console (FRU-712)', () => {
     );
   });
 
+  it('names a member with a blank name by their address, in the tracker and in the store of the worker (FRU-776)', async () => {
+    for (const kept of [false, true]) {
+      const { world, bob, reply, replies } = await acme({ kept });
+      await rowsOf(world.database, `UPDATE "user" SET name = '   ' WHERE id = '${bob.id}'`);
+
+      const written = await reply(bob.token, { body: 'Seen, on it.' });
+
+      assert.equal(written.status, 201, `kept ${kept}: ${JSON.stringify(written.body)}`);
+      const line = '**bob@acme.dev** via Fruitback · member of Acme\n\n> Seen, on it.';
+      assert.equal(written.body.comment.body, line, `kept ${kept}`);
+      assert.deepEqual(
+        (await replies()).map((each) => each.body),
+        [line],
+        `kept ${kept}`,
+      );
+      resetMemoryLinear();
+    }
+  });
+
   it('takes the reply of a guest on a site shared with them, and answers 404 on any other site', async () => {
     const { world, workspace, shop, reply, replies } = await acme();
     const gina = await signInTo(world, 'gina@acme.dev');
