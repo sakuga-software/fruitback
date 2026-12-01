@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { consentCookie, readConsent } from './consent.ts';
+import { funnelIdCookie } from './funnel.ts';
 
 /**
  * The landing writes the cookie of the answer with its own script (`docs/assets/consent.js`), and the
@@ -12,6 +13,7 @@ import { consentCookie, readConsent } from './consent.ts';
 type Landing = {
   read: (cookies: string) => unknown;
   line: (consent: string, now: Date, place: { hostname: string; protocol: string }) => string;
+  idLine: (id: string | undefined, place: { hostname: string; protocol: string }) => string;
 };
 
 function landing(): Landing {
@@ -37,6 +39,19 @@ describe('the cookie of the landing and of the console (FRU-758)', () => {
       ]) {
         const now = new Date('2026-11-30T23:59:59.000Z');
         assert.equal(line(consent, now, place), consentCookie(consent, now, place), `${consent} on ${place.hostname}`);
+      }
+    }
+  });
+
+  it('writes and erases the id of the funnel the same way on both (FRU-756)', () => {
+    const { idLine } = landing();
+    for (const id of ['0b6f8c1e-2d3a-4b5c-8d9e-0f1a2b3c4d5e', undefined]) {
+      for (const place of [
+        { hostname: 'fruitback.com', protocol: 'https:' },
+        { hostname: 'app.fruitback.com', protocol: 'https:' },
+        { hostname: 'localhost', protocol: 'http:' },
+      ]) {
+        assert.equal(idLine(id, place), funnelIdCookie(id, place), `${id ?? 'erased'} on ${place.hostname}`);
       }
     }
   });

@@ -2167,6 +2167,16 @@ the rules; `docs/privacy.md` says what is sent.
   and no request goes to PostHog`. A page of another site can neither read it nor write it; a page
   of `.fruitback.com` can, and the answer is a preference, not a right. The landing and the console
   write it in one format (`consent-landing.test.ts`).
+- The steps of the browser (`funnel.ts`) leave after « Accept » only, and a refusal erases their id:
+  test:`sends nothing and writes no cookie before an answer, and sends setup_opened after « Accept »`,
+  test:`sends nothing after « Refuse », even when the setup opens again`, and
+  test:`sends nothing and writes no id before an answer, nor after « Refuse »`. No code of PostHog
+  runs in the browser. The policy of the console of the Cloud adds the host of PostHog to
+  `connect-src` and nothing else, and a self-hosted console names none, whatever is set:
+  test:`lets the console of the Cloud call its worker and the EU host of PostHog, and nothing more`,
+  test:`names no host of PostHog on a self-hosted console, whatever is set`. A value of
+  `FRUITBACK_POSTHOG_HOST` that would add a source is refused when the container starts
+  (test:`refuses a host of PostHog that would add another source to the policy`).
 
 ### The other addresses of an account (FRU-450)
 

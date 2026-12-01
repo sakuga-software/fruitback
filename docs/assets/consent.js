@@ -40,7 +40,27 @@
     ].join('; ');
   };
 
-  window.fruitbackConsent = { read, line };
+  /**
+   * The id of the funnel (FRU-756), the cookie `apps/console/app/funnel.ts` writes: made at « Accept »,
+   * erased at « Refuse », and nothing else. The landing sends no step: the setup sends the first.
+   */
+  const ID = 'fruitback_funnel_id';
+  const idLine = (id, place) => {
+    const host = place.hostname;
+    const shared = host === 'fruitback.com' || host.endsWith('.fruitback.com');
+
+    return [
+      `${ID}=${id === undefined ? '' : id}`,
+      `Max-Age=${id === undefined ? 0 : DAYS * 86400}`,
+      'Path=/',
+      'SameSite=Lax',
+      ...(shared ? ['Domain=.fruitback.com'] : []),
+      ...(place.protocol === 'https:' ? ['Secure'] : []),
+    ].join('; ');
+  };
+  const hasId = (cookies) => cookies.split(';').some((part) => part.trim().startsWith(`${ID}=`));
+
+  window.fruitbackConsent = { read, line, idLine };
   if (typeof document.createElement !== 'function') return;
 
   let asked;
@@ -64,8 +84,10 @@
   };
   const choose = (consent) => {
     document.cookie = line(consent, new Date(), window.location);
+    if (consent === 'granted' && !hasId(document.cookie))
+      document.cookie = idLine(crypto.randomUUID(), window.location);
+    if (consent === 'denied' && hasId(document.cookie)) document.cookie = idLine(undefined, window.location);
     close();
-    // FRU-756 listens here to load PostHog after « Accept », and to stop it after « Refuse ».
     document.dispatchEvent(new CustomEvent('fruitback:consent', { detail: { consent } }));
   };
   const choice = (label, consent) => {
