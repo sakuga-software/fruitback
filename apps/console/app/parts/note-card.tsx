@@ -12,6 +12,7 @@ import { NoteStatus, Place, excerptOf } from './note-parts';
 import { TaskMarks } from './task-marks';
 import { NoteText, useTaskMenu } from './task-menu';
 import { SelectTask, useSelectRow } from './task-selection';
+import { shownName } from '../person-name';
 
 /**
  * A note on the board (FRU-436): what a row of the table says, one under the other.
@@ -46,7 +47,7 @@ export function NoteCard({
   const opened = note.note ?? note.ref;
   const show = opened === undefined ? note.page.url : `${note.page.url}#fruitback-note=${encodeURIComponent(opened)}`;
   const visitor = note.author.kind === 'verified' || note.author.kind === 'anonymous';
-  const who = visitor ? t('Visitor') : (note.author.name ?? t('Somebody of the workspace'));
+  const who = visitor ? t('Visitor') : (shownName(note.author.name) ?? t('Somebody of the workspace'));
   // When `NoteStatus` draws a select. Any other status is only words, and the column says them.
   const settable = note.canSetStatus === true && note.status !== undefined && statuses !== undefined;
 
