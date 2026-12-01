@@ -226,6 +226,8 @@ test('a level fills the table, a cell changed says « Custom », and « Save » 
       writers: 'anyone',
       visitorEdit: 'while-open',
       visitorDelete: 'never',
+      // FRU-707: every right on the notes of others closed, as the table shows them.
+      visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
       notifyDone: false,
       // A worker of before FRU-704 sends no limit: « No limit », what it did, sent back as it is.
       visitorNotesPerHour: 0,
@@ -274,6 +276,7 @@ test('« Read only » and « Closed » store « Never » for what a visitor does
     writers: 'members',
     visitorEdit: 'never',
     visitorDelete: 'never',
+    visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
   });
 
   await levels(page).getByText('Closed', { exact: true }).click();
@@ -286,6 +289,7 @@ test('« Read only » and « Closed » store « Never » for what a visitor does
     writers: 'members',
     visitorEdit: 'never',
     visitorDelete: 'never',
+    visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
   });
 });
 
@@ -371,6 +375,78 @@ test('« Hold new visitor notes » is sent where anybody writes, and said « n/a
   await page.getByRole('button', { name: 'Save the access of acme.dev' }).click();
   await expect(page.getByRole('status')).toHaveText('Saved. The script on the site stays the same.');
   expect(worker.posted.at(-1)).not.toHaveProperty('holdVisitorNotes');
+});
+
+test('« Collaborate » waits for « Hold new visitor notes », opens « On notes of others », and « Save » sends it (FRU-707)', async ({
+  page,
+}) => {
+  const worker = await workerWith(page);
+  await page.goto(`${CONSOLE}/w/w1/sites/s2/access`);
+  const collaborate = levels(page).getByRole('radio', { name: 'Collaborate' });
+  // The notes of visitors are not held: the level waits, and says why.
+  await expect(collaborate).toBeDisabled();
+  await expect(card(page, 'Public access')).toContainText('Turn on « Hold new visitor notes » first, in Safeguards.');
+  await expect(rights(page)).toContainText(
+    'Visitors act on the notes of others only when « Hold new visitor notes » is on: a member approves each note first.',
+  );
+  await expect(
+    rights(page).getByRole('button', { name: /(text of|Delete|status of) the notes of others/ }),
+  ).toHaveCount(0);
+
+  const safeguards = card(page, 'Safeguards');
+  await safeguards.getByText('Hold new visitor notes', { exact: true }).click();
+  await expect(collaborate).toBeEnabled();
+  await levels(page).getByText('Collaborate', { exact: true }).click();
+  await expect(collaborate).toBeChecked();
+  await expect(rights(page)).toContainText('Collaborate');
+  expect(await rows(page)).toEqual([
+    ['See notes', 'All notes', 'All notes'],
+    ['Leave a note', 'Allowed', 'n/a'],
+    ['Reply', 'Allowed', 'Allowed'],
+    ['Edit the text', 'While open', 'While open'],
+    ['Delete', 'While open', 'While open'],
+    ['Change the status', 'Never', 'While open'],
+    ['See the tracker and assignee', 'All notes', 'All notes'],
+  ]);
+  await expect(rights(page)).toContainText(
+    'Never on a note of a member. The history of the note keeps what a visitor changed, and a member puts it back.',
+  );
+  const preview = card(page, 'What a visitor sees');
+  await expect(preview.locator('[data-preview-action$="-others"]')).toHaveCount(3);
+
+  // One right of others closed: « Custom ».
+  await rights(page)
+    .getByRole('button', { name: /Change the status of the notes of others/ })
+    .click();
+  await page
+    .getByRole('listbox', { name: 'Change the status of the notes of others' })
+    .getByRole('option', { name: 'Never' })
+    .click();
+  await expect(rights(page)).toContainText('Custom');
+  await expect(preview.locator('[data-preview-action$="-others"]')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Save the access of acme.dev' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved. The script on the site stays the same.');
+  expect(worker.posted.at(-1)).toMatchObject({
+    holdVisitorNotes: true,
+    visitorOthers: { edit: 'while-open', delete: 'while-open', status: 'never' },
+  });
+
+  // « Hold new visitor notes » off: every right on the notes of others closes with it.
+  await safeguards.getByText('Hold new visitor notes', { exact: true }).click();
+  await expect(collaborate).toBeDisabled();
+  await expect(levels(page).getByRole('radio', { name: 'Contribute' })).toBeChecked();
+  expect((await rows(page)).slice(3, 6)).toEqual([
+    ['Edit the text', 'While open', 'Never'],
+    ['Delete', 'While open', 'Never'],
+    ['Change the status', 'Never', 'Never'],
+  ]);
+  await page.getByRole('button', { name: 'Save the access of acme.dev' }).click();
+  await expect(page.getByRole('status')).toHaveText('Saved. The script on the site stays the same.');
+  expect(worker.posted.at(-1)).toMatchObject({
+    holdVisitorNotes: false,
+    visitorOthers: { edit: 'never', delete: 'never', status: 'never' },
+  });
+  await expectNoViolation(page, 'the tab « Access » at « Collaborate »');
 });
 
 test('« Keep every version » is on for a new site, sent where anybody writes, and said « n/a » where only members do (FRU-704)', async ({

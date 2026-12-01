@@ -1258,6 +1258,49 @@ reads `visitorEdit`: with `never`, it answers `403 not-allowed` and the read off
 The deletion of a visitor, below, reads `visitorDelete` the same way
 (test:`refuses a visitor where the tab « Access » says « Never », offers no deletion, and follows it back (FRU-703)`).
 
+The level « Collaborate » lets a visitor act on the open note of another visitor:
+`visitorOthers` of the site, three rights (`edit`, `delete`, `status`), each `never` or `while-open`,
+each on its own, every one `never` on a new site and on every site of before (`0068`)
+(test:`opens nothing on a new site, and on a site that holds the notes of its visitors, each right on its own`).
+Each holds under these conditions, which the worker checks, never the widget alone:
+
+- Only where the site holds the notes of its visitors (« Hold new visitor notes »): a member
+  approved each note before it showed on the page. The console refuses a right without it, and
+  refuses to turn it off while a right is open, with nothing changed: `400 collaborate-needs-hold`
+  (test:`refuses a right on the notes of others on a site that does not hold the notes of its visitors`).
+  The routes are given the rights only where it is on, and `visitorMay` reads it again: a row that
+  holds a right without it opens nothing
+  (test:`offers nothing once the site no longer holds the notes of its visitors, whatever its rights say`).
+- Never on a note of a member, nor on a note whose author the index does not know: only a note
+  whose author is `visitor:<digest>`, and not the caller's
+  (test:`refuses a note of a member, a note done or closed, and a site that does not let a visitor edit it`,
+  test:`offers the open note of another visitor, never a note of a member, nor their own beyond their rights`).
+  `visitor-collaborate.test.ts` takes the check of the author out of a copy of the route and of the
+  read, and the case that holds it fails. A visitor never changes the status of a note of their own
+  (test:`refuses their own note, a note of a member, no key, and names nobody on a site that does not let a visitor do it`).
+- Never on a note done or closed, read in the store; for a status, again under the lock of the
+  write. A note a visitor closed is the team's from then on
+  (test:`closes it, and then it is the team’s: no visitor moves it again`).
+- Undone by a member. Each action writes a version of the note on every site, whatever « Keep every
+  version » says, by « a visitor » and nothing more (no key, no digest, no address): the text of
+  before an edit, the text then for a deletion, the status of before for a status. A member who sees
+  the tracker puts the text or the status back from the history of the note
+  (`POST …/notes/<note>/versions/<version>/restore`), and restores a deleted note, which is closed and
+  kept, never erased by the visitor
+  (test:`lets a member put the text of before back from the history`,
+  test:`moves it, keeps the status of before, and a member puts it back from the history`,
+  test:`lets any member who sees the tracker put back a status a visitor changed, and no guest`,
+  test:`takes it off the page, closed and kept, and a member restores it`).
+  The reply of an edit or of a deletion names « a visitor », never the name the note was sent with.
+- A visitor's status sends no e-mail of a note done and calls no trigger of the site: a visitor does
+  not speak for the team. Each action counts with the replies of the minute of the visitor.
+
+The condition that matters: the key of a browser is still no proof of who somebody is, and a
+browser gets one by sending a note, which anybody on the page may do. On a site at « Collaborate »,
+anybody on its public page may change, close or delete the open notes of its visitors, until a
+member undoes it. That is what the level says, for a public test or a team with no accounts; the
+hold, the history and the restore are what keeps it in hand.
+
 With `FRUITBACK_DATABASE_URL` the same accounts are in a PostgreSQL database, in place
 of that file, and the worker refuses to start with both. The database holds what the file holds:
 addresses, names, the id each provider gives a person,

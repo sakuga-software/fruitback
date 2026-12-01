@@ -40,7 +40,7 @@ import { handleConsole } from './console-routes.ts';
 import { handlePairing, handleSessionRoutes } from './session-routes.ts';
 import { CHECK_PATH, REPLY_PATH, STATUS_PATH, postCheck, postReply, postStatus, writeReply } from './reply-routes.ts';
 import { REPLY_LENGTH } from './reply-text.ts';
-import { EDIT_PATH, PLACE_PATH, WITHDRAW_PATH, postEdit, postMove, postWithdraw } from './edit-routes.ts';
+import { EDIT_PATH, PLACE_PATH, WITHDRAW_PATH, postEdit, postMove, postWithdraw, putTextBack } from './edit-routes.ts';
 import { getFeedback, postFeedback, readPage, sendHeldNote } from './feedback-routes.ts';
 import { MCP_PATH, handleMcp } from './mcp.ts';
 import { KEY_PREFIX, resolveAgentKey, resolveRunKey } from './agent-keys.ts';
@@ -51,7 +51,7 @@ import type { SessionIdentity } from './session.ts';
 import { type RequestContext, type Served, type Verified, withSites } from './request-context.ts';
 import { placedAt, routingFailure, targetsOf } from './note-helpers.ts';
 import { NO_PAGE } from './note-rows.ts';
-import { signedVisitorDigestOf, visitorAuthor, visitorDigestOf, visitorMay } from './visitor-key.ts';
+import { isVisitorAuthor, signedVisitorDigestOf, visitorAuthor, visitorDigestOf, visitorMay } from './visitor-key.ts';
 import { open } from './secrets.ts';
 import type { VisitorAddresses } from './visitor-addresses.ts';
 import {
@@ -254,6 +254,10 @@ async function isNoIdentity(token: string, policy: ClientPolicy): Promise<boolea
  * Empty for anybody else, and for a worker with no index. An index that does not answer costs
  * `mine`, never the read. A visitor's notes count while they are open only: a note done asks its
  * author for a verdict, which takes a session.
+ *
+ * FRU-707: `others`, for a reader the worker knows as a visitor, the open notes of **other visitors**
+ * (`visitor:` in the index, never a member, never a note whose author is not known), where the read may
+ * offer « On notes of others ». Never who left them: a set of ids, for this reader only.
  */
 async function notesOfReader(
   request: Request,
@@ -264,7 +268,7 @@ async function notesOfReader(
   issues: readonly NoteIssue[],
   noteIndex: NoteIndex | undefined,
   addresses?: VisitorAddresses,
-): Promise<{ notes: Set<string>; by?: 'account' | Visitor['by']; unconfirmed?: true }> {
+): Promise<{ notes: Set<string>; others?: Set<string>; by?: 'account' | Visitor['by']; unconfirmed?: true }> {
   if (noteIndex === undefined || workspace === undefined || site === undefined || issues.length === 0) {
     return { notes: new Set() };
   }
@@ -282,10 +286,17 @@ async function notesOfReader(
     const open = new Set(issues.flatMap((issue) => (EDITABLE_STAGES.has(issue.stage) ? [issue.note.id] : [])));
     const counts = (note: string) => reader.by === 'account' || open.has(note);
 
+    // FRU-707: the open notes of other visitors, for a visitor only.
+    const theirs = (note: string, author: string) =>
+      reader.by !== 'account' && author !== reader.author && isVisitorAuthor(author) && open.has(note);
+
     return {
       notes: new Set(
         [...authors].flatMap(([note, author]) => (author === reader.author && counts(note) ? [note] : [])),
       ),
+      ...(reader.by === 'account'
+        ? {}
+        : { others: new Set([...authors].flatMap(([note, author]) => (theirs(note, author) ? [note] : []))) }),
       by: reader.by,
       ...(reader.unconfirmed === true ? { unconfirmed: true as const } : {}),
     };
@@ -613,6 +624,20 @@ async function routed(
           reply,
         );
       },
+      // FRU-707: « Put this text back » of the history of a note: the way of an edit, to the place of
+      // the site that holds the note. The route checked who asks, and their right on the site, before.
+      putTextBack: async (workspace, site, note, edit) => {
+        const page = await noteIndex?.pageOfNote(workspace, site, note);
+        if (page === undefined || page === NO_PAGE) return { ok: false, error: 'not-found' };
+        const route = await routeFor(new Request(request.url), served, site);
+        if (!route.ok) return { ok: false, error: 'not-found' };
+
+        return putTextBack(
+          { store: watchedStore(storeOfRequest(), accounts), kv, noteIndex, versions: noteVersions, route },
+          { workspace, site, page, note },
+          edit,
+        );
+      },
       // FRU-704: a note of a visitor that a member approved goes to its place, as at once. Its site is
       // read again, with no `Origin`, as for `readNote`: the console checked the rights before.
       sendHeld: async (held) =>
@@ -870,7 +895,7 @@ async function routed(
       watchedStore(store, accounts),
       kv,
       cors.headers,
-      { accounts, noteIndex, context },
+      { accounts, noteIndex, versions: noteVersions, context },
       checks,
     );
   }

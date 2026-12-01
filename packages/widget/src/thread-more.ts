@@ -10,12 +10,17 @@ import type { Translator } from './messages.ts';
  * Only the author sees it, and only while the note is open: `new`, `todo` or `progress`. A note at
  * `done` waits for the verdict of its author (FRU-603), and a `closed` note says nothing more. The
  * worker decides again for each action: `mine` and `editable` only say where to offer them.
+ *
+ * FRU-707: a visitor sees it on the open note of another visitor too, where the read offers them an
+ * edit or a deletion of it (`editable`, `withdrawable` with no `mine`): the level « Collaborate ».
  */
 const OPEN_STAGES: ReadonlySet<NoteStage> = new Set(['new', 'todo', 'progress']);
 
 /** Whether the reader sees the menu of the author on this note. */
 export function authorMenuOffered(issue: NoteIssue): boolean {
-  return issue.mine === true && OPEN_STAGES.has(issue.stage);
+  if (!OPEN_STAGES.has(issue.stage)) return false;
+
+  return issue.mine === true || issue.editable === true || issue.withdrawable === true;
 }
 
 /**
@@ -68,7 +73,9 @@ export function moreMenu(document: Document, issue: NoteIssue, t: Translator, mo
   const trigger = document.createElement('button');
   trigger.type = 'button';
   trigger.className = 'fruitback-thread-more';
-  trigger.setAttribute('aria-label', t.text('more.open'));
+  // FRU-707: « on this note » for the note of another visitor.
+  const label = t.text(issue.mine === true ? 'more.open' : 'more.openOthers');
+  trigger.setAttribute('aria-label', label);
   trigger.setAttribute('aria-haspopup', 'menu');
   trigger.setAttribute('aria-expanded', 'false');
   trigger.setAttribute('aria-controls', id);
@@ -78,7 +85,7 @@ export function moreMenu(document: Document, issue: NoteIssue, t: Translator, mo
   menu.className = 'fruitback-thread-more-menu';
   menu.id = id;
   menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', t.text('more.open'));
+  menu.setAttribute('aria-label', label);
   menu.hidden = true;
   // Set by `wireMenu`, below: an item closes the menu before it runs.
   let close: (refocus: boolean) => void = () => undefined;
@@ -320,7 +327,9 @@ export function withdrawBlock(
   ask.className = 'fruitback-thread-withdraw-ask';
   ask.id = askId;
   const { deletes } = withdraw;
-  ask.textContent = t.text(deletes === undefined ? 'withdraw.ask' : 'delete.ask');
+  // FRU-707: « this note » for the note of another visitor.
+  const asked = issue.mine === true ? 'delete.ask' : 'delete.askOthers';
+  ask.textContent = t.text(deletes === undefined ? 'withdraw.ask' : asked);
   const detail: HTMLElement[] = [];
   if (deletes !== undefined) {
     const said = document.createElement('p');

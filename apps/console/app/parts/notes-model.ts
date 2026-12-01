@@ -15,8 +15,11 @@ export type NoteAuthor = {
  */
 export type NoteVersion = {
   id: string;
-  kind: 'edit' | 'delete';
+  /** FRU-707: `status`, a visitor changed the status of the note of another visitor. */
+  kind: 'edit' | 'delete' | 'status';
   text: string;
+  /** FRU-707: a status, the status of before, as `own:<key>`. */
+  status?: string;
   author: NoteAuthor;
   at: string;
 };

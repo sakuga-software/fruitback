@@ -1724,13 +1724,17 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
 - **The tab follows the mockup « Onglet Access »** of FRU-699: « Public access » (four levels),
   « What a visitor can do » (a table of seven actions in two columns), « How a visitor is
   recognised », and « What a visitor sees » on the right from 1100 px, with « Safeguards » under it
-  (FRU-704). **Drawn and not chosen**: the level « Collaborate » (FRU-707), and the
-  e-mail and the signed token among the ways to recognise a visitor (FRU-705, FRU-706).
+  (FRU-704). FRU-707: « Collaborate » is chosen only with « Hold new visitor notes » on; without
+  it, its card is disabled and says why, and the column « On notes of others » says « Never »
+  with a line that says why. Turning the hold off closes every right on the notes of others in the
+  draft (`withHold`), as the worker takes none without it.
 - **A list is a setting of the worker, and only that.** `access-policy.ts` holds the four values the
   worker stores: who reads (`visibility`, the list « See notes » of others), who writes (`writers`,
   « Leave a note »), and what a visitor does to a note of their own (`visitorEdit`, `visitorDelete`,
-  Never / While open). The mockup's « Allowed » is not offered: a visitor acts on their own notes
-  that are still open, and on nothing else (the decision for FRU-699). Every other cell is written in words, from what the worker does:
+  Never / While open), and (FRU-707) to an open note of another visitor (`visitorOthers`: « Edit the
+  text », « Delete », « Change the status » of the column « On notes of others »). The mockup's
+  « Allowed » is not offered: a visitor acts on notes that are still open, and on nothing else (the
+  decision for FRU-699). Every other cell is written in words, from what the worker does:
   « Reply » is allowed where everyone reads and anybody writes, as `replyAuthorFor` decides;
   « See the tracker and assignee » follows « See notes », as the read of a visitor carries the issue
   (the mockup draws « Hidden »: that needs the worker first).
@@ -1753,7 +1757,9 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
   the mockup draws it, sent where anybody writes, « n/a » elsewhere. The panel of a note shows its
   versions under « Activity » in a section « History », oldest first: who edited or deleted it, when,
   and the text of before. Only a role that sees the tracker gets them; the section is not drawn for a
-  note with none.
+  note with none. FRU-707: and who changed its status, with the status of before; « Put this text
+  back » and « Put this status back » under a version of an edit or of a status, which read the note
+  again once done, and say why when the worker refuses (a note done or closed, a right).
 - **« Hold new visitor notes » is the second line of « Safeguards » (FRU-704)**, a switch, sent where
   anybody writes, « n/a » elsewhere. Its notes wait in the screen « To approve » (`/w/<id>/approve`),
   an entry of « Views » in the bar for a role that sees the tracker, shown while notes wait or while
