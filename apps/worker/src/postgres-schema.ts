@@ -121,6 +121,12 @@ export const sites = pgTable(
     // the next one, as the mockup does. `addSite` writes the value in any case.
     visitor_edit: text('visitor_edit').notNull().default('while-open'),
     visitor_delete: text('visitor_delete').notNull().default('while-open'),
+    // FRU-707: what a visitor may do to an open note of another visitor (« On notes of others »):
+    // `never` or `while-open`, each on its own. `0068` adds them with `never` for every site, and a new
+    // site takes `never` too. Of effect only where `hold_visitor_notes` is on (`clientOf`).
+    visitor_edit_others: text('visitor_edit_others').notNull().default('never'),
+    visitor_delete_others: text('visitor_delete_others').notNull().default('never'),
+    visitor_status_others: text('visitor_status_others').notNull().default('never'),
     // FRU-721: the last time the widget read a page of the site, by the script or by the extension,
     // written at most once an hour (`site-seen.ts`). A date and nothing else: no page, no address.
     script_seen_at: instant('script_seen_at'),
@@ -1158,10 +1164,12 @@ export const note_versions = pgTable(
     site_id: text('site_id').notNull(),
     note_id: text('note_id').notNull(),
     workspace_id: text('workspace_id').notNull(),
-    // `edit` or `delete`: `note-versions.ts`.
+    // `edit`, `delete` or `status` (FRU-707): `note-versions.ts`.
     kind: text('kind').notNull(),
-    // An edit: the text before it. A deletion: the text the note had then.
+    // An edit: the text before it. A deletion, a status: the text the note had then.
     text: text('text').notNull(),
+    // FRU-707: a status, the status of before as `own:<key>`, so a member puts it back. NULL for the others.
+    status: text('status'),
     // `member` or `visitor`, as `note_index.author_kind`. A visitor is named by nothing more.
     author_kind: text('author_kind').notNull(),
     // The account of a member, read again at each read for its name. Empty for a visitor, and once the

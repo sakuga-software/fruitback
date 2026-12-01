@@ -342,8 +342,8 @@ export function defaultWriters(visibility: Visibility): Writers {
 
 /**
  * What a visitor with no account may do to a note of their own (FRU-703): change its text
- * (`visitorEdit`) or take it back (`visitorDelete`). A note of another visitor stays out of reach
- * until FRU-707.
+ * (`visitorEdit`) or take it back (`visitorDelete`). FRU-707: the same values say what a visitor may do
+ * to a note of another visitor (`VisitorOthersRights`), on a site that holds the notes of its visitors.
  *
  * - `never`: not at all.
  * - `while-open`: while the note is not done nor closed. The default of a new site (the mockup).
@@ -360,6 +360,31 @@ export type VisitorRight = (typeof VISITOR_RIGHTS)[number];
 
 /** What a new site takes when nobody chose (FRU-703): the level « Contribute » of the mockup. */
 export const DEFAULT_VISITOR_RIGHT: VisitorRight = 'while-open';
+
+/**
+ * What a visitor with no account may do to an open note of **another visitor** (FRU-707), the column
+ * « On notes of others » of the tab « Access »: change its text (`edit`), take it back (`delete`), or
+ * put it in another status of the site (`status`). The level « Collaborate » opens the three.
+ *
+ * - Each is `never` or `while-open`, and `never` on every site until an admin opens it: the migration
+ *   `0068` gives `never` to every site, and so does a new site.
+ * - Only on a site that holds the notes of its visitors (`holdVisitorNotes`): a member approved each
+ *   note before it showed on the page. The console refuses the setting without it (`400
+ *   collaborate-needs-hold`), and `clientOf` gives none of them to a site without it.
+ * - **Never on a note of a member**, nor on a note done or closed: the routes read the author in the
+ *   index (`visitor:` only) and the stage in the store.
+ * - Every action keeps what was before, whatever « Keep every version » says, so a member undoes it:
+ *   the text of before for an edit and a deletion, the status of before for a status (`note-versions.ts`).
+ */
+export type VisitorOthersRights = { edit: VisitorRight; delete: VisitorRight; status: VisitorRight };
+
+/** Every right closed: a new site, and every site of before FRU-707. */
+export const NO_RIGHTS_ON_OTHERS: VisitorOthersRights = { edit: 'never', delete: 'never', status: 'never' };
+
+/** Whether a visitor may do anything to the notes of others: one right at least is open. */
+export function opensOthers(rights: VisitorOthersRights): boolean {
+  return rights.edit !== 'never' || rights.delete !== 'never' || rights.status !== 'never';
+}
 
 /**
  * The notes a visitor with no account may leave on a site in an hour (FRU-704), as the card
@@ -459,6 +484,8 @@ export type Site = {
   visitorEdit: VisitorRight;
   /** Whether a visitor takes back their own note (FRU-703). */
   visitorDelete: VisitorRight;
+  /** What a visitor does to an open note of another visitor (FRU-707): `VisitorOthersRights`. */
+  visitorOthers: VisitorOthersRights;
   /** The notes a visitor with no account leaves in an hour, `0` for no limit (FRU-704). */
   visitorNotesPerHour: VisitorNoteLimit;
   /** Whether a note of a visitor waits for a member before it goes to its place (FRU-704). */
@@ -930,7 +957,8 @@ export type AccountStore = {
    * `visitorEdit` and `visitorDelete` (FRU-703), with `DEFAULT_VISITOR_RIGHT` for a new site, and for
    * `visitorNotesPerHour` (FRU-704), with `DEFAULT_VISITOR_NOTES_PER_HOUR`, and `holdVisitorNotes`, off, and
    * `keepNoteVersions`, on, and `deletedNotesKeepDays`, with `DEFAULT_DELETED_NOTE_KEEP`, and
-   * `visitorIdentity` (FRU-706), `browser`. `addSite` never writes the key of the site.
+   * `visitorIdentity` (FRU-706), `browser`, and `visitorOthers` (FRU-707), every right closed, each
+   * right on its own. `addSite` never writes the key of the site.
    */
   addSite(
     workspace: string,
@@ -941,6 +969,7 @@ export type AccountStore = {
       notifyDone?: boolean;
       visitorEdit?: VisitorRight;
       visitorDelete?: VisitorRight;
+      visitorOthers?: Partial<VisitorOthersRights>;
       visitorNotesPerHour?: VisitorNoteLimit;
       holdVisitorNotes?: boolean;
       keepNoteVersions?: boolean;
@@ -1534,6 +1563,9 @@ export function clientOf(site: Site): ClientMap[string] {
           ...(site.visitorNotesPerHour > 0 ? { visitorNotesPerHour: site.visitorNotesPerHour } : {}),
           // FRU-704: a note of a visitor waits for a member. Absent: it goes at once.
           ...(site.holdVisitorNotes ? { holdVisitorNotes: true as const } : {}),
+          // FRU-707: what a visitor does to a note of another visitor, only where a member approved
+          // each note first, and only when one right is open. Absent: nothing.
+          ...(site.holdVisitorNotes && opensOthers(site.visitorOthers) ? { visitorOthers: site.visitorOthers } : {}),
           // FRU-704: an edit or a deletion keeps the version of before. Absent: none is kept.
           ...(site.keepNoteVersions ? { keepNoteVersions: true as const } : {}),
           // FRU-706: how a visitor is recognised, and the key of the site, still sealed: `app.ts`

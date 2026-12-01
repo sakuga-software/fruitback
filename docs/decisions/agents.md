@@ -164,7 +164,8 @@ with no key, nothing leaves.
 - The GitHub connector makes an issue of a note: a workflow `on: issues: opened` can run Claude Code
   on it today. The Linear connector makes a ticket that a team can give to an agent of Linear.
   **Since FRU-595 both are recipes with no code** in `docs/agents.md`, « Recipes with no code », and
-  a card under « Your connectors », shown once its tracker is connected, leads to each. Neither asks for a Fruitback key:
+  since FRU-593 a card of « Start an agent » of « Connectors » leads to each (below, _Agents as
+  destinations_). Neither asks for a Fruitback key:
   the issue holds the whole note but its files, and a comment on it comes back to the thread. The
   workflow names `fruitback-app[bot]` in `allowed_bots`, because the action refuses a bot that opened
   an issue unless it is listed. Measured against the documentation of 2026-11-06, not run on a
@@ -295,6 +296,25 @@ worker, and the board and the specs of the console play the page.
   that a reviewer cannot open. FRU-594 holds it, and the member-only link is still to be confirmed.
 - **The order of the recipes**: v1, the Claude Code routine with code, and Linear and GitHub Actions
   with no code; v2, Cursor; later, GitHub Copilot and Devin.
+
+### What exists today: the recipes of the console (FRU-593)
+
+- **« Start an agent », a section of « Connectors »** after the catalogue, for an owner or an admin
+  only (decision 5): a card for each recipe, with its badge (« Beta at the provider » for the
+  routine, « No code » for the two others), and the recipe in a dialog, every step on one page
+  (`parts/agent-recipes.tsx`, the board `design/agent-recipes/`).
+- **The routine**: the address of `/mcp` of the worker and a link to « Agents » of the settings
+  (a key is made there, never on the spot: it would skip the choice of its sites and its days), the
+  prompt of `docs/agents.md` to copy, the form of the routine (FRU-594), then the site and the moment,
+  saved on as the trigger of that site (FRU-468) with the route the page of the site writes. A site
+  whose trigger calls another connector says so before it is replaced. No route of the worker
+  changed: each write is refused to a member there already.
+- **The two recipes with no code** have no field: their tracker (step 1 connects it as its tile does),
+  their steps, the workflow to copy, and the guide. They show before their tracker is connected;
+  the cards under « Your connectors » (FRU-595) are gone.
+- The prompt and the workflow of the console are those of `docs/agents.md`, word for word:
+  `agent-recipes.test.ts` reads them there.
+- **Cursor** (FRU-596) joins the cards when its connector is on main: whoever merges second adds it.
 
 ### The platforms (measured on 2026-11-06 against their documentation)
 
