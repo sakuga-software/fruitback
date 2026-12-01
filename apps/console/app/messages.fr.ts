@@ -2182,8 +2182,8 @@ export const FRENCH: Readonly<Record<string, string>> = {
     'Activé. Un appel qui échoue attend dans la file de l’adresse, et est réessayé.',
   'Off. Nothing is called.': 'Désactivé. Rien n’est appelé.',
   Call: 'Appeler',
-  'An address of the workspace that receives, or a Claude Code routine (Connectors). Fruitback signs each call to an address with its secret.':
-    'Une adresse de l’espace de travail qui reçoit, ou une routine Claude Code (Connecteurs). Fruitback signe chaque appel vers une adresse avec son secret.',
+  'An address of the workspace that receives, a Claude Code routine or a Cursor agent (Connectors). Fruitback signs each call to an address with its secret.':
+    'Une adresse de l’espace de travail qui reçoit, une routine Claude Code ou un agent Cursor (Connecteurs). Fruitback signe chaque appel vers une adresse avec son secret.',
   'A note of a known person arrives': 'Une note d’une personne connue arrive',
   'A member, or a reviewer your site identified. A note of a visitor starts nothing: anybody can write one.':
     'Un membre, ou un relecteur que votre site a identifié. La note d’un visiteur ne lance rien : n’importe qui peut en écrire une.',
@@ -2330,6 +2330,60 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'Every call arrived.': 'Tous les appels sont arrivés.',
   'Starts a routine of your team when the trigger of a site calls it. The routine reads the notes through the MCP server.':
     'Lance une routine de votre équipe quand le déclencheur d’un site l’appelle. La routine lit les notes par le serveur MCP.',
+  // FRU-596: a Cursor Cloud Agent, what the trigger of a site calls too.
+  'Cursor agent': 'Agent Cursor',
+  'Repository {name}': 'Dépôt {name}',
+  'A Cloud Agent of Cursor starts': 'Un Cloud Agent de Cursor démarre',
+  'Starts a Cloud Agent of Cursor on your repository when the trigger of a site calls it. It reads the notes of that call only, with a key that ends after one hour.':
+    'Lance un Cloud Agent de Cursor sur votre dépôt quand le déclencheur d’un site l’appelle. Il ne lit que les notes de cet appel, avec une clé qui expire au bout d’une heure.',
+  'This is not an API key of Cursor. Make one in the dashboard of Cursor, and paste it whole.':
+    'Ce n’est pas une clé d’API de Cursor. Créez-en une dans le tableau de bord de Cursor, puis collez-la en entier.',
+  'This is not the address of a repository. Use its https:// address, with its owner and its name: https://github.com/acme/shop.':
+    'Ce n’est pas l’adresse d’un dépôt. Utilisez son adresse https://, avec son propriétaire et son nom : https://github.com/acme/shop.',
+  'This is not the name of a branch or of a commit. Leave it empty to start from the default branch.':
+    'Ce n’est pas le nom d’une branche ni d’un commit. Laissez vide pour partir de la branche par défaut.',
+  'The Cursor agent could not be kept just now. Try again.': 'L’agent Cursor n’a pas pu être enregistré. Réessayez.',
+  'API key': 'Clé d’API',
+  'A key of a user, or of a service account that may start agents, in the dashboard of Cursor. Fruitback keeps it encrypted, and sends it to api.cursor.com only.':
+    'Une clé d’utilisateur, ou d’un compte de service qui peut lancer des agents, dans le tableau de bord de Cursor. Fruitback la garde chiffrée, et ne l’envoie qu’à api.cursor.com.',
+  Repository: 'Dépôt',
+  'The account of the key must read it. The agent opens a pull request there.':
+    'Le compte de la clé doit pouvoir le lire. L’agent y ouvre une pull request.',
+  'Branch to start from (optional)': 'Branche de départ (facultatif)',
+  'Empty: the default branch of the repository.': 'Vide : la branche par défaut du dépôt.',
+  'Reply on the notes': 'Répondre sur les notes',
+  'The agent may answer in the thread of each note it was started for, as « Cursor agent ». It reads no other note.':
+    'L’agent peut répondre dans le fil de chaque note pour laquelle il a été lancé, sous le nom « Cursor agent ». Il ne lit aucune autre note.',
+  'Cursor refused its API key. Make a new key in Cursor, then connect Cursor again.':
+    'Cursor a refusé sa clé d’API. Créez une nouvelle clé dans Cursor, puis connectez Cursor à nouveau.',
+  'The API key of Cursor may not start this agent: check its plan, its scope and that its account reads the repository.':
+    'La clé d’API de Cursor ne peut pas lancer cet agent : vérifiez son abonnement, sa portée, et que son compte lit le dépôt.',
+  'The trigger of a site calls it when a note arrives. The call carries ids only, and a key that reads the notes of that call for one hour.':
+    'Le déclencheur d’un site l’appelle quand une note arrive. L’appel ne porte que des identifiants, et une clé qui lit les notes de cet appel pendant une heure.',
+  'Set up the Cursor agent': 'Configurer l’agent Cursor',
+  'No call started an agent yet.': 'Aucun appel n’a encore lancé d’agent.',
+  'Agent started': 'Agent lancé',
+  'Open the agent': 'Ouvrir l’agent',
+  'Calls that did not start one': 'Appels qui n’en ont pas lancé',
+  'Cursor answered {status}': 'Cursor a répondu {status}',
+  // FRU-770: the recipe of Cursor in « Start an agent ».
+  Cursor: 'Cursor',
+  'A note of a known person starts a Cursor Cloud Agent that opens a pull request.':
+    'Une note d’une personne connue lance un Cloud Agent de Cursor qui ouvre une pull request.',
+  'This Cursor agent is not in the workspace any more. Connect it again at step 3.':
+    'Cet agent Cursor n’est plus dans l’espace. Connectez-le de nouveau à l’étape 3.',
+  'Make an API key in Cursor': 'Créez une clé d’API dans Cursor',
+  'Cursor starts each agent with this key. No agent key to make: Fruitback gives each run a key of its own, which reads the notes of that call only, for one hour.':
+    'Cursor lance chaque agent avec cette clé. Aucune clé d’agent à créer : Fruitback donne à chaque lancement sa propre clé, qui ne lit que les notes de cet appel, pendant une heure.',
+  'Choose the repository and its branch': 'Choisissez le dépôt et sa branche',
+  'The agent works on a copy of this repository in the cloud of Cursor, and opens a pull request there.':
+    'L’agent travaille sur une copie de ce dépôt dans le cloud de Cursor, et y ouvre une pull request.',
+  'Choose if the agent replies, and connect': 'Choisissez si l’agent répond, puis connectez',
+  'Cursor is connected to {repository}.': 'Cursor est connecté à {repository}.',
+  'Or call a Cursor agent already connected, at step 4.': 'Ou appelez à l’étape 4 un agent Cursor déjà connecté.',
+  'Connect Cursor first, at step 3.': 'Connectez d’abord Cursor, à l’étape 3.',
+  'This site calls {place} today. Turning it on here calls the Cursor agent instead.':
+    'Ce site appelle {place} aujourd’hui. L’activer ici appelle l’agent Cursor à la place.',
   // FRU-595: the recipes that start an agent with no code.
   'An agent of Linear': 'Un agent de Linear',
   'Each note becomes a Linear issue. Delegate it to an agent your Linear workspace installed.':

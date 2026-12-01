@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import {
   API,
   type AgentMoment,
@@ -11,13 +11,15 @@ import {
   workspaceAddress,
 } from '../api';
 import {
+  type CalledKind,
   GITHUB_WORKFLOW,
   RECIPE_IDS,
   ROUTINE_PROMPT,
   type RecipeId,
+  calledOf,
+  connectorToCall,
   mcpAddress,
   replacedBy,
-  routineToCall,
   trackerOf,
 } from '../agent-recipes';
 import { ConnectorLogo } from '../connector-logos';
@@ -29,12 +31,17 @@ import { ReadProblem } from '../read-problem';
 import { siteName } from '../site-address';
 import { Button, Chip, Choice, Dialog, DialogFoot, LinkButton, Pick, Problem, Snippet } from '../ui';
 import { useLocale } from '../use-locale';
-import { AddRoutine } from './connector-add';
-import { KEY_PROBLEMS, KINDS, connectorName, routineOf, shortHost } from './connector-parts';
+import { AddRoutine, useCursorForm } from './connector-add';
+import { KEY_PROBLEMS, KINDS, connectorName, repositoryOf, routineOf, shortHost } from './connector-parts';
 
-/** How a step names a connector a site calls: a routine by its trigger, an address by its host. */
+/**
+ * How a step names a connector a site calls: a routine by its trigger, a Cursor agent by its
+ * repository, an address by its host.
+ */
 function calledName(each: Connector): string {
-  const place = each.kind === 'claude-routine' ? routineOf(each) : shortHost(each);
+  let place = shortHost(each);
+  if (each.kind === 'claude-routine') place = routineOf(each);
+  if (each.kind === 'cursor-agent') place = repositoryOf(each);
 
   return `${connectorName(each)} · ${place}`;
 }
@@ -42,8 +49,8 @@ function calledName(each: Connector): string {
 /**
  * « Start an agent », a section of the screen « Connectors » after the catalogue (FRU-593, the board
  * `design/agent-recipes/`): a card for each recipe, and the recipe in a dialog, every step on one
- * page. A recipe with a connector (the Claude Code routine, FRU-594) connects it and turns the trigger
- * of a site on (FRU-468) with the routes that exist. A recipe with no code (FRU-595) has no field: its
+ * page. A recipe with a connector (the Claude Code routine, FRU-594; a Cursor agent, FRU-596 and
+ * FRU-770) connects it and turns the trigger of a site on (FRU-468) with the routes that exist. A recipe with no code (FRU-595) has no field: its
  * steps, what to copy, and the guide. No secret goes to Fruitback there.
  *
  * For an owner or an admin (decision 5 of `agents.md`): the screen draws it for them alone, and the
@@ -73,6 +80,15 @@ const RECIPES: Readonly<Record<RecipeId, Recipe>> = {
     // A research preview at Anthropic (agents.md, « The platforms »).
     badge: msg('Beta at the provider'),
     guide: 'https://fruitback.com/agents.html#start-a-claude-code-routine',
+  },
+  'cursor-agent': {
+    id: 'cursor-agent',
+    mark: 'cursor-agent',
+    name: msg('Cursor'),
+    line: msg('A note of a known person starts a Cursor Cloud Agent that opens a pull request.'),
+    // The API of Cloud Agents is a public beta at Cursor (agents.md, « The platforms »).
+    badge: msg('Beta at the provider'),
+    guide: 'https://fruitback.com/agents.html#start-a-cursor-agent',
   },
   'linear-agent': {
     id: 'linear-agent',
@@ -187,11 +203,9 @@ function Steps({ recipe, onClose, ...props }: Props & { recipe: Recipe; onClose:
         <p className="text-hint text-muted">{t(recipe.line)}</p>
       </div>
       <ol className="flex flex-col px-[20px]" data-steps>
-        {tracker === undefined ? (
-          <RoutineSteps {...props} />
-        ) : (
-          <NoCodeSteps id={recipe.id} tracker={tracker} {...props} onClose={onClose} />
-        )}
+        {tracker !== undefined ? <NoCodeSteps id={recipe.id} tracker={tracker} {...props} onClose={onClose} /> : null}
+        {recipe.id === 'claude-routine' ? <RoutineSteps {...props} /> : null}
+        {recipe.id === 'cursor-agent' ? <CursorSteps {...props} /> : null}
       </ol>
       {tracker === undefined ? null : (
         <p className="px-[20px] pb-[12px] text-hint text-muted">{t('No field here: no secret goes to Fruitback.')}</p>
@@ -293,9 +307,16 @@ function Copied({ label, button, text, refused }: { label: string; button: strin
   );
 }
 
-const TRIGGER_PROBLEMS: Readonly<Record<string, string>> = {
-  'unknown-connector': msg('This routine is not in the workspace any more. Connect it again at step 3.'),
-  forbidden: msg('Only an owner or an admin of the workspace starts an agent from a site.'),
+/** What a step of the site says when the worker refuses its trigger, for each kind it calls. */
+const TRIGGER_PROBLEMS: Readonly<Record<CalledKind, Readonly<Record<string, string>>>> = {
+  'claude-routine': {
+    'unknown-connector': msg('This routine is not in the workspace any more. Connect it again at step 3.'),
+    forbidden: msg('Only an owner or an admin of the workspace starts an agent from a site.'),
+  },
+  'cursor-agent': {
+    'unknown-connector': msg('This Cursor agent is not in the workspace any more. Connect it again at step 3.'),
+    forbidden: msg('Only an owner or an admin of the workspace starts an agent from a site.'),
+  },
 };
 const NOT_SAVED = msg('The trigger was not saved. Try again.');
 
@@ -306,66 +327,13 @@ const NOT_SAVED = msg('The trigger was not saved. Try again.');
  */
 function RoutineSteps({ workspace, connectors, sites, available, onAdded }: Props) {
   useLocale();
-  const address = workspaceAddress(workspace);
   // The routine connected in this dialog: step 3 is done, and the last step calls it first.
   const [added, setAdded] = useState<Connector | undefined>();
   const [chosen, setChosen] = useState<string | undefined>();
-  const [site, setSite] = useState<string | undefined>();
-  const [moment, setMoment] = useState<AgentMoment>('verified-note');
-  // What the chosen site calls today, read when it is chosen: a trigger that this step would replace.
-  const [today, setToday] = useState<AgentTrigger | null | 'loading' | 'failed'>('loading');
-  // « Try again » of that read: each press reads it once more.
-  const [reads, setReads] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>();
-  const [saved, setSaved] = useState<{ site: string; routine: string } | undefined>();
 
   // The list the screen read may not hold the new routine yet: it is added here until it does.
-  const all =
-    added === undefined || connectors.some((each) => each.id === added.id) ? connectors : [...connectors, added];
-  const routines = all.filter((each) => each.kind === 'claude-routine');
-  const routine = routineToCall(all, chosen, added?.id);
-  const listed = known(sites);
-  const siteId = listed?.some((each) => each.id === site) ? site : listed?.[0]?.id;
-  const placed = listed?.find((each) => each.id === siteId);
-
-  useEffect(() => {
-    if (siteId === undefined) return;
-    let current = true;
-    setToday('loading');
-    void agentTrigger(workspace.id, siteId).then((answer) => {
-      if (!current) return;
-      // A worker of before FRU-468 has no such route: no trigger.
-      setToday(answer.ok ? (answer.data?.trigger ?? null) : 'failed');
-    });
-
-    return () => {
-      current = false;
-    };
-  }, [workspace.id, siteId, reads]);
-
-  const replaced = routine === undefined || typeof today === 'string' ? undefined : replacedBy(today, routine);
-  const replacedName = all.find((each) => each.id === replaced);
-
-  async function turnOn() {
-    // Until the trigger of the site is read, a press could replace what it calls without a word (review).
-    if (busy || routine === undefined || siteId === undefined || typeof today === 'string') return;
-    setBusy(true);
-    setProblem(undefined);
-    setSaved(undefined);
-    const answer = await setAgentTrigger(workspace.id, siteId, { connector: routine, moment, enabled: true });
-    setBusy(false);
-    // What was chosen stays on the screen: a refusal clears nothing.
-    if (!answer.ok) return setProblem(problemOf(answer, TRIGGER_PROBLEMS, NOT_SAVED));
-    setToday(answer.data.trigger);
-    setSaved({ site: siteId, routine });
-  }
-
-  const routineName = (id: string | undefined) => {
-    const each = all.find((one) => one.id === id);
-
-    return each === undefined ? '' : calledName(each);
-  };
+  const all = withAdded(connectors, added);
+  const routines = calledOf(all, 'claude-routine');
 
   // Step 3: the routine connected here; its form; or why this Fruitback cannot keep its token.
   let third: ReactNode = <p className="text-small text-muted">{t(KEY_PROBLEMS['connectors-unavailable'] ?? '')}</p>;
@@ -394,25 +362,6 @@ function RoutineSteps({ workspace, connectors, sites, available, onAdded }: Prop
       </>
     );
 
-  // Step 4 waits for a routine, then for the sites.
-  let fourth: 'now' | 'done' | 'later' = saved === undefined ? 'now' : 'done';
-  let waiting: ReactNode = null;
-  if (routine === undefined) {
-    fourth = 'later';
-    waiting = <p className="text-small text-muted">{t('Connect the routine first, at step 3.')}</p>;
-  } else if (sites === 'failed')
-    waiting = <p className="text-small text-muted">{t('The sites did not load. Close this recipe, and try again.')}</p>;
-  else if (listed === undefined) waiting = <p className="text-small text-muted">{t('Loading…')}</p>;
-  else if (listed.length === 0)
-    waiting = (
-      <p className="text-small text-muted">
-        {t('The workspace has no site yet.')}{' '}
-        <LinkButton space="inline" to={`/w/${address}/sites`}>
-          {t('Add a site')}
-        </LinkButton>
-      </p>
-    );
-
   return (
     <>
       <Step n={1} state="now" title={t('Give the routine access to Fruitback')}>
@@ -423,7 +372,7 @@ function RoutineSteps({ workspace, connectors, sites, available, onAdded }: Prop
         </p>
         <Snippet label={t('Address of the MCP server')}>{mcpAddress(API)}</Snippet>
         <p>
-          <LinkButton to={`/w/${address}/settings/agents`}>{t('Make an agent key')}</LinkButton>
+          <LinkButton to={`/w/${workspaceAddress(workspace)}/settings/agents`}>{t('Make an agent key')}</LinkButton>
         </p>
       </Step>
       <Step n={2} state="now" title={t('Make the routine at claude.ai')}>
@@ -442,105 +391,321 @@ function RoutineSteps({ workspace, connectors, sites, available, onAdded }: Prop
       <Step n={3} state={added === undefined ? 'now' : 'done'} title={t('Paste the Fire URL and the token')}>
         {third}
       </Step>
-      <Step n={4} state={fourth} title={t('Choose the site and the moment')}>
-        {waiting ?? (
-          <>
-            <div className="max-w-[520px]">
-              <Choice
-                label={t('Site')}
-                value={siteId ?? ''}
-                onChange={(value) => {
-                  setSite(value);
-                  setSaved(undefined);
-                }}
-                options={(listed ?? []).map((each) => ({ value: each.id, label: siteName(each.origin) }))}
-              />
-            </div>
-            {routines.length > 1 ? (
-              <div className="max-w-[520px]">
-                <Choice
-                  label={t('Call')}
-                  value={routine ?? ''}
-                  onChange={(value) => {
-                    setChosen(value);
-                    setSaved(undefined);
-                  }}
-                  options={routines.map((each) => ({ value: each.id, label: calledName(each) }))}
-                />
-              </div>
-            ) : null}
-            <div className="max-w-[520px]">
-              <Pick
-                label={t('When')}
-                value={moment}
-                onChange={(value) => {
-                  setMoment(value);
-                  setSaved(undefined);
-                }}
-                options={[
-                  {
-                    value: 'verified-note',
-                    label: t('A note of a known person arrives'),
-                    detail: t(
-                      'A member, or a reviewer your site identified. A note of a visitor starts nothing: anybody can write one.',
-                    ),
-                  },
-                  {
-                    value: 'moved-to-todo',
-                    label: t('A person of the team moves a note to To do'),
-                    detail: t(
-                      'Only a note that Fruitback keeps: a note in a tracker takes its status there. An agent that sets a status starts nothing.',
-                    ),
-                  },
-                ]}
-              />
-            </div>
-            {saved === undefined && replacedName !== undefined ? (
-              <p className="text-small" data-replaces>
-                {t('This site calls {place} today. Turning it on here calls the routine instead.', {
-                  place: calledName(replacedName),
-                })}
-              </p>
-            ) : null}
-            {today === 'failed' ? (
-              <div role="alert" className="flex flex-wrap items-center gap-[12px]">
-                <p className="min-w-0 flex-1 text-small">
-                  {t('The trigger of this site did not load.')} <ReadProblem />
-                </p>
-                <Button tone="outline" onClick={() => setReads((count) => count + 1)}>
-                  {t('Try again')}
-                </Button>
-              </div>
-            ) : null}
-            {problem === undefined ? null : <Problem>{t(problem)}</Problem>}
-            <div className="flex flex-wrap items-center gap-[12px]">
-              <Button
-                size="panel"
-                disabled={busy || saved !== undefined || typeof today === 'string'}
-                onClick={() => void turnOn()}
-              >
-                {busy ? t('Saving…') : t('Turn on for this site')}
-              </Button>
-              <p role="status" className="text-small font-semibold text-done">
-                {saved === undefined || placed === undefined
-                  ? ''
-                  : t('On. {site} calls {routine}.', {
-                      site: siteName(placed.origin),
-                      routine: routineName(saved.routine),
-                    })}
-              </p>
-            </div>
-            {saved === undefined ? null : (
-              <p className="text-small">
-                <LinkButton space="inline" to={`/w/${address}/sites/${saved.site}/advanced#agent`}>
-                  {t('See it on the page of the site')}
-                </LinkButton>
-              </p>
-            )}
-          </>
+      <SiteStep
+        n={4}
+        kind="claude-routine"
+        workspace={workspace}
+        sites={sites}
+        all={all}
+        added={added?.id}
+        chosen={chosen}
+        onChoose={setChosen}
+        first={t('Connect the routine first, at step 3.')}
+        instead={(place) =>
+          t('This site calls {place} today. Turning it on here calls the routine instead.', { place })
+        }
+      />
+    </>
+  );
+}
+
+/**
+ * The four steps of Cursor (FRU-596, FRU-770): its API key, the repository and its branch, « Reply on
+ * the notes » and « Connect », then the site and the moment. The fields of steps 1 and 2 belong to the
+ * form of step 3, by its id: Enter in any of them connects, as in the tile of the catalogue. No agent
+ * key to make: the worker gives each run a key of its own, which reads the notes of that call only.
+ */
+function CursorSteps({ workspace, connectors, sites, available, onAdded }: Props) {
+  useLocale();
+  const form = useId();
+  // The Cursor agent connected in this dialog: steps 1 to 3 are done, and the last step calls it first.
+  const [added, setAdded] = useState<Connector | undefined>();
+  const [chosen, setChosen] = useState<string | undefined>();
+  const cursor = useCursorForm(`/console/workspaces/${workspace.id}`, (connector) => {
+    setAdded(connector);
+    setChosen(connector.id);
+    onAdded();
+  });
+
+  const all = withAdded(connectors, added);
+  const agents = calledOf(all, 'cursor-agent');
+  const state = added === undefined ? 'now' : 'done';
+  // The fields, while there is something to connect and this Fruitback can keep a key.
+  const open = added === undefined && available;
+
+  return (
+    <>
+      <Step n={1} state={state} title={t('Make an API key in Cursor')}>
+        <p className="text-small">
+          {t(
+            'Cursor starts each agent with this key. No agent key to make: Fruitback gives each run a key of its own, which reads the notes of that call only, for one hour.',
+          )}
+        </p>
+        {open ? cursor.fields.apiKey(form) : null}
+        {added === undefined && !available ? (
+          <p className="text-small text-muted">{t(KEY_PROBLEMS['connectors-unavailable'] ?? '')}</p>
+        ) : null}
+      </Step>
+      <Step n={2} state={state} title={t('Choose the repository and its branch')}>
+        <p className="text-small">
+          {t('The agent works on a copy of this repository in the cloud of Cursor, and opens a pull request there.')}
+        </p>
+        {open ? cursor.fields.repository(form) : null}
+        {added === undefined ? null : (
+          <p className="text-small">{t('Repository {name}', { name: repositoryOf(added) })}</p>
         )}
       </Step>
+      <Step n={3} state={state} title={t('Choose if the agent replies, and connect')}>
+        {added === undefined ? null : (
+          <p role="status" className="text-small font-semibold text-done">
+            {t('Cursor is connected to {repository}.', { repository: repositoryOf(added) })}
+          </p>
+        )}
+        {open ? (
+          <form
+            id={form}
+            onSubmit={(event) => void cursor.submit(event)}
+            className="flex max-w-[520px] flex-col gap-[12px]"
+          >
+            {cursor.fields.reply()}
+            {cursor.problem === undefined ? null : <Problem>{t(cursor.problem)}</Problem>}
+            <div>
+              <Button type="submit" size="panel" disabled={!cursor.ready}>
+                {cursor.busy ? t('Checking…') : t('Connect')}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+        {open && agents.length > 0 ? (
+          <p className="text-hint text-muted">{t('Or call a Cursor agent already connected, at step 4.')}</p>
+        ) : null}
+      </Step>
+      <SiteStep
+        n={4}
+        kind="cursor-agent"
+        workspace={workspace}
+        sites={sites}
+        all={all}
+        added={added?.id}
+        chosen={chosen}
+        onChoose={setChosen}
+        first={t('Connect Cursor first, at step 3.')}
+        instead={(place) =>
+          t('This site calls {place} today. Turning it on here calls the Cursor agent instead.', { place })
+        }
+      />
     </>
+  );
+}
+
+/** The connectors the screen read, and the one a recipe just connected until that list holds it. */
+function withAdded(connectors: readonly Connector[], added: Connector | undefined): readonly Connector[] {
+  return added === undefined || connectors.some((each) => each.id === added.id) ? connectors : [...connectors, added];
+}
+
+/**
+ * The last step of a recipe with a connector: the site and the moment, and « Turn on for this site ».
+ * It waits for a connector of its kind, then for the sites. What the chosen site calls today is read
+ * first: the step says what turning it on replaces, and stays shut while that read is not done.
+ */
+function SiteStep({
+  n,
+  kind,
+  workspace,
+  sites,
+  all,
+  added,
+  chosen,
+  onChoose,
+  first,
+  instead,
+}: {
+  n: number;
+  kind: CalledKind;
+  workspace: Workspace;
+  sites: Listed<Site>;
+  /** The connectors of the workspace, the one just connected included. */
+  all: readonly Connector[];
+  added: string | undefined;
+  chosen: string | undefined;
+  onChoose: (id: string) => void;
+  /** What the step says while the workspace has no connector of its kind. */
+  first: string;
+  /** What the step says when the site calls another connector today. */
+  instead: (place: string) => string;
+}) {
+  useLocale();
+  const address = workspaceAddress(workspace);
+  const [site, setSite] = useState<string | undefined>();
+  const [moment, setMoment] = useState<AgentMoment>('verified-note');
+  // What the chosen site calls today, read when it is chosen: a trigger that this step would replace.
+  const [today, setToday] = useState<AgentTrigger | null | 'loading' | 'failed'>('loading');
+  // « Try again » of that read: each press reads it once more.
+  const [reads, setReads] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | undefined>();
+  const [saved, setSaved] = useState<{ site: string; called: string } | undefined>();
+
+  const called = calledOf(all, kind);
+  const target = connectorToCall(all, kind, chosen, added);
+  const listed = known(sites);
+  const siteId = listed?.some((each) => each.id === site) ? site : listed?.[0]?.id;
+  const placed = listed?.find((each) => each.id === siteId);
+
+  useEffect(() => {
+    if (siteId === undefined) return;
+    let current = true;
+    setToday('loading');
+    void agentTrigger(workspace.id, siteId).then((answer) => {
+      if (!current) return;
+      // A worker of before FRU-468 has no such route: no trigger.
+      setToday(answer.ok ? (answer.data?.trigger ?? null) : 'failed');
+    });
+
+    return () => {
+      current = false;
+    };
+  }, [workspace.id, siteId, reads]);
+
+  const replaced = target === undefined || typeof today === 'string' ? undefined : replacedBy(today, target);
+  const replacedName = all.find((each) => each.id === replaced);
+
+  async function turnOn() {
+    // Until the trigger of the site is read, a press could replace what it calls without a word (review).
+    if (busy || target === undefined || siteId === undefined || typeof today === 'string') return;
+    setBusy(true);
+    setProblem(undefined);
+    setSaved(undefined);
+    const answer = await setAgentTrigger(workspace.id, siteId, { connector: target, moment, enabled: true });
+    setBusy(false);
+    // What was chosen stays on the screen: a refusal clears nothing.
+    if (!answer.ok) return setProblem(problemOf(answer, TRIGGER_PROBLEMS[kind], NOT_SAVED));
+    setToday(answer.data.trigger);
+    setSaved({ site: siteId, called: target });
+  }
+
+  const nameOf = (id: string | undefined) => {
+    const each = all.find((one) => one.id === id);
+
+    return each === undefined ? '' : calledName(each);
+  };
+
+  // The step waits for a connector, then for the sites.
+  let state: 'now' | 'done' | 'later' = saved === undefined ? 'now' : 'done';
+  let waiting: ReactNode = null;
+  if (target === undefined) {
+    state = 'later';
+    waiting = <p className="text-small text-muted">{first}</p>;
+  } else if (sites === 'failed')
+    waiting = <p className="text-small text-muted">{t('The sites did not load. Close this recipe, and try again.')}</p>;
+  else if (listed === undefined) waiting = <p className="text-small text-muted">{t('Loading…')}</p>;
+  else if (listed.length === 0)
+    waiting = (
+      <p className="text-small text-muted">
+        {t('The workspace has no site yet.')}{' '}
+        <LinkButton space="inline" to={`/w/${address}/sites`}>
+          {t('Add a site')}
+        </LinkButton>
+      </p>
+    );
+
+  return (
+    <Step n={n} state={state} title={t('Choose the site and the moment')}>
+      {waiting ?? (
+        <>
+          <div className="max-w-[520px]">
+            <Choice
+              label={t('Site')}
+              value={siteId ?? ''}
+              onChange={(value) => {
+                setSite(value);
+                setSaved(undefined);
+              }}
+              options={(listed ?? []).map((each) => ({ value: each.id, label: siteName(each.origin) }))}
+            />
+          </div>
+          {called.length > 1 ? (
+            <div className="max-w-[520px]">
+              <Choice
+                label={t('Call')}
+                value={target ?? ''}
+                onChange={(value) => {
+                  onChoose(value);
+                  setSaved(undefined);
+                }}
+                options={called.map((each) => ({ value: each.id, label: calledName(each) }))}
+              />
+            </div>
+          ) : null}
+          <div className="max-w-[520px]">
+            <Pick
+              label={t('When')}
+              value={moment}
+              onChange={(value) => {
+                setMoment(value);
+                setSaved(undefined);
+              }}
+              options={[
+                {
+                  value: 'verified-note',
+                  label: t('A note of a known person arrives'),
+                  detail: t(
+                    'A member, or a reviewer your site identified. A note of a visitor starts nothing: anybody can write one.',
+                  ),
+                },
+                {
+                  value: 'moved-to-todo',
+                  label: t('A person of the team moves a note to To do'),
+                  detail: t(
+                    'Only a note that Fruitback keeps: a note in a tracker takes its status there. An agent that sets a status starts nothing.',
+                  ),
+                },
+              ]}
+            />
+          </div>
+          {saved === undefined && replacedName !== undefined ? (
+            <p className="text-small" data-replaces>
+              {instead(calledName(replacedName))}
+            </p>
+          ) : null}
+          {today === 'failed' ? (
+            <div role="alert" className="flex flex-wrap items-center gap-[12px]">
+              <p className="min-w-0 flex-1 text-small">
+                {t('The trigger of this site did not load.')} <ReadProblem />
+              </p>
+              <Button tone="outline" onClick={() => setReads((count) => count + 1)}>
+                {t('Try again')}
+              </Button>
+            </div>
+          ) : null}
+          {problem === undefined ? null : <Problem>{t(problem)}</Problem>}
+          <div className="flex flex-wrap items-center gap-[12px]">
+            <Button
+              size="panel"
+              disabled={busy || saved !== undefined || typeof today === 'string'}
+              onClick={() => void turnOn()}
+            >
+              {busy ? t('Saving…') : t('Turn on for this site')}
+            </Button>
+            <p role="status" className="text-small font-semibold text-done">
+              {saved === undefined || placed === undefined
+                ? ''
+                : t('On. {site} calls {routine}.', {
+                    site: siteName(placed.origin),
+                    routine: nameOf(saved.called),
+                  })}
+            </p>
+          </div>
+          {saved === undefined ? null : (
+            <p className="text-small">
+              <LinkButton space="inline" to={`/w/${address}/sites/${saved.site}/advanced#agent`}>
+                {t('See it on the page of the site')}
+              </LinkButton>
+            </p>
+          )}
+        </>
+      )}
+    </Step>
   );
 }
 

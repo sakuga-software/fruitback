@@ -5,26 +5,122 @@ import { writeProblemOf } from '../problems';
 import { Button, LinkButton, Problem, SidePanel } from '../ui';
 import { useLocale } from '../use-locale';
 import { moment } from '../ago';
-import { BlockTitle, Disconnect, KINDS, type PanelProps, routineOf } from './connector-parts';
+import { BlockTitle, Disconnect, KINDS, type PanelProps, repositoryOf, routineOf } from './connector-parts';
 import { ReadProblem } from '../read-problem';
 
 /** Where a team sets the routine up: the recipe of `docs/agents.md`. */
 const ROUTINE_GUIDE = 'https://fruitback.com/agents.html#start-a-claude-code-routine';
 
-/** Why a call did not start the routine: what `/fire` answered, or what stopped the request. */
-function reasonOf(delivery: Delivery): string {
-  if (delivery.lastStatus !== undefined) return t('The routine answered {status}', { status: delivery.lastStatus });
+/** Where a team sets a Cursor agent up: the recipe of `docs/agents.md` (FRU-596). */
+const CURSOR_GUIDE = 'https://fruitback.com/agents.html#start-a-cursor-agent';
+
+/**
+ * Why a call did not start the agent: what the platform answered, or what stopped the request.
+ * `answered` is the sentence of a status, which names the platform.
+ */
+function reasonOf(delivery: Delivery, answered: (status: number) => string): string {
+  if (delivery.lastStatus !== undefined) return answered(delivery.lastStatus);
   if (delivery.lastError !== undefined) return t('No answer: {error}', { error: delivery.lastError });
 
   return t('Not sent yet');
 }
 
 /**
+ * The words of the panel of a platform that a trigger calls (FRU-594, FRU-596). Each is a sentence
+ * already translated, so the guard of the words reads each `msg` where it is written.
+ */
+type PlatformWords = {
+  kind: 'claude-routine' | 'cursor-agent';
+  detail: string;
+  /** What to do when the platform refused its key or token (`key-refused`). */
+  refused: string;
+  /** What to do when the key may not start the agent (`key-lacks-access`). */
+  lacks?: string;
+  intro: string;
+  guide: { href: string; label: string };
+  title: string;
+  none: string;
+  started: string;
+  open: string;
+  failed: string;
+  answered: (status: number) => string;
+};
+
+/**
  * The panel of a Claude Code routine (FRU-594): the sessions its calls started, each with its link,
  * and the calls that did not start it. A trigger of a site calls it (the page of the site, « Start an
  * agent »); no site sends its notes there.
  */
-export function RoutinePanel({ id, base, connector, manages, onChanged, onRemoved }: PanelProps) {
+export function RoutinePanel(props: PanelProps) {
+  useLocale();
+
+  return (
+    <PlatformPanel
+      {...props}
+      words={{
+        kind: 'claude-routine',
+        detail: t('Trigger {id}', { id: routineOf(props.connector) }),
+        refused: t(
+          'The routine refused its token. Generate a new token at claude.ai/code/routines, then connect the routine again.',
+        ),
+        intro: t(
+          'The trigger of a site calls it when a note arrives. The call carries ids only: the routine reads the notes through the MCP server.',
+        ),
+        guide: { href: ROUTINE_GUIDE, label: t('Set up the routine') },
+        title: t('Sessions'),
+        none: t('No call started the routine yet.'),
+        started: t('Session started'),
+        open: t('Open the session'),
+        failed: t('Calls that did not start it'),
+        answered: (status) => t('The routine answered {status}', { status }),
+      }}
+    />
+  );
+}
+
+/**
+ * The panel of a Cursor agent (FRU-596): the agents its calls started, each with its link at
+ * cursor.com, and the calls that did not start one. Fruitback does not follow the run: the API of
+ * Cursor has no webhook at its end, and the link opens it.
+ */
+export function CursorPanel(props: PanelProps) {
+  useLocale();
+
+  return (
+    <PlatformPanel
+      {...props}
+      words={{
+        kind: 'cursor-agent',
+        detail: t('Repository {name}', { name: repositoryOf(props.connector) }),
+        refused: t('Cursor refused its API key. Make a new key in Cursor, then connect Cursor again.'),
+        lacks: t(
+          'The API key of Cursor may not start this agent: check its plan, its scope and that its account reads the repository.',
+        ),
+        intro: t(
+          'The trigger of a site calls it when a note arrives. The call carries ids only, and a key that reads the notes of that call for one hour.',
+        ),
+        guide: { href: CURSOR_GUIDE, label: t('Set up the Cursor agent') },
+        title: t('Agents'),
+        none: t('No call started an agent yet.'),
+        started: t('Agent started'),
+        open: t('Open the agent'),
+        failed: t('Calls that did not start one'),
+        answered: (status) => t('Cursor answered {status}', { status }),
+      }}
+    />
+  );
+}
+
+/** The panel of a platform that a trigger calls: what its calls started, and the calls that did not. */
+function PlatformPanel({
+  id,
+  base,
+  connector,
+  manages,
+  onChanged,
+  onRemoved,
+  words,
+}: PanelProps & { words: PlatformWords }) {
   useLocale();
   const [read, setRead] = useState<{ deliveries: Delivery[]; sessions: AgentSession[] } | undefined | 'failed'>();
   const [problem, setProblem] = useState<string | undefined>();
@@ -60,14 +156,16 @@ export function RoutinePanel({ id, base, connector, manages, onChanged, onRemove
     <SidePanel
       id={id}
       flush
-      title={t(KINDS['claude-routine'].name)}
-      detail={t('Trigger {id}', { id: routineOf(connector) })}
+      title={t(KINDS[words.kind].name)}
+      detail={words.detail}
       {...(manages
         ? {
             foot: (
               <Disconnect
-                label={t('Disconnect {source}', { source: t(KINDS['claude-routine'].name) })}
-                confirmLabel={t('Disconnect {source}', { source: routineOf(connector) })}
+                label={t('Disconnect {source}', { source: t(KINDS[words.kind].name) })}
+                confirmLabel={t('Disconnect {source}', {
+                  source: words.kind === 'claude-routine' ? routineOf(connector) : repositoryOf(connector),
+                })}
                 consequence={t('The triggers that call it stop, and the calls that waited are not sent.')}
                 onConfirm={() => void disconnect()}
               />
@@ -75,12 +173,9 @@ export function RoutinePanel({ id, base, connector, manages, onChanged, onRemove
           }
         : {})}
     >
-      {connector.attention?.reason === 'key-refused' ? (
-        <Problem>
-          {t(
-            'The routine refused its token. Generate a new token at claude.ai/code/routines, then connect the routine again.',
-          )}
-        </Problem>
+      {connector.attention?.reason === 'key-refused' ? <Problem>{words.refused}</Problem> : null}
+      {connector.attention?.reason === 'key-lacks-access' && words.lacks !== undefined ? (
+        <Problem>{words.lacks}</Problem>
       ) : null}
       {/* FRU-627: `/fire` answered 404. The token is no help: the trigger itself is gone. */}
       {connector.attention?.reason === 'routine-gone' ? (
@@ -92,11 +187,9 @@ export function RoutinePanel({ id, base, connector, manages, onChanged, onRemove
         </Problem>
       ) : null}
       <p className="text-hint text-muted">
-        {t(
-          'The trigger of a site calls it when a note arrives. The call carries ids only: the routine reads the notes through the MCP server.',
-        )}{' '}
-        <LinkButton space="inline" href={ROUTINE_GUIDE} newTab>
-          {t('Set up the routine')}
+        {words.intro}{' '}
+        <LinkButton space="inline" href={words.guide.href} newTab>
+          {words.guide.label}
         </LinkButton>
       </p>
 
@@ -107,19 +200,17 @@ export function RoutinePanel({ id, base, connector, manages, onChanged, onRemove
       ) : null}
 
       <section className="flex flex-col gap-[8px]" data-sessions>
-        <BlockTitle>{t('Sessions')}</BlockTitle>
-        {listed?.sessions.length === 0 ? (
-          <p className="text-small text-muted">{t('No call started the routine yet.')}</p>
-        ) : null}
+        <BlockTitle>{words.title}</BlockTitle>
+        {listed?.sessions.length === 0 ? <p className="text-small text-muted">{words.none}</p> : null}
         <ul className="flex flex-col">
           {(listed?.sessions ?? []).map((session) => (
             <li key={session.id} className="border-b border-line py-[8px] text-small" data-session>
-              <span className="block font-semibold">{t('Session started')}</span>
+              <span className="block font-semibold">{words.started}</span>
               <span className="block text-hint text-muted">
                 {session.identifiers.join(', ')} · {moment(session.startedAt)}
               </span>
               <LinkButton space="inline" href={session.url} newTab>
-                {t('Open the session')}
+                {words.open}
               </LinkButton>
             </li>
           ))}
@@ -127,12 +218,12 @@ export function RoutinePanel({ id, base, connector, manages, onChanged, onRemove
       </section>
 
       <section className="flex flex-col gap-[8px]" data-deliveries>
-        <BlockTitle>{t('Calls that did not start it')}</BlockTitle>
+        <BlockTitle>{words.failed}</BlockTitle>
         {listed?.deliveries.length === 0 ? <p className="text-small text-muted">{t('Every call arrived.')}</p> : null}
         <ul className="flex flex-col">
           {(listed?.deliveries ?? []).map((delivery) => (
             <li key={delivery.id} className="border-b border-line py-[8px] text-small">
-              <span className="block font-semibold">{reasonOf(delivery)}</span>
+              <span className="block font-semibold">{reasonOf(delivery, words.answered)}</span>
               <span className="block text-hint text-muted">
                 {t('Written {when}', { when: moment(delivery.createdAt) })} ·{' '}
                 {delivery.attempts === 1 ? t('1 attempt') : t('{count} attempts', { count: delivery.attempts })}

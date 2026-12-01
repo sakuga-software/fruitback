@@ -2,15 +2,21 @@ import type { AgentTrigger, Connector } from './api.ts';
 
 /**
  * What the recipes of « Start an agent » compute (FRU-593, the board `design/agent-recipes/`): the
- * prompt and the workflow a person copies, the same words as `docs/agents.md`, the routine that the
+ * prompt and the workflow a person copies, the same words as `docs/agents.md`, the connector that the
  * last step calls, and the trigger that this step would replace. The section and its dialog are
  * `parts/agent-recipes.tsx`.
  */
 
-/** A recipe of the section, in the order of the board: the one with a connector first. */
-export type RecipeId = 'claude-routine' | 'linear-agent' | 'github-actions';
+/**
+ * A recipe of the section, in the order of the board: the ones with a connector first, Claude Code
+ * then Cursor (FRU-770), then the two with no code.
+ */
+export type RecipeId = 'claude-routine' | 'cursor-agent' | 'linear-agent' | 'github-actions';
 
-export const RECIPE_IDS: readonly RecipeId[] = ['claude-routine', 'linear-agent', 'github-actions'];
+export const RECIPE_IDS: readonly RecipeId[] = ['claude-routine', 'cursor-agent', 'linear-agent', 'github-actions'];
+
+/** The kind of connector a recipe connects, and that the trigger of a site then calls. */
+export type CalledKind = 'claude-routine' | 'cursor-agent';
 
 /**
  * The tracker a recipe with no code starts from: the agent works on the issue it makes of a note.
@@ -81,35 +87,36 @@ export function mcpAddress(api: string): string {
   return `${api.replace(/\/+$/, '')}/mcp`;
 }
 
-/** The routines of the workspace, the newest last: what the last step can call. */
-export function routinesOf(connectors: readonly Connector[]): Connector[] {
-  return connectors.filter((each) => each.kind === 'claude-routine');
+/** The connectors of a kind in the workspace, the newest last: what the last step can call. */
+export function calledOf(connectors: readonly Connector[], kind: CalledKind): Connector[] {
+  return connectors.filter((each) => each.kind === kind);
 }
 
 /**
- * The routine the last step calls: the one chosen, while it is still a routine of the workspace; then
- * the one the recipe just connected; then the newest. None: the workspace has no routine yet.
+ * The connector the last step calls: the one chosen, while it is still a connector of that kind in the
+ * workspace; then the one the recipe just connected; then the newest. None: the workspace has none yet.
  */
-export function routineToCall(
+export function connectorToCall(
   connectors: readonly Connector[],
+  kind: CalledKind,
   chosen: string | undefined,
   added: string | undefined,
 ): string | undefined {
-  const routines = routinesOf(connectors);
-  const has = (id: string | undefined) => id !== undefined && routines.some((each) => each.id === id);
+  const called = calledOf(connectors, kind);
+  const has = (id: string | undefined) => id !== undefined && called.some((each) => each.id === id);
   if (has(chosen)) return chosen;
   if (has(added)) return added;
 
-  return routines.at(-1)?.id;
+  return called.at(-1)?.id;
 }
 
 /**
  * The connector that a site calls today, which turning the recipe on for it replaces: its trigger is
- * on and calls another connector. A trigger that is off, or that calls this routine already, replaces
+ * on and calls another connector. A trigger that is off, or that calls this connector already, replaces
  * nothing the site does.
  */
-export function replacedBy(trigger: AgentTrigger | null, routine: string): string | undefined {
-  if (trigger === null || !trigger.enabled || trigger.connector === routine) return undefined;
+export function replacedBy(trigger: AgentTrigger | null, called: string): string | undefined {
+  if (trigger === null || !trigger.enabled || trigger.connector === called) return undefined;
 
   return trigger.connector;
 }
