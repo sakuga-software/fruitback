@@ -177,7 +177,10 @@ with no key, nothing leaves.
   fixes, and `mcpServers` with a key of one run (`fbr_…`, table `agent_run_keys`, digest only). That
   key reads the notes of its call with `get_note`, replies on them with `reply_to_note` when the
   connector says so and its member may manage the sites, and nothing else; it ends one hour after the
-  call. One call for a batch. `agent.url` is kept as the session of a routine, so the line of the thread (FRU-618) shows it. The card, the form and the panel of the console come with the recipes (FRU-593, `fru-recipes`): the worker of this ticket takes the connector through `POST …/connectors` and lists its agents in `GET …/connectors/<id>/deliveries`. Tested against a local API that follows the documentation of
+  call. One call for a batch. `agent.url` is kept as the session of a routine, so the panel and the
+  line of the thread (FRU-618) show it. The console (FRU-770) connects it from its tile and from the
+  card « Cursor » of the recipes, through `POST …/connectors`, and its panel lists its agents from
+  `GET …/connectors/<id>/deliveries`. Tested against a local API that follows the documentation of
   2026-11-30 (`cursor-api.fixture.ts`); no real agent was started.
   - **Choices of the agent, the most prudent where nothing decided**: Basic, as every example of the
     documentation; `verifiedOnly` off for that key, since it names its notes and the trigger chose
@@ -301,8 +304,8 @@ worker, and the board and the specs of the console play the page.
 
 - **« Start an agent », a section of « Connectors »** after the catalogue, for an owner or an admin
   only (decision 5): a card for each recipe, with its badge (« Beta at the provider » for the
-  routine, « No code » for the two others), and the recipe in a dialog, every step on one page
-  (`parts/agent-recipes.tsx`, the board `design/agent-recipes/`).
+  routine and Cursor, « No code » for the two others), and the recipe in a dialog, every step on
+  one page (`parts/agent-recipes.tsx`, the board `design/agent-recipes/`).
 - **The routine**: the address of `/mcp` of the worker and a link to « Agents » of the settings
   (a key is made there, never on the spot: it would skip the choice of its sites and its days), the
   prompt of `docs/agents.md` to copy, the form of the routine (FRU-594), then the site and the moment,
@@ -314,7 +317,12 @@ worker, and the board and the specs of the console play the page.
   the cards under « Your connectors » (FRU-595) are gone.
 - The prompt and the workflow of the console are those of `docs/agents.md`, word for word:
   `agent-recipes.test.ts` reads them there.
-- **Cursor** (FRU-596) joins the cards when its connector is on main: whoever merges second adds it.
+- **Cursor** (FRU-770, after FRU-596): the second card, « Beta at the provider » (the API of Cloud
+  Agents is a public beta). Its steps: the API key of Cursor, the repository and its branch, « Reply
+  on the notes » and « Connect » (the fields of steps 1 and 2 belong to the form of step 3, so Enter
+  connects anywhere), then the same site-and-moment step as the routine. No agent key to make: the
+  worker gives each run a key of its own. The tile « Cursor agent » of the catalogue stays, as the
+  tile of the routine does, and the trigger of a site can choose it in « Call ».
 
 ### The platforms (measured on 2026-11-06 against their documentation)
 

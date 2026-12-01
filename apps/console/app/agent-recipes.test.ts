@@ -6,9 +6,9 @@ import {
   GITHUB_WORKFLOW,
   RECIPE_IDS,
   ROUTINE_PROMPT,
+  connectorToCall,
   mcpAddress,
   replacedBy,
-  routineToCall,
   trackerOf,
 } from './agent-recipes.ts';
 
@@ -42,9 +42,9 @@ describe('the recipes that start an agent (FRU-593)', () => {
     assert.equal(GITHUB_WORKFLOW, blockAfter('### Claude Code in GitHub Actions, on the issue of a note', 'yaml'));
   });
 
-  it('are the routine first, then the two with no code, each on its tracker', () => {
-    assert.deepEqual(RECIPE_IDS, ['claude-routine', 'linear-agent', 'github-actions']);
-    assert.deepEqual(RECIPE_IDS.map(trackerOf), [undefined, 'linear', 'github']);
+  it('are the routine and Cursor first, then the two with no code, each on its tracker', () => {
+    assert.deepEqual(RECIPE_IDS, ['claude-routine', 'cursor-agent', 'linear-agent', 'github-actions']);
+    assert.deepEqual(RECIPE_IDS.map(trackerOf), [undefined, undefined, 'linear', 'github']);
   });
 
   it('give the routine the /mcp of this worker', () => {
@@ -53,25 +53,32 @@ describe('the recipes that start an agent (FRU-593)', () => {
   });
 });
 
-describe('the routine the last step calls', () => {
+describe('the connector the last step calls', () => {
   const linear = connector('c1', 'linear');
   const old = connector('c2', 'claude-routine');
   const hook = connector('c3', 'rest');
   const fresh = connector('c4', 'claude-routine');
+  const cursor = connector('c5', 'cursor-agent');
 
   it('is none while the workspace has no routine: an address that receives is not one', () => {
-    assert.equal(routineToCall([linear, hook], undefined, undefined), undefined);
+    assert.equal(connectorToCall([linear, hook], 'claude-routine', undefined, undefined), undefined);
   });
 
   it('is the one chosen, then the one just connected, then the newest', () => {
-    assert.equal(routineToCall([old, hook, fresh], 'c2', 'c4'), 'c2');
-    assert.equal(routineToCall([old, hook, fresh], undefined, 'c2'), 'c2');
-    assert.equal(routineToCall([old, hook, fresh], undefined, undefined), 'c4');
+    assert.equal(connectorToCall([old, hook, fresh], 'claude-routine', 'c2', 'c4'), 'c2');
+    assert.equal(connectorToCall([old, hook, fresh], 'claude-routine', undefined, 'c2'), 'c2');
+    assert.equal(connectorToCall([old, hook, fresh], 'claude-routine', undefined, undefined), 'c4');
   });
 
   it('is never a connector that left the workspace, nor one that is not a routine', () => {
-    assert.equal(routineToCall([old, hook], 'c4', 'c4'), 'c2');
-    assert.equal(routineToCall([old, hook], 'c3', undefined), 'c2');
+    assert.equal(connectorToCall([old, hook], 'claude-routine', 'c4', 'c4'), 'c2');
+    assert.equal(connectorToCall([old, hook], 'claude-routine', 'c3', undefined), 'c2');
+  });
+
+  it('is of the kind of its recipe: a Cursor agent for Cursor, never a routine (FRU-770)', () => {
+    assert.equal(connectorToCall([old, fresh], 'cursor-agent', undefined, undefined), undefined);
+    assert.equal(connectorToCall([old, cursor, fresh], 'cursor-agent', 'c4', undefined), 'c5');
+    assert.equal(connectorToCall([old, cursor, fresh], 'claude-routine', 'c5', 'c5'), 'c4');
   });
 });
 

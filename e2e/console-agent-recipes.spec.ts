@@ -136,16 +136,18 @@ test('the section has a card for each recipe, with its badge, after the catalogu
   await page.goto(`${CONSOLE}/w/w1/connectors`);
   const recipes = section(page);
   await expect(recipes).toBeVisible();
-  await expect(recipes.getByRole('listitem')).toHaveCount(3);
-  // The order of the board: the recipe with a connector, then the two with no code. No Cursor card:
-  // its connector is not on main yet (FRU-596).
+  await expect(recipes.getByRole('listitem')).toHaveCount(4);
+  // The order of the board: the recipes with a connector, Claude Code then Cursor (FRU-770), then the
+  // two with no code.
   expect(await recipes.locator('[data-recipe]').evaluateAll((all) => all.map((each) => each.dataset.recipe))).toEqual([
     'claude-routine',
+    'cursor-agent',
     'linear-agent',
     'github-actions',
   ]);
   for (const [id, name, badge] of [
     ['claude-routine', 'Claude Code', 'Beta at the provider'],
+    ['cursor-agent', 'Cursor', 'Beta at the provider'],
     ['linear-agent', 'An agent of Linear', 'No code'],
     ['github-actions', 'Claude Code in GitHub Actions', 'No code'],
   ] as const) {
@@ -358,7 +360,7 @@ test('at 390 px in French, the cards and a recipe fit the screen, and nothing sc
   const recipes = section(page, 'Lancer un agent');
   await recipes.scrollIntoViewIfNeeded();
   await expect(recipes.getByText('Sans code', { exact: true })).toHaveCount(2);
-  await expect(recipes.getByText('Bêta chez le fournisseur', { exact: true })).toHaveCount(1);
+  await expect(recipes.getByText('Bêta chez le fournisseur', { exact: true })).toHaveCount(2);
   // One card a row.
   const widths = await recipes.locator('[data-recipe]').evaluateAll((all) => all.map((each) => each.clientWidth));
   expect(Math.min(...widths)).toBeGreaterThan(300);

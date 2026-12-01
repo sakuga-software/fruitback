@@ -201,6 +201,7 @@ export const CATALOGUE = [
   ['Webhook', 'webhook'],
   ['REST API', 'rest'],
   ['Claude Code routine', 'claude-routine'],
+  ['Cursor agent', 'cursor-agent'],
 ] as const;
 
 /** Opens the settings of a connector from its row, and waits for the dialog. */
