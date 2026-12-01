@@ -72,6 +72,10 @@ INSERT INTO site_agent_triggers (site_id, workspace_id, connector_id, moment, en
 INSERT INTO agent_sessions (id, connector_id, site_id, identifiers, session_url, started_at) VALUES
   ('dlv_drill3', 'con_drill1', 'site_drill1', '["FB-1"]', 'https://claude.ai/code/session_drill', 1);
 
+-- FRU-596: the key of one run of a Cursor agent, its digest only.
+INSERT INTO agent_run_keys (id, key_hash, workspace_id, connector_id, delivery_id, site_id, notes, can_reply, created_by, created_at, expires_at) VALUES
+  ('run_drill1', 'drill-not-a-digest-of-a-run-key', 'ws_drill1', 'con_drill1', 'dlv_drill3', 'site_drill1', '["n1"]', false, 'acc_drill1', 1, 3600001);
+
 INSERT INTO email_links (code_hash, email, created_at, expires_at) VALUES
   ('drill-not-a-digest', 'alice@acme.dev', 1, 2);
 
