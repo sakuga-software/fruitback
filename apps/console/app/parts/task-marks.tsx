@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { useLocale } from '../use-locale';
 import { Swatch } from '../ui';
 import { type TaskFields } from './notes-model';
+import { shownName } from '../person-name';
 
 // Each sentence is written out, so the guard of the catalogue finds it.
 const PRIORITY_WORDS = {
@@ -44,7 +45,9 @@ export function TaskMarks({
         </span>
       )}
       {due === undefined ? null : <span>{t('Due {day}', { day: due })}</span>}
-      {assignee === undefined ? null : <span>{t('Assigned to {name}', { name: assignee.name || t('a member') })}</span>}
+      {assignee === undefined ? null : (
+        <span>{t('Assigned to {name}', { name: shownName(assignee.name) ?? t('a member') })}</span>
+      )}
       {labels.map((label) => (
         <span key={label.id} className="inline-flex flex-none items-center gap-[6px]">
           <Swatch colour={label.color} small />
