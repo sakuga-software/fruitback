@@ -62,9 +62,10 @@ async function worker(page: Page, locale: 'en' | 'fr' = 'en'): Promise<void> {
               row('n3', 'The menu hides the cart.'),
               row('n4', 'The cart is empty.'),
               row('n5', 'The footer overlaps the form.'),
+              { ...row('n6', 'The search finds nothing.'), author: { kind: 'member', name: '' } },
             ],
-            total: 5,
-            counts: { all: 5 },
+            total: 6,
+            counts: { all: 6 },
           },
         });
       }
@@ -147,6 +148,32 @@ async function worker(page: Page, locale: 'en' | 'fr' = 'en'): Promise<void> {
               at: '2026-11-30T10:07:00.000Z',
             },
           ]),
+        });
+      }
+      // FRU-774: a member whose account has an empty name, or a name of spaces only.
+      if (pathname === '/console/workspaces/w1/notes/n6') {
+        const json = read('The search finds nothing.', [
+          {
+            id: 'ver_6',
+            kind: 'edit',
+            text: 'The search is empty.',
+            author: { kind: 'member', name: '' },
+            at: '2026-11-30T10:08:00.000Z',
+          },
+          {
+            id: 'ver_7',
+            kind: 'edit',
+            text: 'The search finds no result.',
+            author: { kind: 'admin', name: '   ' },
+            at: '2026-11-30T10:09:00.000Z',
+          },
+        ]);
+
+        return route.fulfill({
+          json: {
+            ...json,
+            note: { ...json.note, comments: [{ id: 'c1', body: 'We see it too.', createdAt: AT, author: '' }] },
+          },
         });
       }
       if (pathname === '/console/workspaces/w1/notes/n5/versions/ver_5/restore') {
@@ -269,5 +296,27 @@ for (const { locale, button, said } of MOVED) {
     await expect(version).toContainText(said);
     // The button stays: the member may try again once the status is the visitor's again.
     await expect(version.getByRole('button', { name: button })).toBeEnabled();
+  });
+}
+
+/** FRU-774: a blank name is no name. The history, « Left by » and the replies say who, in each language. */
+const BLANK = [
+  { locale: 'en', somebody: 'Somebody of the workspace', edited: 'edited the note', left: 'Left by' },
+  { locale: 'fr', somebody: 'Quelqu’un de l’espace de travail', edited: 'a modifié la note', left: 'Laissée par' },
+] as const;
+
+for (const { locale, somebody, edited, left } of BLANK) {
+  test(`names a member with a blank name as somebody of the workspace, in ${locale} (FRU-774)`, async ({ page }) => {
+    await worker(page, locale);
+    await page.goto(`${CONSOLE}/w/w1/notes?task=n6`);
+    const panel = page.getByRole('dialog', { name: /The search finds nothing/ });
+    const versions = panel.locator('[data-task-history] [data-task-version]');
+
+    await expect(versions).toHaveCount(2);
+    // An empty name, then a name of spaces: never a sentence that starts with its verb.
+    await expect(versions.nth(0)).toContainText(`${somebody} ${edited}`);
+    await expect(versions.nth(1)).toContainText(`${somebody} ${edited}`);
+    await expect(panel.getByText(left, { exact: true }).locator('..')).toContainText(somebody);
+    await expect(panel.locator('[data-task-replies] li')).toContainText(somebody);
   });
 }
