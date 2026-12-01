@@ -691,7 +691,9 @@ export type TextPlaces = {
  *
  * - On a site with one place whose store takes an edit (`403 edits-not-taken` elsewhere), while the
  *   note is open (`409 not-open`: a member opens it again with its status first).
- * - The text of before is kept as a version by the member, on a site that keeps every version.
+ * - The text it replaces is kept as a version by the member, on every site (FRU-773). On a site that
+ *   keeps no version, the author's edits write none: without it, a text put back over a newer edit of
+ *   the author would erase that edit with no trace. Kept, the member puts it back in turn.
  * - The same text again writes nothing.
  */
 export async function putTextBack(
@@ -713,18 +715,16 @@ export async function putTextBack(
   if (!EDITABLE_STAGES.has(found.stage)) return { ok: false, error: 'not-open' };
   if (edit.text === found.note.text) return { ok: true, text: found.note.text };
 
-  const version: NewNoteVersion | undefined =
-    target?.keepNoteVersions === true
-      ? {
-          workspace: at.workspace,
-          site: at.site,
-          note: found.note.id,
-          kind: 'edit',
-          text: found.note.text,
-          author: { kind: 'member', account: edit.account },
-          at: Date.now(),
-        }
-      : undefined;
+  // FRU-773: on every site, whatever « Keep every version » says.
+  const version: NewNoteVersion = {
+    workspace: at.workspace,
+    site: at.site,
+    note: found.note.id,
+    kind: 'edit',
+    text: found.note.text,
+    author: { kind: 'member', account: edit.account },
+    at: Date.now(),
+  };
   const answer = await withVersion(
     places.versions,
     version,
