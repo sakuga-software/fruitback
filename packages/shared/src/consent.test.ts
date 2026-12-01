@@ -21,4 +21,9 @@ describe('how long an answer to the banner holds (FRU-772)', () => {
   it('holds an answer of the future: the clock of a browser is not the one of the worker', () => {
     assert.equal(consentHolds(NOW + DAY, NOW), true);
   });
+
+  it('holds no answer whose date is not a number: its age is not known (finding e41b86 of Kentō)', () => {
+    assert.equal(consentHolds(Number.NaN, NOW), false);
+    assert.equal(consentHolds(NOW, Number.NaN), false);
+  });
 });

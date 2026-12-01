@@ -16,7 +16,7 @@ const CONSENT_MS = CONSENT_DAYS * 86_400_000;
 
 /**
  * Whether an answer given at `at` (ms) still holds at `now` (ms): less than `CONSENT_DAYS` days old.
- * An answer of the future holds.
+ * An answer of the future holds. An answer whose date is not a number (`NaN`) does not: its age is not known.
  */
 export function consentHolds(at: number, now: number): boolean {
   return now - at < CONSENT_MS;
