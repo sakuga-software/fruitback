@@ -14,8 +14,11 @@ const KINDS: readonly NoteVersionKind[] = ['edit', 'delete', 'status'];
 function versionOf(row: Row, name: string | null, role: string | null): NoteVersion | undefined {
   const kind = KINDS.find((each) => each === row.kind);
   if (kind === undefined) return undefined;
-  // FRU-707: the status of before, for a version of a status only.
-  const status = kind === 'status' && row.status !== null ? { status: row.status } : {};
+  // FRU-707: the status of before, for a version of a status only. FRU-771: and the status set.
+  const status = {
+    ...(kind === 'status' && row.status !== null ? { status: row.status } : {}),
+    ...(kind === 'status' && row.status_after !== null ? { statusAfter: row.status_after } : {}),
+  };
   if (row.author_kind === 'visitor')
     return { id: row.id, kind, text: row.text, ...status, author: { kind: 'visitor' }, at: Number(row.at) };
   const account = row.author_account_id ?? undefined;
@@ -67,6 +70,7 @@ export function createPostgresNoteVersions(database: Database): NoteVersions {
           kind: version.kind,
           text: version.text,
           status: version.kind === 'status' ? (version.status ?? null) : null,
+          status_after: version.kind === 'status' ? (version.statusAfter ?? null) : null,
           author_kind: version.author.kind,
           author_account_id: version.author.kind === 'member' ? version.author.account : null,
           at: version.at,

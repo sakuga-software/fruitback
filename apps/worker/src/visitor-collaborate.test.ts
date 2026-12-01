@@ -58,11 +58,24 @@ async function settings(site: Site, fields: Record<string, unknown>) {
 const statusOf = (site: Site, issue: string, status: string, who: { key?: string; token?: string }) =>
   site.call('POST', `/feedback/${issue}/status?client=${site.site}`, who, { url: PAGE, status });
 
+/** `POST …/notes/<note>/status` of the console, by Alice, the owner. */
+async function consoleStatusOf(site: Site, note: string, status: string) {
+  const answer = await callOn(
+    site.world,
+    'POST',
+    `/console/workspaces/${site.workspace}/notes/${noteIdOf(site.site, note)}/status`,
+    { token: site.alice.token, body: { status } },
+    { store: site.store },
+  );
+
+  return { status: answer.status, body: (await answer.json()) as Record<string, any> };
+}
+
 /** The versions the worker keeps of a note, oldest first. */
 const versionsOf = async (site: Site, note: string) =>
   rowsOf(
     site.world.database,
-    `SELECT id, kind, text, status, author_kind, author_account_id FROM note_versions WHERE note_id = '${note}' ORDER BY at, id`,
+    `SELECT id, kind, text, status, status_after, author_kind, author_account_id FROM note_versions WHERE note_id = '${note}' ORDER BY at, id`,
   );
 
 const textOf = async (site: Site, note: string) =>
@@ -149,6 +162,7 @@ describe('a visitor edits the open note of another visitor (FRU-707)', () => {
         kind: 'edit',
         text: 'The button is too small.',
         status: null,
+        status_after: null,
         author_kind: 'visitor',
         author_account_id: null,
       },
@@ -230,13 +244,46 @@ describe('a visitor changes the status of the open note of another visitor (FRU-
     assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'progress');
     const [version] = await versionsOf(site, 'vc_1');
     assert.deepEqual(
-      [version?.kind, version?.status, version?.author_kind, version?.author_account_id],
-      ['status', 'own:new', 'visitor', null],
+      [version?.kind, version?.status, version?.status_after, version?.author_kind, version?.author_account_id],
+      ['status', 'own:new', 'own:progress', 'visitor', null],
     );
 
     const put = await putBack(site, 'vc_1', String(version?.id));
     assert.equal(put.status, 200, JSON.stringify(put.body));
     assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'new');
+  });
+
+  it('puts no status back once somebody moved the note since the visitor, and puts it back while it holds', async () => {
+    const site = await aCollaborateSite();
+    assert.equal((await statusOf(site, site.issue, 'own:progress', { key: KEY_B })).status, 200);
+    const [version] = await versionsOf(site, 'vc_1');
+    // Alice, the owner, moves the note herself after the visitor did.
+    assert.equal((await consoleStatusOf(site, 'vc_1', 'own:todo')).status, 200);
+
+    const stale = await putBack(site, 'vc_1', String(version?.id));
+
+    assert.deepEqual([stale.status, stale.body.error], [409, 'status-moved']);
+    assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'todo');
+    // The note is in the status the visitor set again: putting it back undoes no other status.
+    assert.equal((await consoleStatusOf(site, 'vc_1', 'own:progress')).status, 200);
+    const put = await putBack(site, 'vc_1', String(version?.id));
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'new');
+  });
+
+  it('puts back no status from a version that does not say the status set, as one of before 0070', async () => {
+    const site = await aCollaborateSite();
+    assert.equal((await statusOf(site, site.issue, 'own:progress', { key: KEY_B })).status, 200);
+    const [version] = await versionsOf(site, 'vc_1');
+    await rowsOf(
+      site.world.database,
+      `UPDATE note_versions SET status_after = NULL WHERE id = '${String(version?.id)}'`,
+    );
+
+    const put = await putBack(site, 'vc_1', String(version?.id));
+
+    assert.deepEqual([put.status, put.body.error], [409, 'status-moved']);
+    assert.equal((await site.read({ key: KEY_B })).get('vc_1')?.stage, 'progress');
   });
 
   it('keeps no version when a member closes the note between the read and the write', async () => {

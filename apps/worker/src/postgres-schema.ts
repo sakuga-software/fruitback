@@ -1170,6 +1170,9 @@ export const note_versions = pgTable(
     text: text('text').notNull(),
     // FRU-707: a status, the status of before as `own:<key>`, so a member puts it back. NULL for the others.
     status: text('status'),
+    // FRU-771: a status, the status the visitor set, as `own:<key>`. A member puts the status of before
+    // back only while the note is still in it. NULL for the others, and for a status of before 0070.
+    status_after: text('status_after'),
     // `member` or `visitor`, as `note_index.author_kind`. A visitor is named by nothing more.
     author_kind: text('author_kind').notNull(),
     // The account of a member, read again at each read for its name. Empty for a visitor, and once the

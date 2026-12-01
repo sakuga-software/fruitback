@@ -549,18 +549,22 @@ async function setStatus(id: string, request: Request, context: NotesContext): P
  * `undoesVisitor`: the status of before that a visitor changed. A member undoes any action of a
  * visitor (the decision for FRU-707), so the caller's role need not manage the sites there; the
  * caller still sees the tracker and reaches the site (`restoreVersion`).
+ *
+ * FRU-771: `undoes.from` is the status the visitor set. The status of before goes back only while
+ * the note is still in it: a status the team set since stays, `409 status-moved`.
  */
 export async function writeNoteStatus(
   context: NotesContext,
   note: { site: string; note: string },
   key: string,
   asked: unknown,
-  undoesVisitor = false,
+  undoes?: { visitor: boolean; from: string },
 ): Promise<Response> {
   const { headers } = context;
   const answer = await context.accounts.setNoteStatus(context.workspace, note.site, note.note, key, {
     account: context.account,
-    manages: undoesVisitor || context.allowed('manage-sites'),
+    manages: undoes?.visitor === true || context.allowed('manage-sites'),
+    ...(undoes === undefined ? {} : { from: undoes.from }),
   });
   if (!answer.set) {
     switch (answer.reason) {
@@ -576,6 +580,9 @@ export async function writeNoteStatus(
       // No such status of the site now: removed since the list was read, as far as a caller knows.
       case 'unknown-status':
         return json(409, { error: 'status-changed' }, headers);
+      // FRU-771: the team moved the note since the visitor did. Its status stays.
+      case 'status-moved':
+        return json(409, { error: 'status-moved' }, headers);
     }
   }
   if (context.kv !== undefined) await invalidatePages(context.kv, [answer.page]);

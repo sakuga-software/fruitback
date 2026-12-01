@@ -739,7 +739,8 @@ const VERSION_WORDS: Readonly<Record<NoteVersion['kind'], { did: string; before:
  *
  * FRU-707: and who changed its status, with the status of before. A version of an edit or of a status
  * puts back what it kept (« Put this text back », « Put this status back »): a member undoes what a
- * visitor did. A deletion is undone by « Restore » above. A refusal says why, and nothing changes.
+ * visitor did. A deletion is undone by « Restore » above. A refusal says why, and nothing changes:
+ * FRU-771, a status the team set after the visitor stays, and the panel says so.
  */
 function History({
   versions,
@@ -765,11 +766,22 @@ function History({
       onPutBack();
       return;
     }
+    // Kept in English, and translated where it is shown: it follows a change of language.
     const why: Readonly<Record<number, string>> = {
-      403: t('You may not change this note.'),
-      409: t('This note is done or closed: open it again with its status first.'),
+      403: msg('You may not change this note.'),
+      409: msg('This note is done or closed: open it again with its status first.'),
     };
-    setSaid({ of: version.id, text: why[answer.status] ?? t('Nothing was put back. Try again in a moment.') });
+    // FRU-771: someone moved the note since the visitor did, and its status stays.
+    const moved = msg(
+      'Someone changed the status since the visitor did. Nothing was put back: set this status by hand if you still want it.',
+    );
+    setSaid({
+      of: version.id,
+      text:
+        answer.error === 'status-moved'
+          ? moved
+          : (why[answer.status] ?? msg('Nothing was put back. Try again in a moment.')),
+    });
   }
 
   return (
@@ -799,7 +811,7 @@ function History({
                   </Button>
                 </span>
               )}
-              {said?.of === version.id ? <Problem>{said.text}</Problem> : null}
+              {said?.of === version.id ? <Problem>{t(said.text)}</Problem> : null}
             </li>
           );
         })}

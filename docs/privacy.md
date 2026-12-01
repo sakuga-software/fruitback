@@ -226,8 +226,9 @@ visitor, as the site allows each. Fruitback keeps what each such action takes aw
 (whatever « Keep every version » says), in the table `note_versions`:
 
 - What: the text before an edit, the text of the note when it was deleted, and for a change of status
-  the text then and the status of before. With the moment, and « a visitor » and nothing more: no key,
-  no digest of it, no name, no address, no IP.
+  the text then, the status of before and the status the visitor set (a member puts the status of
+  before back only while the note is still in it). With the moment, and « a visitor » and nothing
+  more: no key, no digest of it, no name, no address, no IP.
 - Who reads it: the members, admins and owners of the workspace, in the history of the note in the
   console, who put the text or the status back from there. A guest and the widget read none.
 - How long: as the versions above, as long as the note is in the index of its site, 50 at most.

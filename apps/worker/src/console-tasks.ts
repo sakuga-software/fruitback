@@ -410,7 +410,9 @@ async function restoreNote(
  *   name of the member (`putTextBack`). `409 not-open` on a note done or closed: its status first.
  * - **A status**: the status of before that a visitor changed, as `POST …/notes/<note>/status` writes
  *   it. Any role that sees the tracker may: a member undoes any action of a visitor, whether or not
- *   the role manages the sites (`writeNoteStatus` with `undoesVisitor`).
+ *   the role manages the sites (`writeNoteStatus` with `undoes`). FRU-771: only while the note is still
+ *   in the status the visitor set, read under the lock of the write: `409 status-moved` when the team
+ *   moved it since, and for a version of before 0070, which does not say the status set.
  * - **A deletion** is undone by « Restore » of the note (`POST …/notes/<note>/restore`): `409
  *   not-restorable` here.
  *
@@ -441,8 +443,13 @@ async function restoreVersion(
     if (context.tasks === 'off') return json(403, { error: 'tasks-off' }, headers);
     const own = ownKeyOf(version.status);
     if ('error' in own) return json(409, { error: 'not-restorable' }, headers);
+    // FRU-771: with no status set to compare, the status of the team might be undone. It stays.
+    if (version.statusAfter === undefined) return json(409, { error: 'status-moved' }, headers);
 
-    return writeNoteStatus(context, note, own.key, version.status, version.author.kind === 'visitor');
+    return writeNoteStatus(context, note, own.key, version.status, {
+      visitor: version.author.kind === 'visitor',
+      from: version.statusAfter,
+    });
   }
   if (version.kind !== 'edit') return json(409, { error: 'not-restorable' }, headers);
   // Read now: a person who left the workspace a second ago is refused, as for a reply.

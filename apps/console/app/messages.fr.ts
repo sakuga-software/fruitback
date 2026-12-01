@@ -829,6 +829,8 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'This note is done or closed: open it again with its status first.':
     'Cette note est terminée ou fermée : rouvrez-la d’abord avec son statut.',
   'Nothing was put back. Try again in a moment.': 'Rien n’a été remis. Réessayez dans un instant.',
+  'Someone changed the status since the visitor did. Nothing was put back: set this status by hand if you still want it.':
+    'Quelqu’un a changé le statut depuis le changement du visiteur. Rien n’a été remis : posez ce statut à la main si vous le voulez toujours.',
   Before: 'Avant',
   'Its text then': 'Son texte à ce moment',
   'Deleted notes': 'Notes supprimées',

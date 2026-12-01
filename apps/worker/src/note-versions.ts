@@ -9,7 +9,9 @@
  *   /feedback/<id>/withdraw`). The version holds the text the note had then.
  * - `status` (FRU-707): a visitor puts the note of another visitor in another status (`POST
  *   /feedback/<id>/status`). The version holds the text the note had then, and `status`, the status of
- *   before as `own:<key>`.
+ *   before as `own:<key>`. FRU-771: and `statusAfter`, the status the visitor set. A member puts the
+ *   status of before back only while the note is still in `statusAfter`: a status the team set since
+ *   is never undone without a word (`409 status-moved`).
  *
  * FRU-707: an action of a visitor on the note of **another** visitor writes its version on every site,
  * whatever `keepNoteVersions` says: it is how a member sees it and undoes it (« Put this text back »,
@@ -35,6 +37,11 @@ export type NoteVersion = {
   text: string;
   /** A status (FRU-707): the status of before, as `own:<key>`. Absent for the other kinds. */
   status?: string;
+  /**
+   * A status (FRU-771): the status the visitor set, as `own:<key>`. Absent for the other kinds, and for a
+   * version written before migration 0070: its status is not put back.
+   */
+  statusAfter?: string;
   /**
    * Who did it. A member by their account, and the name and the role it has now while it is still a
    * member of the workspace, as `ListedNote.author` names one. A visitor by nothing more.
