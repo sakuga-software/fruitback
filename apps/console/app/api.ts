@@ -9,7 +9,7 @@
  */
 
 import { type Appearance, forgetAppearance } from './appearance.ts';
-import { type Consent, followConsent, oneAtATime } from './consent.ts';
+import { type Sent, followConsent, oneAtATime } from './consent.ts';
 import { followAccount } from './funnel.ts';
 import { locale } from './i18n.ts';
 import type { PluginKind } from './trackers/plugin.ts';
@@ -28,6 +28,8 @@ export type Account = {
   appearance?: unknown;
   /** The answer of the person to the banner of the funnel of the Cloud (FRU-755), when they gave one. */
   analyticsConsent?: 'granted' | 'denied';
+  /** When they gave it (FRU-769), ISO 8601: the console keeps the more recent of it and its cookie. */
+  analyticsConsentAt?: string;
 };
 export type Role = 'owner' | 'admin' | 'member' | 'guest';
 /**
@@ -735,8 +737,8 @@ async function ask<T>(
       tabAccount = id;
       endSeen = false;
       lastMe = result.data as Me;
-      // FRU-758: the answer of this browser fills an account that holds none (`followConsent`); an answer
-      // the account holds may be newer, and stays.
+      // FRU-758, FRU-769: the more recent answer, of the account or of this browser, goes to the other
+      // (`followConsent`).
       followConsent(lastMe.account, saveConsent);
       // FRU-756: PostHog learns who the browser is once signed in, after « Accept » only.
       followAccount(id);
@@ -753,11 +755,11 @@ export function saveAppearance(appearance: Appearance | null): Promise<boolean> 
 
 /**
  * Keeps the answer of the person to the banner of the funnel with their account (FRU-755, FRU-758),
- * so that the worker knows it. `false` when it did not take it: the cookie of this browser keeps it,
- * and the next `/console/me` sends it again.
+ * and when they gave it (FRU-769), so that the worker knows it. `false` when it did not take it: the
+ * cookie of this browser keeps it, and the next `/console/me` sends it again.
  */
-export const saveConsent: (consent: Consent) => Promise<boolean> = oneAtATime((consent: Consent) =>
-  call('POST', '/console/me/analytics-consent', { consent }, { quiet: true }).then((answer) => answer.ok),
+export const saveConsent: (answer: Sent) => Promise<boolean> = oneAtATime((answer: Sent) =>
+  call('POST', '/console/me/analytics-consent', answer, { quiet: true }).then((reply) => reply.ok),
 );
 
 /** Whether a person is signed in in this tab: a `/console/me` answered, and no `401` since. */

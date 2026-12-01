@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { analyticsTarget, chooseConsent, consentOfBrowser, onReopen, sendClick } from './consent';
+import { analyticsTarget, chooseConsent, consentOfBrowser, onConsent, onReopen, sendClick } from './consent';
 import { saveConsent, signedIn } from './api';
 import { t } from './i18n';
 import { Button } from './ui';
@@ -24,27 +24,34 @@ export function ConsentBanner() {
 
   useEffect(() => {
     let current = true;
-    const ask = () =>
+    // `again`: « Cookie settings » asked. Otherwise the banner asks only while this browser holds no
+    // answer: the one of the account may have come in the meantime (FRU-769).
+    const ask = (again: boolean) =>
       void analyticsTarget().then((target) => {
-        if (current && target !== undefined) setOpen(true);
+        if (current && target !== undefined && (again || consentOfBrowser() === undefined)) setOpen(true);
       });
-    if (consentOfBrowser() === undefined) ask();
-    const stop = onReopen(ask);
+    if (consentOfBrowser() === undefined) ask(false);
+    const stopReopen = onReopen(() => ask(true));
+    // An answer given here, or the one of the account written in this browser: nothing left to ask.
+    const stopConsent = onConsent(() => setOpen(false));
 
     return () => {
       current = false;
-      stop();
+      stopReopen();
+      stopConsent();
     };
   }, []);
 
   if (!open) return null;
 
   const answer = (consent: 'granted' | 'denied') => {
-    chooseConsent(consent);
+    const now = new Date();
+    chooseConsent(consent, now);
     setOpen(false);
-    // The worker knows the answer of a signed-in person: their steps name them, or nobody. A click given
-    // before the page knows who is signed in goes to the account at the next `/console/me` (finding 8e26a4 of Kentō).
-    sendClick(consent, signedIn(), saveConsent);
+    // The worker knows the answer of a signed-in person, and when: their steps name them, or nobody. A
+    // click given before the page knows who is signed in goes to the account at the next `/console/me`
+    // (finding 8e26a4 of Kentō).
+    sendClick(consent, signedIn(), saveConsent, now);
   };
 
   return (

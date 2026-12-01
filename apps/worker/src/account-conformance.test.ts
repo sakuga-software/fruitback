@@ -980,7 +980,7 @@ const VIOLATIONS: Violation<AccountStore>[] = [
     breaks: 'keeps the answer of a person to the funnel with their account alone, and the owner reads it (FRU-755)',
     by: 'writes the answer of one person on every account',
     replace: {
-      after: 'async setAnalyticsConsent(person, consent, now) {',
+      after: 'async setAnalyticsConsent(person, consent, now, at = now) {',
       from: '.where(eq(user.id, person))',
       to: '.where(sql`true`)',
     },

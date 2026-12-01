@@ -811,8 +811,17 @@ export type AccountStore = {
    * answer. `analytics.ts` reads it before a step names the account.
    */
   analyticsConsentOf(account: string): Promise<AnalyticsConsent | undefined>;
-  /** Keeps the consent of the person, and when they gave it. `undefined` removes both. */
-  setAnalyticsConsent(account: string, consent: AnalyticsConsent | undefined, now: number): Promise<void>;
+  /**
+   * The consent of the person and when they gave it (FRU-769), for `GET /console/me`: the console keeps
+   * the more recent of this answer and the one of its browser. `at` is absent when the account holds no
+   * date. `undefined` when they did not answer.
+   */
+  analyticsAnswerOf(account: string): Promise<{ consent: AnalyticsConsent; at?: number } | undefined>;
+  /**
+   * Keeps the consent of the person, and when they gave it: `at`, or `now` without it. `undefined`
+   * removes both.
+   */
+  setAnalyticsConsent(account: string, consent: AnalyticsConsent | undefined, now: number, at?: number): Promise<void>;
   /**
    * The owner of a workspace and their consent (FRU-755), for a step a visitor of one of its sites
    * caused. The first owner when there are several. `undefined`: no such workspace, or no owner.

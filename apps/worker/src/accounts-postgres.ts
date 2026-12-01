@@ -1122,13 +1122,27 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       return readAnalyticsConsent(rows[0]?.consent);
     },
 
-    async setAnalyticsConsent(person, consent, now) {
+    async analyticsAnswerOf(person) {
+      const rows = await run((db) =>
+        db
+          .select({ consent: user.analyticsConsent, at: user.analyticsConsentAt })
+          .from(user)
+          .where(eq(user.id, person)),
+      );
+      const consent = readAnalyticsConsent(rows[0]?.consent);
+      if (consent === undefined) return undefined;
+      const at = rows[0]?.at;
+
+      return at instanceof Date ? { consent, at: at.getTime() } : { consent };
+    },
+
+    async setAnalyticsConsent(person, consent, now, at = now) {
       await run((db) =>
         db
           .update(user)
           .set({
             analyticsConsent: consent ?? null,
-            analyticsConsentAt: consent === undefined ? null : new Date(now),
+            analyticsConsentAt: consent === undefined ? null : new Date(at),
             updatedAt: new Date(now),
           })
           .where(eq(user.id, person)),
