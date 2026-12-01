@@ -3,6 +3,7 @@ import { describe, it } from 'vitest';
 import { MAX_PERSON_NAME } from './accounts.ts';
 import { MIGRATED_DATABASES, databasesOfACase } from './auth.fixture.ts';
 import { workerOf } from './auth-worker.fixture.ts';
+import { rowsOf } from './postgres.fixture.ts';
 
 /**
  * The name a person signs their notes with (FRU-249), set by `POST /console/me/name`.
@@ -143,6 +144,17 @@ for (const { label, open, skip } of MIGRATED_DATABASES) {
       assert.equal((await worker.call('/console/me/name', { body: { name: 'Bob' }, headers: bob })).status, 200);
       assert.equal(await nameOf(bob), 'Bob');
       assert.equal(await nameOf(), undefined);
+    });
+
+    it('signs no name for a person whose account name is blank, so their notes fall back to the address (FRU-776)', async () => {
+      const { worker, headers } = await signedIn();
+      // A provider can give a name of spaces at a sign-in: `/console/me/name` refuses one.
+      await rowsOf(worker.database, `UPDATE "user" SET name = '   ' WHERE email = 'alice@acme.dev'`);
+
+      const paired = await extensionOf(worker, headers);
+
+      assert.equal(claimsOf(paired.accessToken).name, undefined);
+      assert.equal(claimsOf(paired.accessToken).email, 'alice@acme.dev');
     });
 
     it('signs the next access token of an extension with the new name, and leaves the token in hand as it was', async () => {

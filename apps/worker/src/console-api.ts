@@ -1672,7 +1672,7 @@ export async function handleConsoleApi(
         subject: account.id,
         email: account.email,
         workspace: workspaceId as string,
-        ...(account.name === undefined ? {} : { name: account.name }),
+        ...(shownName(account.name) === undefined ? {} : { name: shownName(account.name) }),
       },
       context.now,
     );
