@@ -216,7 +216,8 @@ for its members, what an edit or a deletion takes away from a note, wherever the
 - Why: so that an edit or a deletion of a note left on a public page cannot take away from the team
   what it already read, or rewrite a note once it was acted on. A site whose authors must be able to
   take a text out for good turns the switch off: nothing is kept from then, and an edit is again the
-  only copy. The versions kept before stay with their note.
+  only copy, until a member puts another text back over it from the history (below). The versions
+  kept before stay with their note.
 
 ### What a visitor does to the note of another visitor (FRU-707)
 
@@ -233,6 +234,10 @@ visitor, as the site allows each. Fruitback keeps what each such action takes aw
   console, who put the text or the status back from there. A guest and the widget read none.
 - How long: as the versions above, as long as the note is in the index of its site, 50 at most.
 - Why: so that a member can undo anything a visitor did to the note of somebody else.
+
+When a member puts a text back from the history (« Put this text back »), the text it replaces is kept
+the same way, as a version of that member, on every site: on a site that keeps no version, it may be
+a newer edit of the author, and it is not erased with no trace.
 
 A note deleted this way is kept and restored as a note deleted by its visitor (below). The reply that
 an edit or a deletion writes under the note names « a visitor », never the name the note was sent
