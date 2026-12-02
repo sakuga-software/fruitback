@@ -687,6 +687,9 @@ What the worker sends, from its own address, after it answered the request:
   (`$process_person_profile: false`): no id of an account, no id of a workspace, nothing to link two
   steps. A step of a site (`widget_first_seen`, `first_note`) is caused by a visitor of the site, and
   takes the choice of the owner of its workspace.
+- A choice holds 180 days from the moment it was given, as the cookie of the banner does. An
+  « Accept » older than that names nobody: the banner asks again, and until the person answers, a
+  step carries a random id, as without the consent.
 - Never, whatever the choice: an e-mail, a name, the text of a note, an address of a page or of a
   site, or anything of a visitor. The worker sends from its own address and asks PostHog for no
   place (`$geoip_disable`), so PostHog never sees the address of a person.

@@ -1128,14 +1128,6 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       );
     },
 
-    async analyticsConsentOf(person) {
-      const rows = await run((db) =>
-        db.select({ consent: user.analyticsConsent }).from(user).where(eq(user.id, person)),
-      );
-
-      return readAnalyticsConsent(rows[0]?.consent);
-    },
-
     async analyticsAnswerOf(person) {
       const rows = await run((db) =>
         db
@@ -1166,7 +1158,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
     async ownerConsentOf(workspace) {
       const [row] = await run((db) =>
         db
-          .select({ account: member.userId, consent: user.analyticsConsent })
+          .select({ account: member.userId, consent: user.analyticsConsent, at: user.analyticsConsentAt })
           .from(member)
           .innerJoin(user, eq(user.id, member.userId))
           .where(and(eq(member.organizationId, workspace), eq(member.role, 'owner')))
@@ -1175,8 +1167,11 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       );
       if (row === undefined) return undefined;
       const consent = readAnalyticsConsent(row.consent);
+      if (consent === undefined) return { account: row.account };
 
-      return { account: row.account, ...(consent === undefined ? {} : { consent }) };
+      return row.at instanceof Date
+        ? { account: row.account, consent, at: row.at.getTime() }
+        : { account: row.account, consent };
     },
 
     async setName(person, name) {

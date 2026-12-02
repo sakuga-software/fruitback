@@ -141,25 +141,27 @@ export function accountCases(it: Declare<AccountStore>): void {
   it('keeps the answer of a person to the funnel with their account alone, and the owner reads it (FRU-755)', async (store) => {
     const { alice, workspace } = await world(store);
     const { bob, workspace: globex } = await otherWorld(store);
-    assert.equal(await store.analyticsConsentOf(alice.id), undefined);
+    assert.equal(await store.analyticsAnswerOf(alice.id), undefined);
     assert.deepEqual(await store.ownerConsentOf(workspace.id), { account: alice.id });
 
     await store.setAnalyticsConsent(alice.id, 'granted', Date.parse('2026-11-28T10:00:00Z'));
-    assert.equal(await store.analyticsConsentOf(alice.id), 'granted');
-    // FRU-769: and when, for the console.
+    // FRU-769: and when, for the console and for the funnel (FRU-772).
     assert.deepEqual(await store.analyticsAnswerOf(alice.id), {
       consent: 'granted',
       at: Date.parse('2026-11-28T10:00:00Z'),
     });
     assert.equal(await store.analyticsAnswerOf(bob.id), undefined);
-    assert.equal(await store.analyticsConsentOf(bob.id), undefined);
-    assert.deepEqual(await store.ownerConsentOf(workspace.id), { account: alice.id, consent: 'granted' });
+    assert.deepEqual(await store.ownerConsentOf(workspace.id), {
+      account: alice.id,
+      consent: 'granted',
+      at: Date.parse('2026-11-28T10:00:00Z'),
+    });
     assert.deepEqual(await store.ownerConsentOf(globex.id), { account: bob.id });
     await store.signIn(ALICE);
-    assert.equal(await store.analyticsConsentOf(alice.id), 'granted', 'a sign-in changed it');
+    assert.equal((await store.analyticsAnswerOf(alice.id))?.consent, 'granted', 'a sign-in changed it');
 
     await store.setAnalyticsConsent(alice.id, 'denied', Date.parse('2026-11-28T11:00:00Z'));
-    assert.equal(await store.analyticsConsentOf(alice.id), 'denied');
+    assert.equal((await store.analyticsAnswerOf(alice.id))?.consent, 'denied');
     // An answer given before it reached the worker keeps its own date.
     await store.setAnalyticsConsent(
       alice.id,
@@ -171,10 +173,15 @@ export function accountCases(it: Declare<AccountStore>): void {
       consent: 'granted',
       at: Date.parse('2026-11-20T00:00:00Z'),
     });
+    assert.deepEqual(await store.ownerConsentOf(workspace.id), {
+      account: alice.id,
+      consent: 'granted',
+      at: Date.parse('2026-11-20T00:00:00Z'),
+    });
     await store.setAnalyticsConsent(alice.id, undefined, Date.parse('2026-11-28T12:00:00Z'));
-    assert.equal(await store.analyticsConsentOf(alice.id), undefined);
     assert.equal(await store.analyticsAnswerOf(alice.id), undefined);
-    assert.equal(await store.analyticsConsentOf('acc_nobody'), undefined);
+    assert.deepEqual(await store.ownerConsentOf(workspace.id), { account: alice.id });
+    assert.equal(await store.analyticsAnswerOf('acc_nobody'), undefined);
     assert.equal(await store.ownerConsentOf('ws_nobody'), undefined);
   });
 
