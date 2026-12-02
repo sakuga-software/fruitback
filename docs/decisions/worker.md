@@ -1968,10 +1968,16 @@ site opened to anyone, a site closed again when a caller names no `writers`, and
 - **The text keeps no such check** (FRU-771). A version of an edit keeps the text of before, so the
   text an edit set is the next version's, or the note's. On a site that keeps every version, « Put
   this text back » is how a member goes back several edits at once: a check that the text is still
-  the one the edit set would refuse every version but the last. And there the text it replaces is
-  kept as a version of the member, so nothing is lost. On a site that keeps no version, a newer edit
-  of the author writes no version, and a text put back over it is not kept: that gap stays, named
-  here.
+  the one the edit set would refuse every version but the last.
+- **A text put back keeps the text it replaces, on every site** (FRU-773), as a version of the
+  member, whatever « Keep every version » says. On a site that keeps no version, an edit of the
+  author writes none: a text put back over a newer edit of the author erased it with no trace (the
+  gap #1050 named here). A refusal (`409`) was the other way, and was not taken: the member keeps
+  their action, the history shows what was replaced, and a member puts it back in turn. The author's
+  own edits still keep nothing there: only a text that a member replaces from the history is kept,
+  and the history shows it to the members only, as every version. The text kept is the one read
+  before the write, as for an edit: an edit of the author in the same instant is not kept.
+  `visitor-collaborate.test.ts` holds it, and takes the version out of a copy of `putTextBack`.
 - **A version that did not happen is taken back**: when a member closes the note between the read
   and the write of a visitor's status, the store answers `status-changed`, `withVersion` forgets the
   version it kept, and the history shows nothing the visitor did not do.
