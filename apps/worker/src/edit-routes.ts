@@ -21,6 +21,7 @@ import {
   takesWithdrawals,
 } from './store.ts';
 import { type VisitorAction, type VisitorNoteOwner, isVisitorAuthor, visitorAuthor } from './visitor-key.ts';
+import { shownName } from './person-name.ts';
 
 /** `POST /feedback/<id>/text`: the text of a note, edited by the person who left it (FRU-475, FRU-605). */
 export const EDIT_PATH = /^\/feedback\/([A-Za-z0-9_-]{1,100})\/text$/;
@@ -132,7 +133,7 @@ async function replyAuthorOf(
   const membership = memberships.find((each) => each.workspace.id === workspace);
   if (person === undefined || membership === undefined) return undefined;
 
-  return { kind: 'member', name: person.name ?? person.email, workspace: membership.workspace.name };
+  return { kind: 'member', name: shownName(person.name) ?? person.email, workspace: membership.workspace.name };
 }
 
 /**
@@ -641,7 +642,11 @@ export async function postMove(
       const answer = await store.move(
         { issue: found.id, clientId },
         {
-          author: { kind: 'member', name: person.name ?? person.email, workspace: membership.workspace.name },
+          author: {
+            kind: 'member',
+            name: shownName(person.name) ?? person.email,
+            workspace: membership.workspace.name,
+          },
           anchor: anchor.data,
           viewport: viewport.data,
           note: found.note,

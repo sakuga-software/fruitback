@@ -25,6 +25,7 @@ import { MailError, type Mailer, invitationMessage } from './mail.ts';
 import type { SessionStore } from './session.ts';
 import { forgetSeenOf } from './last-seen.ts';
 import { refusedWhileSuspended } from './workspace-suspension.ts';
+import { shownName } from './person-name.ts';
 
 /**
  * The routes of the organization plugin of better-auth, under `/console/auth/organization/` (FRU-149).
@@ -816,7 +817,7 @@ async function messageOf(
   return invitationMessage(
     invitation.to,
     {
-      inviter: inviter?.name || inviter?.email || 'Somebody',
+      inviter: shownName(inviter?.name) ?? inviter?.email ?? 'Somebody',
       workspace: named?.workspace.name ?? 'a workspace',
       role: invitation.role,
       link: `${new URL(context.consoleUrl).origin}/invitations`,
@@ -857,7 +858,7 @@ export async function mailAdminInvitation(
       invitationMessage(
         invitation.to,
         {
-          inviter: invitation.inviter.name || invitation.inviter.email,
+          inviter: shownName(invitation.inviter.name) ?? invitation.inviter.email,
           workspace: invitation.workspace.name,
           role: invitation.role,
           link: `${new URL(context.consoleUrl).origin}/invitations`,

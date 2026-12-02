@@ -6,6 +6,7 @@ import { MAX_BODY_BYTES, parseJsonObject, readBoundedText } from './bounded-body
 import type { Kv } from './kv.ts';
 import { MCP_PATH } from './mcp.ts';
 import { digest } from './session.ts';
+import { shownName } from './person-name.ts';
 
 /**
  * OAuth for the MCP server (FRU-467, `docs/decisions/agents.md`, `SECURITY.md`): how a client that
@@ -678,7 +679,11 @@ export async function handleConsoleOAuth(
       redirectUri: pending.redirectUri,
       scopes: pending.scopes,
       expiresAt: new Date(pending.expiresAt).toISOString(),
-      account: { id: account.id, email: account.email, ...(account.name === undefined ? {} : { name: account.name }) },
+      account: {
+        id: account.id,
+        email: account.email,
+        ...(shownName(account.name) === undefined ? {} : { name: shownName(account.name) }),
+      },
       workspaces,
       defaultDays: DEFAULT_KEY_DAYS,
     });
