@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { consentHolds } from '@fruitback/shared';
 import type { PostHogSettings, WorkerConfig } from './env.ts';
 import { json } from './http.ts';
 import type { Channel } from './notes-index.ts';
@@ -13,10 +14,11 @@ import { isCloudWorker } from './pair-page.ts';
  * - **On the Cloud only.** A step is sent when `FRUITBACK_POSTHOG_KEY` is set **and** the host of
  *   `FRUITBACK_PUBLIC_URL` is the host of the Cloud (`isCloudWorker`). A self-hosted worker with a key
  *   sends nothing, and the boot says so (`funnelNotice`).
- * - **The identity is the consent of the person.** With `granted` on the account, `distinct_id` is
- *   the account id and the workspace is a group. Otherwise a random id used once, and
- *   `$process_person_profile: false`: no account id, no workspace id. A step of a site (a visitor
- *   caused it) takes the consent of the owner of its workspace.
+ * - **The identity is the consent of the person.** With `granted` on the account, given less than
+ *   `CONSENT_DAYS` (180) days ago, `distinct_id` is the account id and the workspace is a group
+ *   (FRU-772: the console asks again after those days, so an older answer is none). Otherwise a random
+ *   id used once, and `$process_person_profile: false`: no account id, no workspace id. A step of a
+ *   site (a visitor caused it) takes the consent of the owner of its workspace.
  * - **Never** an e-mail, a name, the text of a note, an address of a page, or anything of a visitor.
  *   The properties are the step and its kind, and nothing else.
  * - **A send never slows a request and never fails one.** `step` returns at once; the send runs
@@ -41,12 +43,12 @@ export type FunnelStep =
   | { event: 'widget_first_seen'; workspace: string; way: Channel }
   | { event: 'first_note'; workspace: string; channel: Channel };
 
-/** What the funnel reads of the accounts to know who consented. */
+/** What the funnel reads of the accounts to know who consented, and when (ms). */
 export type ConsentReads = {
-  /** The consent written on an account, or `undefined`. */
-  analyticsConsentOf(account: string): Promise<AnalyticsConsent | undefined>;
-  /** The owner of a workspace and their consent, or `undefined` for a workspace with no owner. */
-  ownerConsentOf(workspace: string): Promise<{ account: string; consent?: AnalyticsConsent } | undefined>;
+  /** The consent written on an account and when it was given, or `undefined`. */
+  analyticsAnswerOf(account: string): Promise<{ consent: AnalyticsConsent; at?: number } | undefined>;
+  /** The owner of a workspace, their consent and when, or `undefined` for a workspace with no owner. */
+  ownerConsentOf(workspace: string): Promise<{ account: string; consent?: AnalyticsConsent; at?: number } | undefined>;
 };
 
 export type Funnel = {
@@ -165,13 +167,16 @@ export function createFunnel(settings: PostHogSettings | undefined, seams: Funne
     if (!answer.ok) throw new Error(`PostHog answered ${answer.status}`);
   };
 
-  /** Who a step names: the account that consented, or nobody. */
+  /**
+   * Who a step names: the account that consented less than `CONSENT_DAYS` days ago, or nobody
+   * (FRU-772). A consent with no date names nobody: its age is not known.
+   */
   const identityOf = async (step: FunnelStep): Promise<{ distinctId: string; more: Record<string, unknown> }> => {
     const who =
       'account' in step
-        ? { account: step.account, consent: await seams.accounts.analyticsConsentOf(step.account) }
+        ? { account: step.account, ...(await seams.accounts.analyticsAnswerOf(step.account)) }
         : await seams.accounts.ownerConsentOf(step.workspace);
-    if (who?.consent === 'granted') {
+    if (who?.consent === 'granted' && who.at !== undefined && consentHolds(who.at, now())) {
       return {
         distinctId: who.account,
         more: 'workspace' in step ? { $groups: { workspace: step.workspace } } : {},

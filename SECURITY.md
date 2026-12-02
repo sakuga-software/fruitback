@@ -1295,8 +1295,10 @@ Each holds under these conditions, which the worker checks, never the widget alo
   under the lock of the write: a status somebody set since stays, `409 status-moved`
   (test:`puts no status back once somebody moved the note since the visitor, and puts it back while it holds`,
   test:`puts back no status from a version that does not say the status set, as one of before 0070`).
-  The text has no such check: a text put back is kept as a version on a site that keeps every
-  version, and goes back whatever the text is now.
+  The text has no such check, and goes back whatever the text is now; the text it replaces is kept
+  as a version of the member on every site, whatever « Keep every version » says, so a newer edit
+  of the author is not erased with no trace where its edits keep no version
+  (test:`keeps a newer text of the author as a version when a member puts an older one back, on a site that keeps no version`).
   The reply of an edit or of a deletion names « a visitor », never the name the note was sent with.
 - A visitor's status sends no e-mail of a note done and calls no trigger of the site: a visitor does
   not speak for the team. Each action counts with the replies of the minute of the visitor.
@@ -2185,7 +2187,10 @@ the rules; `docs/privacy.md` says what is sent.
   a workspace: test:`sends no account id and no workspace id without the consent, and the account
   id with it`, and test:`names the account and its workspace when the person consented, and nobody
   when not`. A step of a site takes the consent of the owner of its workspace (test:`takes the
-  consent of the owner of the workspace for a step of a site`). Whatever the consent, no step
+  consent of the owner of the workspace for a step of a site`). A consent holds 180 days from when it
+  was given (`CONSENT_DAYS` of `@fruitback/shared`, the lifetime of the cookie of the console), and
+  an older one, or one with no date, names nobody: test:`names nobody on an answer older than 180 days, as the console asks again then`,
+  and test:`names nobody on an acceptance of the account older than 180 days, and names the person again on a new one`. Whatever the consent, no step
   carries an e-mail, a name, the text of a note, an address of a page or of a site, or anything of a
   visitor: each step has one property, its kind, written in `propertiesOf`.
 - A person writes their own answer, and nobody else's. `POST /console/me/analytics-consent`

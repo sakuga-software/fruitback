@@ -39,6 +39,8 @@ export type CallOptions = {
   headers?: Record<string, string>;
   /** Bytes sent as they are, with their `Content-Type`, in the place of a JSON `body` (FRU-428). */
   raw?: { bytes: Uint8Array; type: string };
+  /** The handler: the real one when absent, or a copy of it with a guard taken out (`mutatedModule`). */
+  handle?: typeof handleRequest;
 };
 
 /**
@@ -97,7 +99,7 @@ export function callOn(
   if (options.raw !== undefined) headers['Content-Type'] = options.raw.type;
   ip += 1;
 
-  return handleRequest(
+  return (options.handle ?? handleRequest)(
     new Request(`${WORKER}${path}`, {
       method,
       headers: { ...headers, ...options.headers },

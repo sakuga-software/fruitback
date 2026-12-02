@@ -83,13 +83,13 @@ const textOf = async (site: Site, note: string) =>
     .map((row) => JSON.parse(String(row.payload)) as { id: string; text: string })
     .find((each) => each.id === note)?.text;
 
-/** `POST …/notes/<note>/versions/<version>/restore` of the console, by `token`. */
+/** `POST …/notes/<note>/versions/<version>/restore` of the console, by `token`, through the handler of the site. */
 async function putBack(site: Site, note: string, version: string, token = site.alice.token) {
   const answer = await callOn(
     site.world,
     'POST',
     `/console/workspaces/${site.workspace}/notes/${noteIdOf(site.site, note)}/versions/${version}/restore`,
-    { token },
+    { token, handle: site.handle },
     // The store the page writes to: the console reads the note there.
     { store: site.store },
   );
@@ -198,6 +198,62 @@ describe('a visitor edits the open note of another visitor (FRU-707)', () => {
     assert.equal((await site.read({ key: KEY_A })).get('vc_1')?.note.text, 'The button is too small.');
     // A version of another note is none of this one.
     assert.equal((await putBack(site, 'vc_m', String(version?.id))).status, 404);
+  });
+
+  it('keeps a newer text of the author as a version when a member puts an older one back, on a site that keeps no version', async () => {
+    const site = await aCollaborateSite();
+    await site.edit(site.issue, 'Rewritten by somebody else', { key: KEY_B });
+    // The author writes again: on a site that keeps no version, their own edit keeps none.
+    const mine = await site.edit(site.issue, 'The button of the Latte is too small, on mobile.', { key: KEY_A });
+    assert.equal(mine.status, 200, JSON.stringify(mine.body));
+    const [byVisitor] = await versionsOf(site, 'vc_1');
+    assert.equal((await versionsOf(site, 'vc_1')).length, 1);
+
+    const put = await putBack(site, 'vc_1', String(byVisitor?.id));
+
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    assert.equal(await textOf(site, 'vc_1'), 'The button is too small.');
+    // FRU-773: the text it replaced is kept, by the member who put the other back.
+    const kept = (await versionsOf(site, 'vc_1')).at(-1);
+    assert.deepEqual(
+      { ...kept, id: undefined },
+      {
+        id: undefined,
+        kind: 'edit',
+        text: 'The button of the Latte is too small, on mobile.',
+        status: null,
+        status_after: null,
+        author_kind: 'member',
+        author_account_id: site.alice.id,
+      },
+    );
+    // And a member puts it back in turn: nothing the author wrote is lost.
+    const again = await putBack(site, 'vc_1', String(kept?.id));
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(await textOf(site, 'vc_1'), 'The button of the Latte is too small, on mobile.');
+  });
+
+  it('puts a text back the same way on a site that keeps every version', async () => {
+    const site = await aCollaborateSite(EVERY_RIGHT, true);
+    await site.edit(site.issue, 'Rewritten by somebody else', { key: KEY_B });
+    await site.edit(site.issue, 'The button of the Latte is too small, on mobile.', { key: KEY_A });
+    const [byVisitor, byAuthor] = await versionsOf(site, 'vc_1');
+    // There, the author's edit kept the text of before too.
+    assert.deepEqual([byVisitor?.text, byAuthor?.text], ['The button is too small.', 'Rewritten by somebody else']);
+
+    // A member goes back two edits at once: no check refuses a version that is not the last.
+    const put = await putBack(site, 'vc_1', String(byVisitor?.id));
+
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    assert.equal(await textOf(site, 'vc_1'), 'The button is too small.');
+    assert.deepEqual(
+      (await versionsOf(site, 'vc_1')).map((each) => [each.text, each.author_kind]),
+      [
+        ['The button is too small.', 'visitor'],
+        ['Rewritten by somebody else', 'visitor'],
+        ['The button of the Latte is too small, on mobile.', 'member'],
+      ],
+    );
   });
 });
 
@@ -404,6 +460,20 @@ describe('the guards of « On notes of others », each planted out (FRU-707)', (
         await site.edit(site.issue, 'Another text', { key: KEY_B });
 
         return (await versionsOf(site, 'vc_1')).length === 1;
+      },
+    },
+    {
+      guard: 'a text a member puts back keeps the text it replaces on every site',
+      file: 'edit-routes.ts',
+      from: '  const version: NewNoteVersion = {',
+      to: '  const version: NewNoteVersion | undefined = target?.keepNoteVersions !== true ? undefined : {',
+      holds: async (site) => {
+        await site.edit(site.issue, 'Another text', { key: KEY_B });
+        await site.edit(site.issue, 'The author wrote again', { key: KEY_A });
+        const [byVisitor] = await versionsOf(site, 'vc_1');
+        await putBack(site, 'vc_1', String(byVisitor?.id));
+
+        return (await versionsOf(site, 'vc_1')).some((each) => each.text === 'The author wrote again');
       },
     },
   ];

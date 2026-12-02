@@ -807,14 +807,10 @@ export type AccountStore = {
   /** Keeps the look of the console the person chose, checked by `readAppearanceChoice`. `undefined` removes it. */
   setAppearance(account: string, appearance: AppearanceChoice | undefined): Promise<void>;
   /**
-   * The consent of the person to the funnel of the Cloud (FRU-755), or `undefined` when they did not
-   * answer. `analytics.ts` reads it before a step names the account.
-   */
-  analyticsConsentOf(account: string): Promise<AnalyticsConsent | undefined>;
-  /**
-   * The consent of the person and when they gave it (FRU-769), for `GET /console/me`: the console keeps
-   * the more recent of this answer and the one of its browser. `at` is absent when the account holds no
-   * date. `undefined` when they did not answer.
+   * The consent of the person to the funnel of the Cloud (FRU-755) and when they gave it (FRU-769), or
+   * `undefined` when they did not answer. `at` is absent when the account holds no date. `analytics.ts`
+   * reads it before a step names the account, and names it only within 180 days of `at` (FRU-772);
+   * `GET /console/me` gives it, and the console keeps the more recent of it and the answer of its browser.
    */
   analyticsAnswerOf(account: string): Promise<{ consent: AnalyticsConsent; at?: number } | undefined>;
   /**
@@ -823,10 +819,11 @@ export type AccountStore = {
    */
   setAnalyticsConsent(account: string, consent: AnalyticsConsent | undefined, now: number, at?: number): Promise<void>;
   /**
-   * The owner of a workspace and their consent (FRU-755), for a step a visitor of one of its sites
-   * caused. The first owner when there are several. `undefined`: no such workspace, or no owner.
+   * The owner of a workspace, their consent (FRU-755) and when they gave it (FRU-772), for a step a
+   * visitor of one of its sites caused. The first owner when there are several. `undefined`: no such
+   * workspace, or no owner.
    */
-  ownerConsentOf(workspace: string): Promise<{ account: string; consent?: AnalyticsConsent } | undefined>;
+  ownerConsentOf(workspace: string): Promise<{ account: string; consent?: AnalyticsConsent; at?: number } | undefined>;
   /**
    * The name the person chose for their notes (FRU-249), read by `readPersonName`. A later sign-in
    * does not write over it: a provider gives a name only to an account that has none.
