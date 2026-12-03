@@ -37,15 +37,19 @@ new copy of the extension (in the output folder of the test).
 
 `baseURL`, `locale`, `viewport` and `headless` come from the `use` of the Playwright configuration.
 
-| `ext.…`                                            | What                                                                                                                                                                                                                                                        |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `context`, `worker`, `id`, `directory`, `manifest` | the persistent context, the service worker, the id, the folder of the copy and its manifest                                                                                                                                                                 |
-| `popup({ on, via? })`                              | `{ page, kind }`. `kind: 'action'`: the real popup, opened by `Extensions.triggerAction` on the tab of `on`, with `activeTab`. A Chromium without that call, or `via: 'tab'`, gives `kind: 'tab'`: the popup page in a tab behind `on`, with no `activeTab` |
-| `options()`                                        | the options page of the manifest, as a `Page`                                                                                                                                                                                                               |
-| `storage.local`, `storage.session`                 | `get(keys?)`, `set(values)`, `clear()`, through `Extensions.*StorageItems` on a target of the extension                                                                                                                                                     |
-| `badge({ on })`                                    | the text of the badge on the tab of `on`; the copy must hold the host of that tab                                                                                                                                                                           |
+| `ext.…`                                                       | What                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`, `worker`, `id`, `directory`, `manifest`, `profile` | the persistent context, the service worker, the id, the folder of the copy, its manifest and the folder of the profile                                                                                                                                      |
+| `popup({ on, via? })`                                         | `{ page, kind }`. `kind: 'action'`: the real popup, opened by `Extensions.triggerAction` on the tab of `on`, with `activeTab`. A Chromium without that call, or `via: 'tab'`, gives `kind: 'tab'`: the popup page in a tab behind `on`, with no `activeTab` |
+| `options()`                                                   | the options page of the manifest, as a `Page`                                                                                                                                                                                                               |
+| `storage.local`, `storage.session`                            | `get(keys?)`, `set(values)`, `clear()`, through `Extensions.*StorageItems` on a target of the extension                                                                                                                                                     |
+| `badge({ on })`                                               | the text of the badge on the tab of `on`; the copy must hold the host of that tab                                                                                                                                                                           |
 
-Without the runner, `launch(options)` answers the same `Ext`, and `ext.close()` closes it.
+Without the runner, `launch(options)` answers the same `Ext`, and `ext.close()` closes it. Its
+options: `from` and `to` (the build and the folder of its copy), `hosts`, `permissions`,
+`alongside`, `welcomePage`, `keepWelcomePage`, `args`, `headless`, `context` (the options of the
+persistent context), and `profileParent`, the folder that holds the profile (the temporary folder of
+the system by default). A launch that fails removes its profile.
 `copyExtension`, `extensionIdOf` and `popupInTab` are exported for a harness of its own, such as
 `e2e/bench.ts`.
 

@@ -148,7 +148,7 @@ async function popupByAction(loaded: Loaded, site: Page): Promise<Page | undefin
   });
   if (target === undefined) return undefined;
 
-  const port = fs.readFileSync(path.join(loaded.profile, 'DevToolsActivePort'), 'utf8').split('\n')[0];
+  const port = debuggingPort(loaded.profile);
   const connection = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   loaded.connections.push(connection);
   for (const page of connection.contexts().flatMap((context) => context.pages())) {
@@ -165,6 +165,23 @@ async function popupByAction(loaded: Loaded, site: Page): Promise<Page | undefin
   }
   await connection.close();
   throw new Error(`the second connection lists no page of ${target.url}`);
+}
+
+/**
+ * The port Chromium chose for `--remote-debugging-port=0`: the first line of `DevToolsActivePort`
+ * in the profile. Chromium writes it at its start, before any page of the extension opens.
+ */
+function debuggingPort(profile: string): number {
+  const file = path.join(profile, 'DevToolsActivePort');
+  const line = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n')[0] : undefined;
+  const port = Number(line);
+  if (!Number.isInteger(port) || port <= 0) {
+    throw new Error(
+      `${file} gives no port (${line === undefined ? 'no file' : `« ${line} »`}): the browser was not started with --remote-debugging-port=0 by launch()`,
+    );
+  }
+
+  return port;
 }
 
 /** The options page of the manifest, in a tab of its own. */

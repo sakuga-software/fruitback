@@ -96,6 +96,11 @@ export type LaunchOptions = CopyOptions & {
   /** More flags for Chromium. */
   args?: string[];
   headless?: boolean;
+  /**
+   * The folder that holds the profile: the temporary folder of the system by default, not the output
+   * of the test, which a runner may upload while a profile can hold the tokens of a session.
+   */
+  profileParent?: string;
   /** Options of the persistent context: `baseURL`, `locale`, `viewport`… */
   context?: Omit<NonNullable<Parameters<typeof chromium.launchPersistentContext>[1]>, 'args' | 'channel' | 'headless'>;
 };
@@ -108,6 +113,8 @@ export type Ext = {
   /** The folder of the copy, and its manifest. */
   directory: string;
   manifest: Manifest;
+  /** The folder of the profile, removed by `close()`. */
+  profile: string;
   /**
    * The popup for the tab of `on`. `via: 'action'` (the default) is the click on the icon, through
    * `Extensions.triggerAction`: the real popup, with `activeTab`. A Chromium without that call
@@ -134,42 +141,45 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
   }
   const id = extensionIdOf(directory);
   const loaded = [directory, ...(options.alongside ?? [])].join(',');
-  // In the temporary folder of the system, not in the output of the test: a runner may upload that
-  // folder, and a profile can hold the tokens of a session.
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-e2e-profile-'));
-  const context = await chromium.launchPersistentContext(profile, {
-    ...options.context,
-    // The full Chromium in its new headless mode: the headless shell loads no extension.
-    channel: 'chromium',
-    headless: options.headless ?? true,
-    args: [
-      `--disable-extensions-except=${loaded}`,
-      `--load-extension=${loaded}`,
-      // The port of a second connection, which hands the popup over as a `Page`. Chromium writes
-      // the port it chose in `DevToolsActivePort` of the profile.
-      '--remote-debugging-port=0',
-      ...(options.args ?? []),
-    ],
-  });
+  const profile = fs.mkdtempSync(path.join(options.profileParent ?? os.tmpdir(), 'ext-e2e-profile-'));
+  const removeProfile = () => fs.rmSync(profile, { recursive: true, force: true });
+  const context = await chromium
+    .launchPersistentContext(profile, {
+      ...options.context,
+      // The full Chromium in its new headless mode: the headless shell loads no extension.
+      channel: 'chromium',
+      headless: options.headless ?? true,
+      args: [
+        `--disable-extensions-except=${loaded}`,
+        `--load-extension=${loaded}`,
+        // The port of a second connection, which hands the popup over as a `Page`. Chromium writes
+        // the port it chose in `DevToolsActivePort` of the profile.
+        '--remote-debugging-port=0',
+        ...(options.args ?? []),
+      ],
+    })
+    .catch((error: unknown) => {
+      // A launch that fails leaves no profile behind.
+      removeProfile();
+      throw error;
+    });
   const connections: Browser[] = [];
   const close = async (): Promise<void> => {
     for (const connection of connections) await connection.close().catch(() => undefined);
     await context.close();
-    fs.rmSync(profile, { recursive: true, force: true });
+    removeProfile();
   };
 
   try {
     const prefix = `chrome-extension://${id}/`;
     const workerOf = () => context.serviceWorkers().find((each) => each.url().startsWith(prefix));
     await expect
-      .poll(workerOf, {
-        message: `no service worker of ${id}; seen: ${context
-          .serviceWorkers()
-          .map((each) => each.url())
-          .join(', ')}`,
-        timeout: 10_000,
-      })
-      .toBeDefined();
+      .poll(workerOf, { timeout: 10_000 })
+      .toBeDefined()
+      .catch(() => {
+        const seen = context.serviceWorkers().map((each) => each.url());
+        throw new Error(`no service worker of ${id} in 10 s; the workers: ${seen.join(', ') || 'none'}`);
+      });
     const worker = workerOf() as Worker;
     if (options.welcomePage !== undefined) {
       const welcome = `${prefix}${options.welcomePage}`;
@@ -186,6 +196,7 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
       id,
       directory,
       manifest,
+      profile,
       popup: ({ on, via }) => openPopup(loadedExtension, on, via ?? 'action'),
       options: () => openOptions(loadedExtension),
       storage: { local: storageArea(loadedExtension, 'local'), session: storageArea(loadedExtension, 'session') },

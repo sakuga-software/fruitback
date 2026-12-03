@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { serveSite, writeProbe } from '../tools/ext-e2e/spikes/probe.ts';
-import { test as base, expect } from '../tools/ext-e2e/src/index.ts';
+import { test as base, expect, launch } from '../tools/ext-e2e/src/index.ts';
 
 /**
  * The tests of the e2e tool of the extensions (FRU-762), one per surface: the popup, the options
@@ -125,5 +125,28 @@ test.describe('the badge', () => {
     const unread = await ext.context.newPage();
     await unread.goto(origin.replace('localhost', '127.0.0.1'));
     await expect(ext.badge({ on: unread })).rejects.toThrow('the copy must hold the host of the site');
+  });
+});
+
+test.describe('the launch', () => {
+  test('that fails leaves no profile behind', async ({ probe }, testInfo) => {
+    const parent = testInfo.outputPath('profiles');
+    fs.mkdirSync(parent);
+
+    await expect(
+      launch({
+        from: probe,
+        to: testInfo.outputPath('copy'),
+        profileParent: parent,
+        context: { executablePath: path.join(parent, 'no-browser-here') },
+      }),
+    ).rejects.toThrow();
+    expect(fs.readdirSync(parent)).toEqual([]);
+  });
+
+  test('says which port the real popup misses, rather than a missing file', async ({ ext, site }) => {
+    fs.rmSync(path.join(ext.profile, 'DevToolsActivePort'));
+
+    await expect(ext.popup({ on: await site() })).rejects.toThrow('gives no port (no file)');
   });
 });

@@ -512,6 +512,8 @@ and each mutant failed its test:
 | the options page guessed as `options.html`         | the options page: the probe declares `settings.html`       |
 | the storage area always `local`                    | the storage: the session area holds the local items        |
 | the badge read with no tab (the text of every tab) | the badge: `all` where the tab says `7`                    |
+| no removal of the profile when the launch fails    | the launch: its profile stays in the folder                |
+| the port read from `DevToolsActivePort` unchecked  | the popup: an `ENOENT` instead of the missing port         |
 
 What the package rests on, measured on Chromium 156 (macOS arm64):
 
@@ -527,6 +529,11 @@ What the package rests on, measured on Chromium 156 (macOS arm64):
   on the second connection. The connection closes with the popup.
 - **Every launch adds `--remote-debugging-port=0`**, for that second connection: the specs of
   `e2e/extension.ts` run with it too.
+
+The move of `e2e/extension.ts` costs no time. Eight specs of the extension, on one worker of this
+machine, twice each: 89.3 and 70.9 s before, 75.5 and 70.6 s after. On CI, the 181 spec files that
+both runs measured took 3942 s of tests on `main` (run 47096144818) and 3865 s on the pull request
+(run 47124496784); `ext-e2e.spec.ts` took 2.4 s there, with its first four tests.
 
 The tickets of steps 2 to 8, in Linear: FRU-762 (the package: loading, isolation, popup, options,
 storage, badge), FRU-763 (the side panel as a `Page`), FRU-764 (host access during a spec, and the
