@@ -3239,19 +3239,24 @@ workspace can make one of its sites a demo. Two rules then hold for that site al
 - What it is not. It is a rule of the read, not a secret: the key of a browser is no proof of who
   somebody is, and the id of a note is no secret either. A visitor who builds the id of the note of
   another can still do what the site lets a visitor do with an id (a reply, where the site takes
-  replies). So the operator keeps « On notes of others » closed on the demo site. The members of its workspace read every note in the console, to moderate it.
+  replies). No right of « On notes of others » holds there, whatever the row of the site says: the
+  worker reads the demo site with none (`closedToOthers`, in `clientNamed`), so no route edits,
+  deletes or sets the status of the note of another visitor by its id.
+  test:`opens no right on the notes of others there, whatever the row of the site says (Kentō #d16cfa)`.
+  The members of its workspace read every note in the console, to moderate it.
 - Its notes go one hour after they are written. A pass of the worker every five minutes
   (`DEMO_SWEEP_MS`) erases the notes of the site older than an hour, 500 a pass at most, each row of
   the index locked (`FOR UPDATE SKIP LOCKED`), as the sweep of « Deleted notes » erases (`eraseNotes`):
   a note the worker keeps goes whole, with its replies, labels, versions and the address that waited
   for it; a note of a tracker keeps a row with no words, marked removed and erased, so its issue
-  never shows again. A note of the site that the index never took, and a note that waits for a
-  member, go by their age too. The cached reads of their pages are dropped after the pass.
+  never shows again. A note that waits for a member goes by its age too. The cached reads of their
+  pages are dropped after the pass. The index is what finds a note: a note whose row a failed write
+  did not make shows to no reader (the rule above needs its author), gets its row at the next read of
+  its page, and goes at the pass after.
   test:`erases its notes one hour after they are written: the note, its row of the index, its versions`,
   test:`erases no note of another site, however old`,
   test:`drops the cached read of the page of a note it erased, so its pin never shows again`,
-  test:`erases the words of a note of a tracker and hides its issue, and the notes that wait for a member`,
-  test:`erases a note the worker kept that the index never took`.
+  test:`erases the words of a note of a tracker and hides its issue, and the notes that wait for a member`.
 - A value that is not the id of one site (a list, a space) is refused at boot, so a typo names no
   other site. test:`refuses at boot a value that is not the id of one site`.
 - The safeguards of the site hold as on any site: « Notes per visitor » counts its visitors, and the

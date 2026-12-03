@@ -6,9 +6,9 @@ import { createPostgresDemoNotes } from './demo-site-postgres.ts';
 import { envWith } from './auth-worker.fixture.ts';
 import { readConfig } from './env.ts';
 import { rowsOf } from './postgres.fixture.ts';
-import { type Handle, KEY_A, KEY_B, aVisitorSite } from './visitor-site.fixture.ts';
+import { type Handle, KEY_A, KEY_B, ORIGIN, aVisitorSite } from './visitor-site.fixture.ts';
 import { mutatedModule } from './conformance.fixture.ts';
-import type { World } from './console-world.fixture.ts';
+import { type World, callOn } from './console-world.fixture.ts';
 
 /**
  * The demo site of the landing (FRU-645): the site `FRUITBACK_DEMO_SITE` names. A reader sees only the
@@ -36,6 +36,36 @@ describe('the demo site of the landing (FRU-645)', () => {
     assert.deepEqual([...(await read({ key: KEY_A })).keys()], ['dn_a']);
     assert.deepEqual([...(await read({ key: KEY_B })).keys()], ['dn_b']);
     assert.deepEqual([...(await read()).keys()], []);
+  });
+
+  it('opens no right on the notes of others there, whatever the row of the site says (Kentō #d16cfa)', async () => {
+    const asStranger = async (demo: boolean) => {
+      const site = await aVisitorSite({ demo });
+      const issue = await site.send(site.noteOf('dn_a', 'The price is hard to read.'), { key: KEY_A });
+      // « Collaborate », as the console sets it: the notes of visitors held, and every right open.
+      const set = await callOn(site.world, 'POST', `/console/workspaces/${site.workspace}/sites`, {
+        token: site.alice.token,
+        body: {
+          url: ORIGIN,
+          visibility: 'everyone',
+          writers: 'anyone',
+          holdVisitorNotes: true,
+          visitorOthers: { edit: 'while-open', delete: 'while-open', status: 'while-open' },
+        },
+      });
+      assert.equal(set.status, 201, await set.clone().text());
+
+      return {
+        edit: (await site.edit(issue, 'A stranger wrote this.', { key: KEY_B })).status,
+        withdraw: (await site.withdraw(issue, { key: KEY_B })).status,
+      };
+    };
+
+    // The control: on another site, the stranger edits and deletes the note of the first visitor.
+    assert.deepEqual(await asStranger(false), { edit: 200, withdraw: 200 });
+    const demo = await asStranger(true);
+    assert.notEqual(demo.edit, 200, JSON.stringify(demo));
+    assert.notEqual(demo.withdraw, 200, JSON.stringify(demo));
   });
 
   it('fails without the rule of the read (planted violation)', async () => {
@@ -132,28 +162,6 @@ describe('the demo site of the landing (FRU-645)', () => {
     assert.equal(await count(world, `SELECT count(*) AS count FROM held_notes WHERE site_id = '${site}'`), 0);
     // Erased once: the next pass leaves it.
     assert.equal((await demo.sweep(site, Date.now() + DEMO_NOTE_KEEP_MS + MINUTE)).erased, 0);
-  });
-
-  it('leaves a note whose row of the index is younger to that row, and erases it with it (Kentō #89c43c)', async () => {
-    const { world, site, demo } = await twoVisitors(true);
-    // The note is older than the hour, its row of the index is not: the pass that erases the row takes it.
-    await rowsOf(world.database, `UPDATE notes SET created_at = 1 WHERE client_id = '${site}'`);
-    const now = Date.now();
-
-    assert.equal((await demo.sweep(site, now + 59 * MINUTE)).erased, 0);
-    assert.equal(await count(world, `SELECT count(*) AS count FROM notes WHERE client_id = '${site}'`), 2);
-
-    assert.equal((await demo.sweep(site, now + DEMO_NOTE_KEEP_MS + MINUTE)).erased, 2);
-    assert.equal(await count(world, `SELECT count(*) AS count FROM notes WHERE client_id = '${site}'`), 0);
-  });
-
-  it('erases a note the worker kept that the index never took', async () => {
-    const { world, site, demo } = await twoVisitors(true);
-    await rowsOf(world.database, `DELETE FROM note_index WHERE site_id = '${site}' AND note_id = 'dn_a'`);
-
-    assert.equal((await demo.sweep(site, Date.now() + DEMO_NOTE_KEEP_MS + MINUTE)).erased, 2);
-
-    assert.equal(await count(world, `SELECT count(*) AS count FROM notes WHERE client_id = '${site}'`), 0);
   });
 });
 

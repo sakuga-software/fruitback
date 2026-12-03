@@ -2076,15 +2076,20 @@ site opened to anyone, a site closed again when a caller names no `writers`, and
   `DEMO_SWEEP_MS` (5 minutes) in `server.ts`, so a note lives an hour and five minutes at most. It
   erases through `eraseNotes` of `deleted-notes-postgres.ts`, the erase of « Deleted notes », taken out
   of that sweep for both: a note the worker keeps goes whole, a note of a tracker keeps a row with no
-  words, marked `removed_at` and `erased_at`. Then the `notes` of the site and the `held_notes` older
-  than an hour, and the cached reads of their pages (`sweepAndForget`).
+  words, marked `removed_at` and `erased_at`. Then the `held_notes` older than an hour, and the cached
+  reads of their pages (`sweepAndForget`). The index finds every note: a note whose row a failed write
+  did not make gets one at the next read of its page (`refresh`), and goes at the pass after. A delete
+  of the old rows of `notes` with no row of the index was tried and taken out (Kentō #89c43c, #a03910
+  on #1062): it raced the batch of the index, for a case that the next read mends.
 - **A reader sees only the notes of their browser there** (`onlyTheirs` in `getFeedback`, after
   `notesOfReader`): the notes that are `mine`, an open note of the key of the browser or of the
   account. A reader the worker cannot name reads none.
 - **The safeguards of the site are the console's**: « Notes per visitor » counts as on any site.
   « Hold new visitor notes » stays off on the demo: a held note shows no pin until a member approves
-  it, and the demo is the pin. « On notes of others » stays closed too: the read hides the notes of
-  others, and a visitor must not act on one by its id (Kentō #571c3a on #1062).
+  it, and the demo is the pin. « On notes of others » is closed by the code, whatever the row says:
+  `clientNamed` of `request-context.ts` gives the demo site with no `visitorOthers`
+  (`closedToOthers`), so `visitorMay(…, 'others')` answers no on every route and in the read. The
+  read hides the notes of others, and a visitor must not act on one by its id (Kentō #d16cfa on #1062).
 - **The site is compared as the read names it**: `normalizeClientId` only trims, and `readConfig`
   trims `FRUITBACK_DEMO_SITE`, so `isDemoSite` compares two trimmed ids exactly; ids are not folded
   to one case anywhere in the worker.

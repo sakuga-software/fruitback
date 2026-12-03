@@ -1,4 +1,5 @@
 import type { NoteIssue } from '@fruitback/shared';
+import type { ClientConfig } from './clients.ts';
 
 /**
  * The demo site of the landing (FRU-645): the shop « Acme roasters » of fruitback.com, where a visitor
@@ -15,9 +16,10 @@ import type { NoteIssue } from '@fruitback/shared';
  *
  * A variable of the operator and not a setting of the site: no workspace can make one of its sites lose
  * its notes after an hour, and the demo needs no migration and no screen. The safeguards of the site
- * (« Notes per visitor », FRU-704) apply as on any other site. « Hold new visitor notes » and « On notes
- * of others » stay off on it: a held note shows no pin, and a visitor must not act by its id on a note
- * the read hides from them.
+ * (« Notes per visitor », FRU-704) apply as on any other site. « On notes of others » is closed on it
+ * whatever its row says (`closedToOthers`): a visitor must not act by its id on a note that the read
+ * hides from them. « Hold new visitor notes » stays off by the hand of the operator: a held note shows
+ * no pin, which is the demo.
  */
 
 /** How long a note of the demo site lives: one hour, as the landing says. */
@@ -52,4 +54,14 @@ export function isDemoSite(config: { demoSite?: string | undefined }, site: stri
  */
 export function onlyTheirs(demo: boolean, issues: NoteIssue[], mine: ReadonlySet<string>): NoteIssue[] {
   return demo ? issues.filter((issue) => mine.has(issue.note.id)) : issues;
+}
+
+/**
+ * The demo site as the routes read it: no right on the notes of others (FRU-707), whatever its row
+ * says. `visitorMay(…, 'others')` then answers no on every route and in the read.
+ */
+export function closedToOthers(client: ClientConfig): ClientConfig {
+  const { visitorOthers: _closed, ...rest } = client;
+
+  return rest;
 }
