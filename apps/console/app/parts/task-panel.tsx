@@ -24,12 +24,15 @@ import {
 } from '../ui';
 import { ReadProblem } from '../read-problem';
 import { useLocale } from '../use-locale';
+import { readable } from '../readable';
+import { type ReplyKind, type ReplyLine, replyLineOf } from '../reply-line';
 import { hostOf } from '../site-address';
 import { browserOf } from '../browser-name';
 import { type IndexedNote, type NoteAuthor, type NotePlace, type NoteVersion } from './notes-model';
 import { KINDS, connectorName } from './connector-parts';
 import { TaskMenuContext } from './task-menu';
 import { siteOfId } from '../note-id';
+import { shownName } from '../person-name';
 
 const NONE = 'none';
 const stageName = (stage: Stage) => t(STAGE_NAMES[stage]);
@@ -544,7 +547,7 @@ function placeLine(name: string | undefined, label: string | undefined): string 
 function authorWords(author: NoteAuthor): string {
   if (author.kind === 'verified' || author.kind === 'anonymous') return t('Visitor');
 
-  return author.name ?? t('Somebody of the workspace');
+  return shownName(author.name) ?? t('Somebody of the workspace');
 }
 
 /** A line of 32 px of the fields: its name in 96 px, then its value or its control. */
@@ -615,6 +618,27 @@ function Preview({ issue }: { issue: NoteIssue }) {
   );
 }
 
+/** What the line of a reply of the worker says, in the words of the console (FRU-775). */
+const REPLY_WORDS: Readonly<Record<Exclude<ReplyKind, 'reply'>, string>> = {
+  edited: msg('Edited the note'),
+  withdrawn: msg('Withdrew the note'),
+  moved: msg('Moved the note'),
+  fixed: msg('Checked: looks fixed'),
+  wrong: msg('Reopened: still wrong'),
+};
+
+/**
+ * The text of a reply as a person reads it (FRU-775): what they typed, or the words of what they did,
+ * without the marks of Markdown the worker and the trackers write. Text: React escapes it.
+ */
+function replyWords(body: string, line: ReplyLine | undefined): string {
+  if (line === undefined) return readable(body);
+  if (line.kind === 'reply') return readable(line.text);
+  const words = t(REPLY_WORDS[line.kind]);
+
+  return line.text === '' ? words : `${words}\n${readable(line.text)}`;
+}
+
 /** The replies of a note or a task, oldest first, each under its round (FRU-687). */
 function Activity({ comments, synced }: { comments: NoteIssue['comments']; synced: string | undefined }) {
   useLocale();
@@ -636,7 +660,9 @@ function Activity({ comments, synced }: { comments: NoteIssue['comments']; synce
       ) : (
         <ul className="m-0 flex list-none flex-col gap-[14px] p-0">
           {list.map((comment) => {
-            const who = comment.author ?? t('Somebody of the workspace');
+            // FRU-775: a reply of the worker says who wrote it in its first line, in Markdown.
+            const line = replyLineOf(comment.body);
+            const who = shownName(line?.name) ?? shownName(comment.author) ?? t('Somebody of the workspace');
 
             return (
               <li key={comment.id} className="flex gap-[8px]">
@@ -649,9 +675,12 @@ function Activity({ comments, synced }: { comments: NoteIssue['comments']; synce
                 <span className="flex min-w-0 flex-col gap-[2px]">
                   <span className="text-hint">
                     <span className="font-semibold text-ink">{who}</span>{' '}
+                    {line === undefined ? null : <span className="text-muted">{`${line.who} · `}</span>}
                     <span className="text-muted">{ago(comment.createdAt)}</span>
                   </span>
-                  <span className="text-small whitespace-pre-wrap [overflow-wrap:anywhere]">{comment.body}</span>
+                  <span className="text-small whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {replyWords(comment.body, line)}
+                  </span>
                 </span>
               </li>
             );
@@ -939,7 +968,7 @@ function TaskFields({ note, onProblem }: { note: IndexedNote; onProblem: (proble
               // The assignee of a task stays offered, even when the list of the members no longer has them.
               ...(task.assignee === undefined || seam.people.some((person) => person.id === task.assignee?.id)
                 ? []
-                : [{ value: task.assignee.id, label: task.assignee.name || t('a member') }]),
+                : [{ value: task.assignee.id, label: shownName(task.assignee.name) ?? t('a member') }]),
             ]}
           />
         </span>

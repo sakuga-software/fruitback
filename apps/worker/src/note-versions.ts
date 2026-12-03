@@ -15,7 +15,9 @@
  *
  * FRU-707: an action of a visitor on the note of **another** visitor writes its version on every site,
  * whatever `keepNoteVersions` says: it is how a member sees it and undoes it (« Put this text back »,
- * the status of before, « Restore » of a deleted note).
+ * the status of before, « Restore » of a deleted note). FRU-773: « Put this text back » writes an
+ * `edit` of the member on every site too, with the text it replaces: a newer edit of the author, which
+ * kept no version on a site that keeps none, is not erased with no trace.
  *
  * - **Who reads them**: a role that sees the tracker (member, admin, owner), on the page of the note in
  *   the console (`GET …/notes/<note>`). A guest reads none, and a visitor none: the widget only tells a

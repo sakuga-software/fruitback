@@ -56,6 +56,16 @@ describe('the people a task can be given to (FRU-673)', () => {
     assert.deepEqual(fake.asked, [{ limit: MEMBERS_PER_READ, offset: 0 }]);
   });
 
+  it('names a member with a blank name by their address (FRU-774)', async () => {
+    const blank = (n: number, name: string): Member => ({ ...member(n), user: { ...member(n).user, name } });
+    const fake = worker([blank(1, ''), blank(2, '   ')]);
+
+    assert.deepEqual(await assignablePeople(fake.read), [
+      { id: 'a1', name: 'p1@crowd.test' },
+      { id: 'a2', name: 'p2@crowd.test' },
+    ]);
+  });
+
   it('reads every page of a workspace past a hundred members, to the last one', async () => {
     const fake = worker(Array.from({ length: 250 }, (_, n) => member(n + 1)));
     const people = await assignablePeople(fake.read);

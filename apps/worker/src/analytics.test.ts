@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'vitest';
-import { type Note, canonicalizePageUrl } from '@fruitback/shared';
+import { CONSENT_DAYS, type Note, canonicalizePageUrl } from '@fruitback/shared';
 import { noteFixture } from '@fruitback/shared/note.fixture';
 import { type ConsentReads, SEND_TIMEOUT_MS, apiHostOf, createFunnel, funnelNotice, funnelOn } from './analytics.ts';
 import { signUpProviderOf } from './auth.ts';
@@ -26,6 +26,7 @@ const CLOUD = 'https://api.fruitback.com';
 const KEY = 'phc_test_key_of_no_project';
 const CLOUD_ENV = { FRUITBACK_PUBLIC_URL: CLOUD, FRUITBACK_POSTHOG_KEY: KEY };
 const ACME = 'https://acme.dev';
+const DAY = 86_400_000;
 
 const open = worlds();
 
@@ -165,11 +166,23 @@ describe('where the funnel sends, read from the environment (FRU-755)', () => {
 
 describe('a step of the funnel, against a PostHog of this file (FRU-755)', () => {
   const SETTINGS = { key: KEY, host: DEFAULT_POSTHOG_HOST };
-  const consents = (who: Record<string, 'granted' | 'denied'>, owner?: string): ConsentReads => ({
-    analyticsConsentOf: async (account) => who[account],
-    ownerConsentOf: async () =>
-      owner === undefined ? undefined : { account: owner, ...(who[owner] ? { consent: who[owner] } : {}) },
-  });
+  /** The answers of `who`, given at `at` (ms), `null` for no date: by default a day ago, within their 180 days. */
+  const consents = (
+    who: Record<string, 'granted' | 'denied'>,
+    owner?: string,
+    at: number | null = Date.now() - DAY,
+  ): ConsentReads => {
+    const answerOf = (account: string) => {
+      const consent = who[account];
+
+      return consent === undefined ? undefined : { consent, ...(at === null ? {} : { at }) };
+    };
+
+    return {
+      analyticsAnswerOf: async (account) => answerOf(account),
+      ownerConsentOf: async () => (owner === undefined ? undefined : { account: owner, ...answerOf(owner) }),
+    };
+  };
 
   it('names the account and its workspace when the person consented, and nobody when not', async () => {
     const fake = posthog();
@@ -233,6 +246,37 @@ describe('a step of the funnel, against a PostHog of this file (FRU-755)', () =>
     assert.equal(JSON.stringify(fake.sent[1]).includes('acc_owner'), false);
     assert.equal(JSON.stringify(fake.sent[1]).includes('ws_1'), false);
     assert.equal(fake.sent[1]?.body.properties?.way, 'extension');
+  });
+
+  // FRU-772: the console and the worker hold an answer for the same 180 days (`CONSENT_DAYS`).
+  it('names nobody on an answer older than 180 days, as the console asks again then', async () => {
+    const now = Date.parse('2026-12-01T10:00:00.000Z');
+    /** Who the step of an account and the step of a site name, with answers given at `at`. */
+    const named = async (at: number | null) => {
+      const fake = posthog();
+      const funnel = createFunnel(SETTINGS, {
+        accounts: consents({ acc_owner: 'granted' }, 'acc_owner', at),
+        http: fake.http,
+        now: () => now,
+      });
+      funnel.step({ event: 'site_added', account: 'acc_owner', workspace: 'ws_1', from: 'console' });
+      funnel.step({ event: 'first_note', workspace: 'ws_1', channel: 'script' });
+      await funnel.settled();
+
+      return fake.sent.map((each) => {
+        const text = JSON.stringify(each.body);
+        if (text.includes('acc_owner') || text.includes('ws_1')) return each.body.distinct_id;
+        assert.equal(each.body.properties?.$process_person_profile, false);
+
+        return 'nobody';
+      });
+    };
+
+    assert.deepEqual(await named(now - 179 * DAY), ['acc_owner', 'acc_owner'], 'within its 180 days');
+    assert.deepEqual(await named(now - CONSENT_DAYS * DAY + 1), ['acc_owner', 'acc_owner'], 'its last instant');
+    assert.deepEqual(await named(now - CONSENT_DAYS * DAY), ['nobody', 'nobody'], 'at 180 days');
+    assert.deepEqual(await named(now - 181 * DAY), ['nobody', 'nobody'], 'an acceptance of 181 days');
+    assert.deepEqual(await named(null), ['nobody', 'nobody'], 'an acceptance of no known age');
   });
 
   it('returns before PostHog answers, and says a failure or a send past 2 s in one line of the log', async () => {
@@ -342,6 +386,34 @@ describe('the funnel of a worker, through its routes (FRU-755)', () => {
     assert.equal(sent[2]?.body.distinct_id, alice.id);
     assert.deepEqual(sent[2]?.body.properties?.$groups, { workspace: second });
     assert.equal(JSON.stringify(sent[2]?.body).includes('alice@acme.dev'), false);
+  });
+
+  // FRU-772: the console and the worker hold an answer for the same 180 days (`CONSENT_DAYS`).
+  it('names nobody on an acceptance of the account older than 180 days, and names the person again on a new one', async () => {
+    const { world, sent } = await aWorld(CLOUD_ENV);
+    const alice = await signInTo(world, 'alice@acme.dev');
+    const answer = (body: Record<string, unknown>) =>
+      callOn(world, 'POST', '/console/me/analytics-consent', { token: alice.token, body });
+    // An « Accept » of 181 days ago, as a browser would send it with the day of its cookie.
+    const old = new Date(Date.now() - 181 * DAY).toISOString();
+    assert.equal((await answer({ consent: 'granted', at: old })).status, 200);
+    const first = await workspaceIn(world, alice.token, 'Acme');
+    await world.funnel.settled();
+    const step = sent.find((each) => each.body.event === 'workspace_created');
+    assert.ok(step, 'no workspace_created was sent');
+    const text = JSON.stringify(step.body);
+    assert.equal(text.includes(alice.id), false, 'an acceptance of 181 days named the account');
+    assert.equal(text.includes(first), false, 'an acceptance of 181 days named the workspace');
+    assert.equal(step.body.properties?.$process_person_profile, false);
+
+    // The control: an acceptance of now names the person.
+    assert.equal((await answer({ consent: 'granted' })).status, 200);
+    const second = await workspaceIn(world, alice.token, 'Globex');
+    await world.funnel.settled();
+    const named = sent.filter((each) => each.body.event === 'workspace_created');
+    assert.equal(named.length, 2);
+    assert.equal(named[1]?.body.distinct_id, alice.id);
+    assert.deepEqual(named[1]?.body.properties?.$groups, { workspace: second });
   });
 
   it('keeps the answer of the person on their account alone, answers it with /console/me, and refuses another value', async () => {

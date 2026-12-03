@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
+import { CONSENT_DAYS } from '@fruitback/shared';
 import {
-  CONSENT_DAYS,
   analyticsTarget,
   oneAtATime,
   consentCookie,

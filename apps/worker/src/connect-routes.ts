@@ -23,6 +23,7 @@ import {
 } from './connect.ts';
 import type { Kv } from './kv.ts';
 import { ACCESS_TTL_SECONDS, REFRESH_TTL_SECONDS, createRefreshToken, digest, mintAccessToken } from './session.ts';
+import { shownName } from './person-name.ts';
 
 /**
  * The routes of FRU-238: the extension asks, the console approves. `connect.ts` says what is taken
@@ -146,7 +147,7 @@ export async function handleExtensionConnect(
         account === undefined || account.suspended === true
           ? undefined
           : {
-              ...(account.name === undefined || account.name === '' ? {} : { name: account.name }),
+              ...(shownName(account.name) === undefined ? {} : { name: shownName(account.name) }),
               ...(account.email === '' ? {} : { email: account.email }),
             };
 
@@ -262,7 +263,7 @@ export async function handleConsoleConnect(
           account: {
             id: account.id,
             email: account.email,
-            ...(account.name === undefined ? {} : { name: account.name }),
+            ...(shownName(account.name) === undefined ? {} : { name: shownName(account.name) }),
           },
           workspaces: await workspaces(),
         },
