@@ -131,7 +131,7 @@ export async function getFeedback(
     });
     // FRU-702: a note its visitor deleted leaves the page, for every reader. The team keeps it, closed,
     // in its tracker and in the console.
-    const unremoved = await withoutRemoved(noteIndex, route.client?.workspace, clientId, read);
+    const all = await withoutRemoved(noteIndex, route.client?.workspace, clientId, read);
     // Asked at each request, after the cache, whose answer every reader of the page shares.
     const hidden = await hidesTracker(request, config, route.policy);
     // FRU-294: the notes of this reader, and the confirmation of each note done. Never in the cached
@@ -143,13 +143,13 @@ export async function getFeedback(
       route.policy,
       route.client?.workspace,
       clientId,
-      unremoved,
+      all,
       noteIndex,
     );
     const own = reader.notes;
     // FRU-645: on the demo site of the landing, a reader sees the notes of their own browser only, never
     // what a stranger wrote. A reader the worker cannot name sees none.
-    const all = onlyTheirs(isDemoSite(config, clientId), unremoved, own);
+    const shown = onlyTheirs(isDemoSite(config, clientId), all, own);
     // FRU-475: the reader may edit a note of theirs that is still open (FRU-605), on a site with one
     // place whose store takes an edit. The route decides again; this only says where to offer it.
     // FRU-701: a visitor known by their browser too, where the site lets its visitors edit.
@@ -176,9 +176,9 @@ export async function getFeedback(
       clientId,
       checks,
       route.policy,
-      all.map((issue) => issue.identifier),
+      shown.map((issue) => issue.identifier),
     );
-    const issues: NoteIssue[] = all.map((issue) => {
+    const issues: NoteIssue[] = shown.map((issue) => {
       const checked = issue.stage === 'done' ? checkedOf(issue.comments) : undefined;
       const mine = own.has(issue.note.id);
       // FRU-707: the open note of another visitor, for a visitor of a site that opens it.

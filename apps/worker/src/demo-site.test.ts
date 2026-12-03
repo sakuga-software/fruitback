@@ -6,7 +6,8 @@ import { createPostgresDemoNotes } from './demo-site-postgres.ts';
 import { envWith } from './auth-worker.fixture.ts';
 import { readConfig } from './env.ts';
 import { rowsOf } from './postgres.fixture.ts';
-import { KEY_A, KEY_B, aVisitorSite } from './visitor-site.fixture.ts';
+import { type Handle, KEY_A, KEY_B, aVisitorSite } from './visitor-site.fixture.ts';
+import { mutatedModule } from './conformance.fixture.ts';
 import type { World } from './console-world.fixture.ts';
 
 /**
@@ -35,6 +36,21 @@ describe('the demo site of the landing (FRU-645)', () => {
     assert.deepEqual([...(await read({ key: KEY_A })).keys()], ['dn_a']);
     assert.deepEqual([...(await read({ key: KEY_B })).keys()], ['dn_b']);
     assert.deepEqual([...(await read()).keys()], []);
+  });
+
+  it('fails without the rule of the read (planted violation)', async () => {
+    const mutant = await mutatedModule('feedback-routes.ts', {
+      from: 'const shown = onlyTheirs(isDemoSite(config, clientId), all, own);',
+      to: 'const shown = onlyTheirs(false, all, own);',
+    });
+    const site = await aVisitorSite({ demo: true, handle: mutant.module.handleRequest as Handle });
+    await site.send(site.noteOf('dn_a', 'The price is hard to read.'), { key: KEY_A });
+    await site.send(site.noteOf('dn_b', 'Some text of a stranger.'), { key: KEY_B });
+    const read = [...(await site.read({ key: KEY_A })).keys()].sort();
+    mutant.remove();
+
+    // The rule taken out, a visitor reads the note of a stranger: the case above sees the rule.
+    assert.deepEqual(read, ['dn_a', 'dn_b']);
   });
 
   it('shows every note on a site that is not the demo site', async () => {

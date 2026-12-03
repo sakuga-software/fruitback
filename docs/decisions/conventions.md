@@ -113,7 +113,13 @@ How this repository is formatted, tested and documented, and which test holds ea
   questions. `index.md` keeps the guides. The hero asks for the address of the site (FRU-641, board L2 of FRU-636): a GET form
   to `https://app.fruitback.com/setup` with the field `site`, the name the setup reads (FRU-635), and
   the two stores of the extension under it. « Host it yourself » left the hero for « Self-host » in
-  the nav. `docs-site.test.ts` holds the action, the method and the name of the field. A layout is HTML, so its links name the `.html` page through
+  the nav. `docs-site.test.ts` holds the action, the method and the name of the field. The shop of the hero is
+  live when `demo.site` of `_config.yml` names the demo site of the Cloud (FRU-645): an `<iframe>` of
+  `/demo/` (`docs/demo/index.html`, the shop « Acme roasters » with the script of the widget), and a
+  sentence under it; with no site named, the picture of the shop, and `/demo/` loads no widget.
+  `e2e/landing-demo.spec.ts` renders the two files with the few Liquid tags they use (`e2e/landing.ts`:
+  Jekyll is not a dependency) and serves them on a port of its own. Not `page.route`: Chrome counts a
+  page that a route answers as one of the internet, and refuses its calls to a worker of this machine. A layout is HTML, so its links name the `.html` page through
   `relative_url`. It needs no script: the questions are `<details>`, and the three cases sit side by
   side rather than in tabs. The glyphs are inline SVG (icons.md), the stage colours are the widget's
   `--fruitback-stage-*`, and the text wraps as in the console (widget.md, FRU-350).

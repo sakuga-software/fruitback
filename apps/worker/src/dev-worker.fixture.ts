@@ -69,7 +69,7 @@ import { setMemoryNoteStage } from './linear-memory.ts';
  * - **`POST /__dev/demo`** `{ origin? }` (FRU-645): the site `demo`, the demo site of the landing, made at
  *   the first call in a workspace of its own: anybody reads it and leaves a note, five an hour at most,
  *   as the Cloud sets it. `origin` is the address the landing is served at on this machine, the
- *   playground's by default. The worker of development names `demo` in `FRUITBACK_DEMO_SITE`.
+ *   playground's by default; each call moves the site to the origin it names. The worker of development names `demo` in `FRUITBACK_DEMO_SITE`.
  *   **`POST /__dev/demo/sweep`** `{ at? }` runs the pass of `server.ts` at the instant `at` (now by
  *   default), so a spec sees a note go without waiting an hour.
  * - **`GET /__dev/mail`** (FRU-604): the messages of a note done that the worker would have sent,
@@ -368,10 +368,14 @@ const DEV_DEMO_OWNER = 'demo@fruitback.test';
 /** An address of this machine that `POST /__dev/demo` takes as the origin of the landing. */
 const DEV_LANDING = /^http:\/\/(localhost|127\.0\.0\.1):[0-9]{2,5}$/;
 
-/** `POST /__dev/demo` (FRU-645): the demo site, made at the first call. `400` for an origin of elsewhere. */
+/**
+ * `POST /__dev/demo` (FRU-645): the demo site, made at the first call, at the origin the call names. A
+ * later call moves it to its origin: a spec serves the landing on a port of its own at each run. `400`
+ * for an origin of elsewhere.
+ */
 async function setDemo(
   database: PgDatabase,
-  made: { site?: Promise<{ id: string; origin: string }> },
+  made: { workspace?: Promise<string> },
   incoming: IncomingMessage,
   response: ServerResponse,
 ): Promise<void> {
@@ -383,8 +387,8 @@ async function setDemo(
   }
   const origin = (asked.origin as string | undefined) ?? DEV_PLAYGROUND;
   const accounts = createPostgresAccountStore(database);
-  // One site for the life of the process, at the origin of the first call.
-  made.site ??= (async () => {
+  // One workspace and one site for the life of the process, whichever call comes first.
+  made.workspace ??= (async () => {
     const owner = await accounts.signIn({
       provider: 'email',
       subject: DEV_DEMO_OWNER,
@@ -400,9 +404,17 @@ async function setDemo(
     });
     await renameSite(database, site.id, DEV_DEMO_SITE);
 
-    return { id: DEV_DEMO_SITE, origin };
+    return workspace.id;
   })();
-  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(await made.site));
+  await made.workspace;
+  const pool = await database.pool();
+  const client = await pool.connect();
+  try {
+    await client.query('UPDATE sites SET origin = $1 WHERE id = $2', [origin, DEV_DEMO_SITE]);
+  } finally {
+    client.release();
+  }
+  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: DEV_DEMO_SITE, origin }));
 }
 
 /** The owner of the workspace of the site `email` (FRU-705). */
@@ -606,7 +618,7 @@ export async function startDevWorker(given: WorkerEnv = process.env): Promise<vo
   const signed: { workspace?: Promise<string> } = {};
   const collaborate: { workspace?: Promise<string> } = {};
   const emailSite: { workspace?: Promise<string> } = {};
-  const demo: { site?: Promise<{ id: string; origin: string }> } = {};
+  const demo: { workspace?: Promise<string> } = {};
   // FRU-604: what a note done would send, kept here for `GET /__dev/mail`.
   const mailed: MailMessage[] = [];
   provideDevDoneMailer({

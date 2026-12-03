@@ -422,6 +422,27 @@ h1 {
   @apply absolute right-5 bottom-5 inline-flex items-center gap-1.5 py-2 px-3.5 rounded-full bg-site-accent text-on-ink text-[13px] font-semibold whitespace-nowrap;
 }
 
+/*
+  FRU-645: the shop of the hero, live. The frame shows /demo/, where the widget runs on the demo site of
+  the Cloud; its own launcher, composer and pins draw inside the frame.
+*/
+.browser-frame {
+  @apply block w-full h-140 border-0 bg-landing-stone;
+}
+
+.demo-live {
+  @apply max-w-160 mx-auto mt-4 mb-0 text-center text-[14px] text-landing-muted;
+}
+
+/* /demo/: the shop alone, the page that the frame of the hero shows. */
+.demo-page {
+  @apply bg-landing-stone;
+}
+
+.demo-page .demo-add {
+  @apply border-0 font-[inherit] cursor-pointer;
+}
+
 @media (max-width: 760px) {
   .browser-page {
     @apply pt-6 px-4.5 pb-75;
@@ -448,6 +469,19 @@ h1 {
 
   .demo-note {
     @apply bottom-19;
+  }
+
+  .browser-frame {
+    @apply h-180;
+  }
+
+  /* No pin drawn by hand and no open note on /demo/: the launcher of the widget is all it makes room for. */
+  .demo-page .browser-page {
+    @apply pb-24;
+  }
+
+  .demo-page .demo-card {
+    @apply p-4;
   }
 }
 

@@ -273,6 +273,19 @@ restored. Then the worker erases it for good, by itself:
   of it (the excerpt, the digest of the key of the browser, the element, the versions, the address),
   and keeps only a marker, with no words, so that the issue never shows on the page again.
 
+### The demo of the landing (FRU-645)
+
+The shop « Acme roasters » in the hero of fruitback.com is a real page with the widget on it, on a
+site of Fruitback Cloud that the worker names as its demo site (`FRUITBACK_DEMO_SITE`). A note left
+there is kept like any note of a site with no tracker, with two differences:
+
+- Only its author reads it. The read of the page gives a visitor the notes of their own browser,
+  known by the key the widget keeps in that browser, and nobody else's. A visitor with no key reads
+  none. The members of the workspace of the demo still read every note in the console.
+- It is erased one hour after it was written: the worker looks every five minutes and deletes it
+  from its database, with its replies, its versions and the row of its index, so a note lives an hour
+  and five minutes at most. The safeguards of the site (« Notes per visitor ») count as on any site.
+
 ### The changes of a task, told to an address
 
 A note sent to an address is a task the worker keeps. When its status, one of its fields (the
@@ -845,6 +858,7 @@ As long as the issue or the row exists, and in Fruitback no longer than its site
   text, their replies and the deliveries that wait to send them. Deleting a workspace does the same
   for each of its sites. A site added again gets a new id, and nothing gives it the old notes back.
   The notes already in a tracker stay there.
+- The demo site of the landing: an hour, then the worker erases the note by itself.
 
 ## Next steps
 

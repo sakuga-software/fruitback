@@ -1,0 +1,51 @@
+---
+layout: null
+permalink: /demo/
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- A shop that does not exist: it is not a page to find in a search engine. -->
+    <meta name="robots" content="noindex" />
+    <title>Acme roasters · a demo of Fruitback</title>
+    <link rel="icon" href="{{ '/assets/favicon.svg' | relative_url }}" type="image/svg+xml" />
+    <link rel="stylesheet" href="{{ '/assets/landing.css' | relative_url }}" />
+    <!--
+      The demo of the hero of the landing (FRU-645). The widget, in public mode, on the demo site of
+      Fruitback Cloud that `demo` of _config.yml names: a visitor leaves a real note and sees its pin.
+      The worker erases the notes of that site one hour after they are written, and shows each visitor
+      their own notes only. With no site named, the shop is there and the widget is not.
+    -->
+    {% if site.demo.site and site.demo.site != '' %}
+    <script
+      src="{{ site.demo.script }}"
+      data-fruitback-endpoint="{{ site.demo.api }}"
+      data-fruitback-client="{{ site.demo.site }}"
+      defer
+    ></script>
+    {% endif %}
+  </head>
+  <body class="demo-page">
+    <main class="browser-page">
+      <p class="demo-head"><b>Acme roasters</b><span>Blends Subscriptions</span></p>
+      <h1 class="demo-title">Our blends</h1>
+      <div class="demo-cards">
+        <div class="demo-card">
+          <b>Espresso</b><strong>9 €</strong><small>Dark, short, a little bitter.</small
+          ><button class="demo-add" type="button">Add</button>
+        </div>
+        <div class="demo-card">
+          <b>Latte</b><strong>19 €</strong><small>Round and milky.</small
+          ><button class="demo-add demo-faint" type="button">Add</button>
+        </div>
+        <div class="demo-card">
+          <b>Mocha</b><strong>29 €</strong><small>Chocolate notes, for the afternoon.</small
+          ><button class="demo-add" type="button">Add</button>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
