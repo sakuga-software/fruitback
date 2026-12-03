@@ -353,7 +353,10 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
 ### The rules, in short
 
 - **The tool lives in `tools/ext-e2e`**, in this repository, and its API names nothing of Fruitback:
-  a site, a person and a worker come from the spec. It can leave the repository later.
+  a site, a person and a worker come from the spec. It can leave the repository later. Its fixture
+  `ext` (FRU-762) loads a copy into a new profile and hands over the popup, the options page, the
+  storage and the badge; `e2e/extension.ts` loads through it, and its `extension` is an `Ext`.
+  `tools/ext-e2e/README.md` is its guide.
 - **New specs of the extension use the tool. The 66 specs that exist move to it when a ticket
   touches them.** Nobody rewrites them in one go.
 - **The real popup and the side panel are opened by `Extensions.triggerAction`**, the click on the
@@ -495,6 +498,35 @@ was not measured again: no Firefox 158 is on the machine, and none was installed
 - `ext.grant()` and `ext.revoke()` work for the hosts the copy declares. Answering the prompt is not
   part of the tool.
 - Firefox waits for a Playwright that ships Firefox 158 or later, then it is measured again.
+
+### Step 2: the package (FRU-762)
+
+`tools/ext-e2e/src/` holds the package, and `e2e/ext-e2e.spec.ts` its tests, one per surface,
+against the probe of the spikes. They are in `e2e/` so the parts of the suite run them, with no job
+of their own; they need none of the suite's servers. Each test was run against a mutant of the tool,
+and each mutant failed its test:
+
+| Mutant of the tool                                 | Failed on                                                  |
+| -------------------------------------------------- | ---------------------------------------------------------- |
+| the popup always opened in a tab                   | the popup: `kind` is `tab`, and the popup reads no address |
+| the options page guessed as `options.html`         | the options page: the probe declares `settings.html`       |
+| the storage area always `local`                    | the storage: the session area holds the local items        |
+| the badge read with no tab (the text of every tab) | the badge: `all` where the tab says `7`                    |
+
+What the package rests on, measured on Chromium 156 (macOS arm64):
+
+- **The grant of the click stays with its tab.** After the real popup closed, the popup page in a
+  tab, on the same tab, still read the address of the site. A control of « no `activeTab` » opens
+  on another tab.
+- **`Extensions.getStorageItems` answers the values as they are stored**, objects included, and
+  `setStorageItems` takes objects: the types of Playwright say strings, and are wrong there.
+- **The worker reads the address of a tab only for a host the copy holds.** So `ext.badge()` finds
+  the tab by its address, and refuses a tab it cannot read. It does not fall back on the active
+  tab: bringing a tab to the front fires `tabs.onActivated`, which may change the badge.
+- **The real popup is a new page target of the extension after the click**, found by its target id
+  on the second connection. The connection closes with the popup.
+- **Every launch adds `--remote-debugging-port=0`**, for that second connection: the specs of
+  `e2e/extension.ts` run with it too.
 
 The tickets of steps 2 to 8, in Linear: FRU-762 (the package: loading, isolation, popup, options,
 storage, badge), FRU-763 (the side panel as a `Page`), FRU-764 (host access during a spec, and the
