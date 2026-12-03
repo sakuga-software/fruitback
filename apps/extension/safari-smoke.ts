@@ -53,7 +53,10 @@ try {
     ]),
   );
 } catch (error) {
-  const output = String((error as { stdout?: unknown }).stdout ?? '');
+  // xcodebuild writes the steps to stdout and its own errors (a missing scheme, a bad argument) to
+  // stderr: the log keeps both.
+  const { stdout, stderr } = error as { stdout?: unknown; stderr?: unknown };
+  const output = `${String(stdout ?? '')}${String(stderr ?? '')}`;
   writeFileSync(log, output);
   console.error(output.split('\n').slice(-30).join('\n'));
   stop(`xcodebuild failed; the whole log is in ${log}`);
