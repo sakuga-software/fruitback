@@ -3223,6 +3223,47 @@ tracker until a member approves it. Off by default, as the mockup draws it.
 - The guard is taken out of a copy of `feedback-routes.ts`, and the note goes at once:
   test:`fails when the route does not hold (planted violation)`.
 
+### The demo site of the landing (FRU-645)
+
+`FRUITBACK_DEMO_SITE` names one site of the instance, the shop of the hero of fruitback.com, which
+anybody reads and writes on. Only the operator names it, in the environment of the worker: no
+workspace can make one of its sites a demo. Two rules then hold for that site alone.
+
+- A reader sees only the notes of their own browser. `GET /feedback` keeps the notes that
+  `notesOfReader` names the reader's (an open note of their browser key, or of their account), after
+  the cache, so the cached answer of the page is never what a reader gets. A visitor with no key, or
+  a worker whose index does not answer, reads none: the rule fails closed. A visitor of the landing
+  never reads the text of a stranger.
+  test:`shows a reader the notes of their own browser only, and none to a reader with no key`,
+  test:`shows every note on a site that is not the demo site`.
+- What it is not. It is a rule of the read, not a secret: the key of a browser is no proof of who
+  somebody is, and the id of a note is no secret either. A visitor who builds the id of the note of
+  another can still do what the site lets a visitor do with an id (a reply, where the site takes
+  replies). No right of « On notes of others » holds there, whatever the row of the site says: the
+  worker reads the demo site with none (`closedToOthers`, in `clientNamed`), so no route edits,
+  deletes or sets the status of the note of another visitor by its id.
+  test:`opens no right on the notes of others there, whatever the row of the site says (Kentō #d16cfa)`.
+  The members of its workspace read every note in the console, to moderate it.
+- Its notes go one hour after they are written. A pass of the worker every five minutes
+  (`DEMO_SWEEP_MS`) erases the notes of the site older than an hour, 500 a pass at most, each row of
+  the index locked (`FOR UPDATE SKIP LOCKED`), as the sweep of « Deleted notes » erases (`eraseNotes`):
+  a note the worker keeps goes whole, with its replies, labels, versions and the address that waited
+  for it; a note of a tracker keeps a row with no words, marked removed and erased, so its issue
+  never shows again. A note that waits for a member goes by its age too. The cached reads of their
+  pages are dropped after the pass. The index is what finds a note: a note whose row a failed write
+  did not make shows to no reader (the rule above needs its author), gets its row at the next read of
+  its page, and goes at the pass after.
+  test:`erases its notes one hour after they are written: the note, its row of the index, its versions`,
+  test:`erases no note of another site, however old`,
+  test:`drops the cached read of the page of a note it erased, so its pin never shows again`,
+  test:`erases the words of a note of a tracker and hides its issue, and the notes that wait for a member`.
+- A value that is not the id of one site (a list, a space) is refused at boot, so a typo names no
+  other site. test:`refuses at boot a value that is not the id of one site`.
+- The safeguards of the site hold as on any site: « Notes per visitor » counts its visitors, and the
+  limit of the requests of an address holds under it.
+- The rule of the read is taken out of a copy of `feedback-routes.ts`, and a visitor reads the note of
+  a stranger: test:`fails without the rule of the read (planted violation)`.
+
 ### « Looks fixed » and « Still wrong », from the extension (FRU-294)
 
 `POST /feedback/<id>/check?client=<site>` with `{ url, verdict: 'fixed' | 'wrong', body? }` writes a

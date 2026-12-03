@@ -89,6 +89,7 @@ export {
   sweepDoneNotices,
   sweepHeldNotes,
   sweepDeletedNotes,
+  sweepDemoNotes,
   heldNotesFor,
   instanceAdminFor,
   kvFor,

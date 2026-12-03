@@ -124,6 +124,28 @@
               alt=""
               aria-hidden="true"
             />
+            {% if site.demo.site and site.demo.site != '' %}
+            <!--
+              FRU-645: the shop is live. /demo/ loads the widget on the demo site of the Cloud, so a visitor
+              leaves a real note in the frame and sees its pin. Its notes go after an hour, and each visitor
+              reads only their own. With no demo site in _config.yml, the picture of the shop below stays.
+            -->
+            <figure class="browser browser-live" aria-label="A demo shop with Fruitback on it: leave a note">
+              <div class="browser-bar">
+                <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="url">fruitback.com/demo</span>
+              </div>
+              <iframe
+                class="browser-frame"
+                src="{{ '/demo/' | relative_url }}"
+                title="Acme roasters, a demo shop: press Leave a note, point at something and write"
+              ></iframe>
+            </figure>
+            <p class="demo-live">
+              This shop is live. Press <b>Leave a note</b>, point at anything and write: your pin shows at once. Only
+              you see your notes here, and they are erased after an hour.
+            </p>
+            {% else %}
             <figure class="browser" aria-label="A staging site with three pins, and the note of one of them open">
               <div class="browser-bar">
                 <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -161,6 +183,7 @@
                 >
               </div>
             </figure>
+            {% endif %}
           </div>
 
           <ul class="lands" aria-label="Where a note lands">

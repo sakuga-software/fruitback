@@ -13,6 +13,7 @@ import type { IdentityResult } from './identity.ts';
 import type { InstanceAdminReads } from './instance-admin.ts';
 import type { Kv } from './kv.ts';
 import { seen } from './last-seen.ts';
+import { closedToOthers, isDemoSite } from './demo-site.ts';
 import type { Mailer } from './mail.ts';
 import type { DoneNoticeSeams, DoneNotices } from './done-notices.ts';
 import type { HeldNotes } from './held-notes.ts';
@@ -114,7 +115,13 @@ export type RequestContext = {
 export function withSites(config: WorkerConfig, accounts: AccountStore): Served {
   return {
     ...config,
-    clientNamed: (site) => accounts.client(site),
+    // FRU-645: the demo site of the landing opens no right on the notes of others, whatever its row says:
+    // the read hides them, and no route may act on one by its id (Kentō #d16cfa on #1062).
+    clientNamed: async (site) => {
+      const client = await accounts.client(site);
+
+      return client !== undefined && isDemoSite(config, site) ? closedToOthers(client) : client;
+    },
     servesOrigin: (origin) => accounts.servesOrigin(origin),
     roleIn: (workspace, account) => accounts.role(workspace, account),
     reachIn: (workspace, account) => accounts.reach(workspace, account),
