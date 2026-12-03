@@ -2083,7 +2083,11 @@ site opened to anyone, a site closed again when a caller names no `writers`, and
   account. A reader the worker cannot name reads none.
 - **The safeguards of the site are the console's**: « Notes per visitor » counts as on any site.
   « Hold new visitor notes » stays off on the demo: a held note shows no pin until a member approves
-  it, and the demo is the pin.
+  it, and the demo is the pin. « On notes of others » stays closed too: the read hides the notes of
+  others, and a visitor must not act on one by its id (Kentō #571c3a on #1062).
+- **The site is compared as the read names it**: `normalizeClientId` only trims, and `readConfig`
+  trims `FRUITBACK_DEMO_SITE`, so `isDemoSite` compares two trimmed ids exactly; ids are not folded
+  to one case anywhere in the worker.
 
 ### The reasons
 

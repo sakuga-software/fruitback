@@ -3239,7 +3239,7 @@ workspace can make one of its sites a demo. Two rules then hold for that site al
 - What it is not. It is a rule of the read, not a secret: the key of a browser is no proof of who
   somebody is, and the id of a note is no secret either. A visitor who builds the id of the note of
   another can still do what the site lets a visitor do with an id (a reply, where the site takes
-  replies). The members of its workspace read every note in the console, to moderate it.
+  replies). So the operator keeps « On notes of others » closed on the demo site. The members of its workspace read every note in the console, to moderate it.
 - Its notes go one hour after they are written. A pass of the worker every five minutes
   (`DEMO_SWEEP_MS`) erases the notes of the site older than an hour, 500 a pass at most, each row of
   the index locked (`FOR UPDATE SKIP LOCKED`), as the sweep of « Deleted notes » erases (`eraseNotes`):

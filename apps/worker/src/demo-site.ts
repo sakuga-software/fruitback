@@ -15,7 +15,9 @@ import type { NoteIssue } from '@fruitback/shared';
  *
  * A variable of the operator and not a setting of the site: no workspace can make one of its sites lose
  * its notes after an hour, and the demo needs no migration and no screen. The safeguards of the site
- * (« Notes per visitor », FRU-704) apply as on any other site.
+ * (« Notes per visitor », FRU-704) apply as on any other site. « Hold new visitor notes » and « On notes
+ * of others » stay off on it: a held note shows no pin, and a visitor must not act by its id on a note
+ * the read hides from them.
  */
 
 /** How long a note of the demo site lives: one hour, as the landing says. */

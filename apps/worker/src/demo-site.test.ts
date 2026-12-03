@@ -134,6 +134,19 @@ describe('the demo site of the landing (FRU-645)', () => {
     assert.equal((await demo.sweep(site, Date.now() + DEMO_NOTE_KEEP_MS + MINUTE)).erased, 0);
   });
 
+  it('leaves a note whose row of the index is younger to that row, and erases it with it (Kentō #89c43c)', async () => {
+    const { world, site, demo } = await twoVisitors(true);
+    // The note is older than the hour, its row of the index is not: the pass that erases the row takes it.
+    await rowsOf(world.database, `UPDATE notes SET created_at = 1 WHERE client_id = '${site}'`);
+    const now = Date.now();
+
+    assert.equal((await demo.sweep(site, now + 59 * MINUTE)).erased, 0);
+    assert.equal(await count(world, `SELECT count(*) AS count FROM notes WHERE client_id = '${site}'`), 2);
+
+    assert.equal((await demo.sweep(site, now + DEMO_NOTE_KEEP_MS + MINUTE)).erased, 2);
+    assert.equal(await count(world, `SELECT count(*) AS count FROM notes WHERE client_id = '${site}'`), 0);
+  });
+
   it('erases a note the worker kept that the index never took', async () => {
     const { world, site, demo } = await twoVisitors(true);
     await rowsOf(world.database, `DELETE FROM note_index WHERE site_id = '${site}' AND note_id = 'dn_a'`);
