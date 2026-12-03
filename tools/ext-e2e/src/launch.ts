@@ -166,8 +166,12 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
   const connections: Browser[] = [];
   const close = async (): Promise<void> => {
     for (const connection of connections) await connection.close().catch(() => undefined);
-    await context.close();
-    removeProfile();
+    try {
+      await context.close();
+    } finally {
+      // The profile can hold the tokens of a session: it goes even when the close throws.
+      removeProfile();
+    }
   };
 
   try {
@@ -204,7 +208,8 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
       close,
     };
   } catch (error) {
-    await close();
+    // The error of the setup is the one to report, not one of the close.
+    await close().catch(() => undefined);
     throw error;
   }
 }
