@@ -18,6 +18,10 @@
         "score": 100,
         "mutants": 35
       },
+      "src/consent.ts": {
+        "score": 100,
+        "mutants": 7
+      },
       "src/contrast.ts": {
         "score": 93.33,
         "mutants": 30

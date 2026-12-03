@@ -6,6 +6,7 @@
   "tap": { "testFiles": ["src/**/*.test.ts"] },
   "mutate": [
     "src/attachments.ts",
+    "src/consent.ts",
     "src/contrast.ts",
     "src/external-protocol.ts",
     "src/feedback-text.ts",

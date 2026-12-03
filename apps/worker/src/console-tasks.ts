@@ -407,7 +407,8 @@ async function restoreNote(
  * note, from its history. A role that sees the tracker (who reads the history), on a site it reads:
  *
  * - **An edit**: the text of before goes back on the note, the way of an edit, with its reply in the
- *   name of the member (`putTextBack`). `409 not-open` on a note done or closed: its status first.
+ *   name of the member (`putTextBack`), and the text it replaces is kept as a version on every site
+ *   (FRU-773). `409 not-open` on a note done or closed: its status first.
  * - **A status**: the status of before that a visitor changed, as `POST …/notes/<note>/status` writes
  *   it. Any role that sees the tracker may: a member undoes any action of a visitor, whether or not
  *   the role manages the sites (`writeNoteStatus` with `undoes`). FRU-771: only while the note is still

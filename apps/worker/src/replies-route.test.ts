@@ -134,6 +134,31 @@ describe('a reply from the page, by who writes it (FRU-257)', () => {
     }
   });
 
+  it('names a member with a blank name by their address, in the store and in the tracker (FRU-776)', async () => {
+    for (const blank of ['', '   ']) {
+      const { world, site, note, member, alice } = await aSite('everyone');
+      await rowsOf(world.database, `UPDATE "user" SET name = '${blank}' WHERE id = '${alice.id}'`);
+      const memory = createMemoryStore();
+      const sent: unknown[] = [];
+      const spy: NoteStore = {
+        ...memory,
+        reply: async (target, written, ...rest) => {
+          sent.push(written.author);
+          return memory.reply?.(target, written, ...rest);
+        },
+      };
+
+      const written = await reply(world, site.id, note.id, { body: 'On it.' }, { token: member, store: spy });
+
+      assert.equal(written.status, 201, `${JSON.stringify(blank)}: ${JSON.stringify(written.body)}`);
+      assert.deepEqual(sent, [{ kind: 'member', name: 'alice@acme.dev', workspace: 'Acme' }], JSON.stringify(blank));
+      assert.equal(written.body.comment.body, '**alice@acme.dev** via Fruitback · member of Acme\n\n> On it.');
+      const stored = (await read(world, site.id, member)).body.issues[0].comments.at(-1).body;
+      assert.equal(stored, written.body.comment.body, JSON.stringify(blank));
+      resetMemoryLinear();
+    }
+  });
+
   it('refuses a reply with no session on a site of the members, and a session of another workspace', async () => {
     const { world, site, note, member } = await aSite('members');
     const zed = await signInTo(world, 'zed@globex.dev');

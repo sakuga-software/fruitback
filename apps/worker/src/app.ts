@@ -98,6 +98,7 @@ export {
   sessionStoreFor,
   storeFor,
 } from './worker-stores.ts';
+import { shownName } from './person-name.ts';
 
 /**
  * The only server-side piece of Fruitback. Its single reason to exist: the Linear API key cannot
@@ -1054,7 +1055,7 @@ async function replyAuthorFor(
 
   return {
     ok: true,
-    author: { kind: 'member', name: account.name ?? account.email, workspace: membership.workspace.name },
+    author: { kind: 'member', name: shownName(account.name) ?? account.email, workspace: membership.workspace.name },
     account: verified.account === true,
   };
 }

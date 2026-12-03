@@ -473,7 +473,9 @@ this section.
   (`user.analyticsConsent`, `granted`, `denied` or empty, and `user.analyticsConsentAt`, its date) by
   the console, when the banner is answered or the choice changed. Empty is « no identifier ». The
   console keeps the more recent of the account and its cookie, by day; on the same day, the account
-  wins (FRU-769).
+  wins (FRU-769). The worker names a person only on a `granted` given less than 180 days ago
+  (FRU-772): past them the console asks again, and the answer counts as none on both sides.
+  `CONSENT_DAYS` of `@fruitback/shared` holds the number for the two.
 
 ### What exists today
 
