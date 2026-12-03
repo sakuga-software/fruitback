@@ -371,7 +371,9 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
   it for the refusal path, grant it again, and the extension receives `permissions.onRemoved` and
   `onAdded`. Nothing answers the browser's prompt: grant first, then click.
 - **Never `runtime.reload` an extension loaded with `--load-extension`.** It does not come back.
-- **Firefox is measured, not promised.** Safari stays outside the automation.
+- **Firefox is measured, not promised.** Safari stays outside the automation: a smoke test of its
+  Xcode build and a checklist a person plays stand in for it (FRU-767,
+  [extension.md](extension.md#the-smoke-test-of-the-xcode-build-fru-767)).
 
 ### The decisions (2026-11-30)
 
