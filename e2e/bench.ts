@@ -142,7 +142,8 @@ export async function startBench(options: BenchOptions = {}): Promise<Bench> {
     // Registered at once, and it closes the browser of the moment: a failure of the probe or of the
     // second launch still closes what is open.
     stops.push(() => context.close());
-    // The Chromium of Playwright 1.58.2 (CI) has no `Extensions.triggerAction`; Chromium 156 has it.
+    // The Chromium of CI has `Extensions.triggerAction` since Playwright 1.64.1 (Chromium 156, measured
+    // in FRU-740). The fallback is for an older Chromium, such as the one of Playwright 1.58.2.
     if (!(await canTriggerAction(context))) {
       await context.close();
       gesture = 'all-urls';
@@ -245,21 +246,11 @@ async function serviceWorkerOf(context: BrowserContext, id: string): Promise<Wor
 /**
  * `Extensions.triggerAction` runs the action of the extension on a tab, as the click on its icon
  * does. Chromium wants the id of the *tab* target, which differs from the target of the page.
- * Playwright 1.58 does not type the method, so the call is typed here.
  */
 async function triggerAction(context: BrowserContext, extension: LoadedExtension, site: Page): Promise<void> {
   const browser = context.browser();
   if (browser === null) throw new Error('this context gives no browser, so no session of the DevTools protocol');
-  const session = (await browser.newBrowserCDPSession()) as unknown as {
-    send(
-      method: 'Target.getTargets',
-      params: { filter: { type: string }[] },
-    ): Promise<{
-      targetInfos: { targetId: string; url: string }[];
-    }>;
-    send(method: 'Extensions.triggerAction', params: { id: string; targetId: string }): Promise<void>;
-    detach(): Promise<void>;
-  };
+  const session = await browser.newBrowserCDPSession();
   try {
     const { targetInfos } = await session.send('Target.getTargets', { filter: [{ type: 'tab' }] });
     const tabs = targetInfos.filter((each) => each.url === site.url());
@@ -279,10 +270,7 @@ async function triggerAction(context: BrowserContext, extension: LoadedExtension
 async function canTriggerAction(context: BrowserContext): Promise<boolean> {
   const browser = context.browser();
   if (browser === null) return false;
-  const session = (await browser.newBrowserCDPSession()) as unknown as {
-    send(method: 'Extensions.triggerAction', params: { id: string; targetId: string }): Promise<void>;
-    detach(): Promise<void>;
-  };
+  const session = await browser.newBrowserCDPSession();
   try {
     await session.send('Extensions.triggerAction', { id: 'a'.repeat(32), targetId: 'none' });
 

@@ -3,11 +3,79 @@
 The e2e tool of the extensions (FRU-740). The decisions and the measures are in
 [docs/decisions/dev-loop.md](../../docs/decisions/dev-loop.md#the-e2e-tool-of-the-extensions-fru-740).
 
-For now it holds the spikes of step 1 only: what each browser lets a test drive, measured with a probe
-extension that knows nothing of Fruitback.
+It loads an unpacked MV3 extension into a Chromium of its own and hands its surfaces to a Playwright
+spec, through the browser and never through the code of the extension. Its API names nothing of
+Fruitback: the build, the site, the person and the servers come from the spec.
+
+## The fixture `ext`
+
+```ts
+import { expect, test } from '../tools/ext-e2e/src/index.ts';
+
+test.use({ extPath: 'dist/chrome-mv3', extHosts: ['http://localhost:4000/*'] });
+
+test('the popup reads its tab', async ({ ext }) => {
+  const site = await ext.context.newPage();
+  await site.goto('http://localhost:4000/');
+  const { page, kind } = await ext.popup({ on: site });
+  expect(kind).toBe('action');
+});
+```
+
+Each test gets a new profile (in the temporary folder of the system, removed after the test) and a
+new copy of the extension (in the output folder of the test).
+
+| Option               | What                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------ |
+| `extPath`            | the unpacked extension, as its build writes it; required                                   |
+| `extHosts`           | match patterns added to `host_permissions` of the copy: granted at load, with no prompt    |
+| `extPermissions`     | more permissions of the copy; a host (`<all_urls>`, a pattern with a scheme) goes to hosts |
+| `extAlongside`       | more unpacked extensions, loaded as they are                                               |
+| `extWelcomePage`     | the page the extension opens at its install (`welcome.html`): waited for, then closed      |
+| `extKeepWelcomePage` | that page stays open                                                                       |
+| `extArgs`            | more flags for Chromium                                                                    |
+
+`baseURL`, `locale`, `viewport` and `headless` come from the `use` of the Playwright configuration.
+
+| `ext.…`                                            | What                                                                                                                                                                                                                                                        |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`, `worker`, `id`, `directory`, `manifest` | the persistent context, the service worker, the id, the folder of the copy and its manifest                                                                                                                                                                 |
+| `popup({ on, via? })`                              | `{ page, kind }`. `kind: 'action'`: the real popup, opened by `Extensions.triggerAction` on the tab of `on`, with `activeTab`. A Chromium without that call, or `via: 'tab'`, gives `kind: 'tab'`: the popup page in a tab behind `on`, with no `activeTab` |
+| `options()`                                        | the options page of the manifest, as a `Page`                                                                                                                                                                                                               |
+| `storage.local`, `storage.session`                 | `get(keys?)`, `set(values)`, `clear()`, through `Extensions.*StorageItems` on a target of the extension                                                                                                                                                     |
+| `badge({ on })`                                    | the text of the badge on the tab of `on`; the copy must hold the host of that tab                                                                                                                                                                           |
+
+Without the runner, `launch(options)` answers the same `Ext`, and `ext.close()` closes it.
+`copyExtension`, `extensionIdOf` and `popupInTab` are exported for a harness of its own, such as
+`e2e/bench.ts`.
+
+### What to know
+
+- **The real popup is a `Page` of a second connection** (`connectOverCDP` on the port of the same
+  browser). It is not in `ext.context.pages()`, and the routes of `ext.context` do not apply to it.
+  The connection closes with the popup.
+- **The grant of the click stays with its tab** until the tab navigates: after a real popup, a popup
+  in a tab on the same tab still reads its address (measured).
+- **The badge is read by the address of the tab.** The tool does not fall back on the active tab:
+  bringing a tab to the front fires `tabs.onActivated`, and the extension may change its badge then.
+- **Every launch opens a DevTools port on `127.0.0.1`** (`--remote-debugging-port=0`), for the second
+  connection.
+
+## The tests
+
+`e2e/ext-e2e.spec.ts`, one per surface, against the probe of `spikes/probe.ts`: a small extension
+that knows nothing of Fruitback, served on a free port. They run in the parts of the E2E suite, and
+need none of its servers:
 
 ```bash
-pnpm install
+pnpm exec playwright test e2e/ext-e2e.spec.ts
+```
+
+## The spikes
+
+The measures of step 1: what each browser lets a test drive.
+
+```bash
 node tools/ext-e2e/spikes/chromium.ts <output folder> [port]   # the Chromium of @playwright/test
 node tools/ext-e2e/spikes/firefox.ts <output folder> [port]    # the Firefox of @playwright/test, over BiDi
 ```
