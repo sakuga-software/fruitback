@@ -7,6 +7,7 @@ import type { HeldNotes } from './held-notes.ts';
 import type { VisitorAddresses } from './visitor-addresses.ts';
 import type { NoteVersions } from './note-versions.ts';
 import type { DeletedNotes } from './deleted-notes.ts';
+import type { DemoNotes } from './demo-site.ts';
 import { z } from 'zod';
 import { type Database, databaseFor, databaseUrlOf, readDatabaseSchema } from './postgres.ts';
 import type { AttachmentStore } from './attachments.ts';
@@ -362,6 +363,15 @@ export function postgresDeletedNotes(url: string, schema: string): DeletedNotes 
   return later(async () => (await import('./deleted-notes-postgres.ts')).createPostgresDeletedNotes(database), {
     of: true,
     restore: true,
+    sweep: true,
+  });
+}
+
+/** The notes of the demo site of the landing (FRU-645): in `demo-site-postgres.ts`, loaded at the first call. */
+export function postgresDemoNotes(url: string, schema: string): DemoNotes {
+  const database = databaseFor(url, schema);
+
+  return later(async () => (await import('./demo-site-postgres.ts')).createPostgresDemoNotes(database), {
     sweep: true,
   });
 }

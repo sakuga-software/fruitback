@@ -14,6 +14,7 @@ import type { HeldNotes } from './held-notes.ts';
 import type { VisitorAddresses } from './visitor-addresses.ts';
 import type { NoteVersions } from './note-versions.ts';
 import { type DeletedNotes, sweepAndForget } from './deleted-notes.ts';
+import type { DemoNotes } from './demo-site.ts';
 import { DEV_DATABASE_URL } from './postgres.ts';
 import {
   postgresAccountStore,
@@ -25,6 +26,7 @@ import {
   postgresVisitorAddresses,
   postgresNoteVersions,
   postgresDeletedNotes,
+  postgresDemoNotes,
   postgresNoteIndex,
   postgresAttachmentStore,
   postgresSessionStore,
@@ -191,6 +193,26 @@ export async function sweepDeletedNotes(env: WorkerEnv, now: number = Date.now()
   const deleted = deletedNotesFor(config.config);
 
   return deleted === undefined ? 0 : sweepAndForget(deleted, kvFor(config.config), now);
+}
+
+/** The notes of the demo site of the landing (FRU-645), for a worker with a database: `demo-site.ts`. */
+export function demoNotesFor(config: WorkerConfig): DemoNotes | undefined {
+  return config.databaseUrl === undefined ? undefined : postgresDemoNotes(config.databaseUrl, config.databaseSchema);
+}
+
+/**
+ * Erases the notes of the demo site that are older than an hour (FRU-645), then drops the cached reads of
+ * their pages. `server.ts` calls it every `DEMO_SWEEP_MS`. Answers how many went; none on a worker that
+ * names no demo site.
+ */
+export async function sweepDemoNotes(env: WorkerEnv, now: number = Date.now()): Promise<number> {
+  const config = readConfig(env);
+  if (!config.ok || config.config.demoSite === undefined) return 0;
+  const demo = demoNotesFor(config.config);
+  if (demo === undefined) return 0;
+  const site = config.config.demoSite;
+
+  return sweepAndForget({ sweep: (at) => demo.sweep(site, at) }, kvFor(config.config), now);
 }
 
 /**

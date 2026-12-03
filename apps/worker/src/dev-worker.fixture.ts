@@ -16,7 +16,7 @@ import { migrate } from './postgres-migrate.ts';
 import { seal } from './secrets.ts';
 import { startServer } from './server.ts';
 import type { MailMessage } from './mail.ts';
-import { provideDevDoneMailer } from './worker-stores.ts';
+import { provideDevDoneMailer, sweepDemoNotes } from './worker-stores.ts';
 import { setMemoryNoteStage } from './linear-memory.ts';
 
 /**
@@ -66,6 +66,12 @@ import { setMemoryNoteStage } from './linear-memory.ts';
  * - **`POST /__dev/email`** (FRU-705): the site `email`, made at the first call, at the origin of the
  *   playground, in a workspace of its own, « No limit »: it recognises its visitors by a confirmed
  *   address. The link goes to the mailer of development: `GET /__dev/mail` answers it.
+ * - **`POST /__dev/demo`** `{ origin? }` (FRU-645): the site `demo`, the demo site of the landing, made at
+ *   the first call in a workspace of its own: anybody reads it and leaves a note, five an hour at most,
+ *   as the Cloud sets it. `origin` is the address the landing is served at on this machine, the
+ *   playground's by default. The worker of development names `demo` in `FRUITBACK_DEMO_SITE`.
+ *   **`POST /__dev/demo/sweep`** `{ at? }` runs the pass of `server.ts` at the instant `at` (now by
+ *   default), so a spec sees a note go without waiting an hour.
  * - **`GET /__dev/mail`** (FRU-604): the messages of a note done that the worker would have sent,
  *   oldest first. The worker of development has no provider: it keeps them in this process. Only
  *   these messages: the sign-in by link stays off.
@@ -78,6 +84,8 @@ import { setMemoryNoteStage } from './linear-memory.ts';
 export const DEV_SITE = 'playground';
 export const DEV_PLAYGROUND = 'http://localhost:5177';
 export const DEV_CONSOLE = 'http://localhost:5178';
+/** The demo site of the landing (FRU-645), in a workspace of its own. */
+export const DEV_DEMO_SITE = 'demo';
 /** The site of the specs of the safeguards (FRU-704), in a workspace of its own. */
 export const DEV_GUARDS_SITE = 'guards';
 /** The site of the specs of the level « Collaborate » (FRU-707), in a workspace of its own. */
@@ -116,6 +124,8 @@ export function devEnvironment(given: WorkerEnv): WorkerEnv {
     FRUITBACK_SIGN_UP: 'anyone',
     // The address the console and a sign-in link call this worker at: its own port, on this machine.
     FRUITBACK_PUBLIC_URL: `http://localhost:${port}`,
+    // FRU-645: the site `demo` of `POST /__dev/demo` is the demo site, once a spec made it.
+    FRUITBACK_DEMO_SITE: DEV_DEMO_SITE,
     ...given,
     FRUITBACK_DEV_DATABASE: DEV_DATABASE,
   };
@@ -352,6 +362,49 @@ async function setCollaborate(
     .end(JSON.stringify({ id: site.id, holdVisitorNotes: site.holdVisitorNotes, visitorOthers: site.visitorOthers }));
 }
 
+/** The owner of the workspace of the demo site (FRU-645). */
+const DEV_DEMO_OWNER = 'demo@fruitback.test';
+
+/** An address of this machine that `POST /__dev/demo` takes as the origin of the landing. */
+const DEV_LANDING = /^http:\/\/(localhost|127\.0\.0\.1):[0-9]{2,5}$/;
+
+/** `POST /__dev/demo` (FRU-645): the demo site, made at the first call. `400` for an origin of elsewhere. */
+async function setDemo(
+  database: PgDatabase,
+  made: { site?: Promise<{ id: string; origin: string }> },
+  incoming: IncomingMessage,
+  response: ServerResponse,
+): Promise<void> {
+  const asked = await bodyOf(incoming);
+  if (asked.origin !== undefined && (typeof asked.origin !== 'string' || !DEV_LANDING.test(asked.origin))) {
+    response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'invalid-origin' }));
+
+    return;
+  }
+  const origin = (asked.origin as string | undefined) ?? DEV_PLAYGROUND;
+  const accounts = createPostgresAccountStore(database);
+  // One site for the life of the process, at the origin of the first call.
+  made.site ??= (async () => {
+    const owner = await accounts.signIn({
+      provider: 'email',
+      subject: DEV_DEMO_OWNER,
+      email: DEV_DEMO_OWNER,
+      name: 'Demo',
+    });
+    const workspace = await accounts.createWorkspace('Demo', owner.id);
+    const site = await accounts.addSite(workspace.id, {
+      origin,
+      visibility: 'everyone',
+      writers: 'anyone',
+      visitorNotesPerHour: 5,
+    });
+    await renameSite(database, site.id, DEV_DEMO_SITE);
+
+    return { id: DEV_DEMO_SITE, origin };
+  })();
+  response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(await made.site));
+}
+
 /** The owner of the workspace of the site `email` (FRU-705). */
 const DEV_EMAIL_OWNER = 'email@fruitback.test';
 
@@ -553,6 +606,7 @@ export async function startDevWorker(given: WorkerEnv = process.env): Promise<vo
   const signed: { workspace?: Promise<string> } = {};
   const collaborate: { workspace?: Promise<string> } = {};
   const emailSite: { workspace?: Promise<string> } = {};
+  const demo: { site?: Promise<{ id: string; origin: string }> } = {};
   // FRU-604: what a note done would send, kept here for `GET /__dev/mail`.
   const mailed: MailMessage[] = [];
   provideDevDoneMailer({
@@ -606,6 +660,25 @@ export async function startDevWorker(given: WorkerEnv = process.env): Promise<vo
     }
     if (incoming.method === 'POST' && incoming.url === '/__dev/collaborate') {
       void setCollaborate(database, collaborate, incoming, response).catch((error: unknown) => {
+        response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(error) }));
+      });
+
+      return;
+    }
+    if (incoming.method === 'POST' && incoming.url === '/__dev/demo') {
+      void setDemo(database, demo, incoming, response).catch((error: unknown) => {
+        response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(error) }));
+      });
+
+      return;
+    }
+    if (incoming.method === 'POST' && incoming.url === '/__dev/demo/sweep') {
+      void (async () => {
+        const asked = await bodyOf(incoming);
+        const at = typeof asked.at === 'number' && Number.isSafeInteger(asked.at) ? asked.at : Date.now();
+        const erased = await sweepDemoNotes(env, at);
+        response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ erased }));
+      })().catch((error: unknown) => {
         response.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: String(error) }));
       });
 
