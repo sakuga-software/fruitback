@@ -2682,6 +2682,10 @@ when one answers. Node prints a warning about the type of `e2e/bench.ts`, and ru
 - **`e2e/safari-build.spec.ts` loads the Safari build in Chromium**, in `pnpm e2e`: its manifest, its
   preferences, and the list of the page from the button of the widget. Chromium gives no
   `chrome.sidePanel` without the permission, the same absence Safari has. It is not Safari.
+- **Before a release, two things that CI cannot do**: `pnpm --filter @fruitback/extension
+  safari:smoke` builds the app unsigned and checks its bundle, and a person plays the checklist of
+  [the real Safari](#the-checklist-in-the-real-safari-before-a-release-fru-767) (FRU-767). No
+  automation drives Safari with an extension, and nothing is promised for CI.
 
 ### What Safari supports of what the extension uses
 
@@ -2734,6 +2738,123 @@ extensions ».
 - **Not measured yet**: Safari's own prompt for the access to a site (the site was allowed in Safari
   Settings first), a capture with `activeTab` alone, and whether Safari ignores `excludeMatches`.
 
+### The smoke test of the Xcode build (FRU-767)
+
+The rules, in short:
+
+- **`pnpm --filter @fruitback/extension safari:smoke`**, on a Mac with Xcode, after
+  `pnpm --filter @fruitback/shared build && pnpm --filter @fruitback/widget build`. It builds for
+  Safari, makes the Xcode project (`safari-xcode.ts`), builds the app with `xcodebuild` in Release,
+  and checks what the bundle holds. One line per check, and the command fails if one fails.
+- **It signs nothing and uploads nothing.** `xcodebuild` runs with `CODE_SIGNING_ALLOWED=NO`, on
+  the command line only: the project keeps its settings, and no team, identity or profile is used.
+  The checks fail on a `_CodeSignature` folder, an `embedded.provisionprofile`, or a `codesign` that
+  names a team or an authority. The ad hoc signature that the linker of Apple silicon gives every
+  binary (`flags=0x20002(adhoc,linker-signed)`, `TeamIdentifier=not set`) is not a signing.
+- **The checks** (`src/safari-smoke.ts`, tested on Linux by `safari-smoke.test.ts`): the app is
+  `com.sakuga-software.fruitback` and its extension `<id>.Extension`, a
+  `com.apple.Safari.web-extension`, both at the version of `package.json` and for macOS 12.0, each
+  with its executable; the extension carries every file of `.output/safari-mv3`, byte for byte; its
+  manifest is MV3, tells Safari its minimum (16.4), asks for no side panel, and names no file the
+  extension lacks.
+- **The build goes to `.output/safari-smoke/`**, which git ignores, or to the folder given after
+  the command (`pnpm --filter @fruitback/extension safari:smoke <folder>`). `xcodebuild.log` is in
+  it.
+- **A local script, not a job of CI.** The runners of CI are Linux, with no Xcode. It proves that
+  the app builds and holds the right files; it does not prove that Safari loads them. That is the
+  checklist below.
+
+Measured on 2026-12-03, on a Mac mini (Apple silicon, macOS 26.5.2, Xcode 26.6, build 17F113),
+Fruitback 0.9.0, a new folder of derived data: 22 checks ok, 13 to 14 s from the Safari build to the
+last check over two runs, of which about 10 s for `xcodebuild` and the checks. The control: a line
+added to `.output/safari-mv3/background.js` after the build, then `node safari-smoke.ts` alone,
+fails `each of them unchanged: changed: background.js`, and the command exits with 1.
+
+### What the accessibility of macOS reached in Safari (Mathieu, 2026-11-28)
+
+These are Mathieu's measures of 2026-11-28 on his Mac, with Safari 27.2 (comments on FRU-740). They
+were not measured again here, and nothing of them is promised for CI.
+
+- **`safaridriver` loads no extension**, and « Allow unsigned extensions » is undone each time
+  Safari quits.
+- **A probe extension found the bug of FRU-668 by itself**: `alarms.create` answers `undefined` in
+  Safari, a promise in Chromium and Firefox.
+- **Through the accessibility API (the base of XCUITest)**, the buttons of Safari's toolbar are
+  readable, the extensions' ones too. `AXPress` on the button of an extension opens its real
+  popover, although the press is not among the button's listed actions. The web content of the
+  popover is readable (`AXWebArea`, `AXStaticText`), and a second press closes it.
+- **Not measured**: Safari's own prompt for the access to a site, through the accessibility API.
+- **What it needs**: the « Accessibility » permission for the process that drives, and « Allow
+  unsigned extensions » turned on beforehand. A harness in Swift or XCUITest is possible on those
+  terms; it is not built.
+
+### The checklist in the real Safari, before a release (FRU-767)
+
+**Played: not yet.** Whoever plays it writes here the date, the version of Safari and of macOS, the
+version of Fruitback, and the build (Cloud or self-hosted), and marks each line « ok » or « not
+ok » with what was seen. Test data only: a site and a workspace made for it.
+
+Before:
+
+1. **The smoke test passes**: `22 ok, 0 failed` on the version to release.
+2. **The app opens**: open `Fruitback.app` from the folder the smoke test printed. Its window shows
+   the icon and « You can turn on Fruitback's extension in the Extensions section of Safari
+   Settings. » (or « …is currently off… »).
+3. **Safari lists the extension**: Safari Settings, Developer, « Allow unsigned extensions » (it
+   asks for the password of the Mac, and is undone when Safari quits). Then Safari Settings,
+   Extensions: Fruitback is in the list, at the version released, and its box turns it on.
+
+The popover:
+
+4. **The button is in the toolbar**: the Fruitback icon, with « Fruitback » as its name on hover.
+5. **A click opens the popover**, with the first screen of a new copy: « Sign in to Fruitback » on a
+   Cloud build, or what a self-hosted build shows before a pairing. A second click closes it.
+6. **The sign-in or the pairing ends**: on a Cloud build, « Sign in to Fruitback », the console
+   approves, and the popover shows the name of the account. On a self-hosted worker, open its
+   pairing link, then « Connect to this server », and the popover shows the name.
+
+The access to a site:
+
+7. **Safari's own prompt**: on a site of the test workspace, « Turn on » in the popover. Safari
+   asks for the access to the site. Write down its words and the button chosen: they were never
+   read here.
+8. **« Turn on » ends**: within a few seconds, not a spinner that never stops (the alarms bug of
+   FRU-668), and the note button of the widget appears in the corner of the page.
+9. **Access taken back**: in Safari Settings, Extensions, Fruitback, « Edit Websites… », take the
+   site's access back, then reload the page. The widget is gone, and the popover asks for the access
+   again.
+
+A note:
+
+10. **A note goes out**: click the note button, pick an element, write a sentence, « Send ». The
+    note appears in « Notes on this page » and in the console of the workspace.
+11. **The capture**: the note carries a capture of the page. Whether Safari takes it with
+    `activeTab` alone, before « Allow captures on every site », was never measured: write what came.
+12. **The shortcut**: ⌥⇧F (Alt+Shift+F) on the page starts a note.
+13. **The context menu**: a right click on the page offers « Capture with Fruitback », and it starts
+    a capture.
+
+The panel:
+
+14. **No side panel, the list instead**: « Open sidebar » in the popover, and « Show every note in a
+    sidebar » on the button of the widget, each open « Notes on this page » in the page. Nothing
+    opens beside the page.
+15. **The preferences name Safari**: on the page of the extension, « Preferences » shows « Change it
+    in Safari Settings, Extensions. » under « Leave a note shortcut », and neither « Open notes in
+    the sidebar » nor « Keep my rules in the account of this browser ».
+
+A hidden page:
+
+16. **« Hide Fruitback on this page »** in the popover removes the widget, and it stays away after a
+    reload. Safari is said to ignore `excludeMatches` (FB16590857): if the widget comes back after a
+    reload, write it down.
+
+After:
+
+17. **Quit Safari**, open it again: « Allow unsigned extensions » is off again (measured on
+    2026-11-28), so Safari no longer loads the unsigned Fruitback until it is set again. Write what
+    Safari shows. That is Safari, not a defect of the build.
+
 ### Signing and publishing: the steps for the owner of the Apple account
 
 The repository signs nothing and uploads nothing to Apple. What it needs, once:
@@ -2753,7 +2874,8 @@ Then, for each version:
    targets, choose the team, with « Automatically manage signing ».
 3. **Try it first**: Run (⌘R) opens the app; in Safari, Settings, Extensions, turn on Fruitback, and
    give it access to a site. Then the /tfp of the panel fallback, by hand: the popup's « Show all
-   notes in a sidebar » must open the list in the page.
+   notes in a sidebar » must open the list in the page. The
+   [checklist](#the-checklist-in-the-real-safari-before-a-release-fru-767) lists the rest.
 4. **Product → Archive**, then **Distribute App → App Store Connect → Upload**. In App Store Connect,
    add the build to a version, and submit it for review.
 5. Outside the App Store (a notarised download): **Distribute App → Developer ID**, then the

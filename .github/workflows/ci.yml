@@ -784,17 +784,23 @@ jobs:
           WORKER_IMAGE: fruitback-worker:ci
         run: sh apps/worker/cloud/restore-drill.sh
 
-      - name: Boot the demonstration, and check that it answers for its own host only
+      - name: Boot the demonstration, and check that it serves a build and no server of Vite
+        # FRU-777. A development build served by react-router-serve: the page names the worker of the
+        # demonstration, and no client or module of Vite is served.
         run: |
-          docker run -d --name playground -p 5177:5177 \
-            -e PLAYGROUND_ALLOWED_HOSTS=demo.fruitback.com \
-            fruitback-playground:ci
-          for attempt in $(seq 1 90); do
-            if curl -sf -o /dev/null -H 'Host: demo.fruitback.com' http://127.0.0.1:5177/; then break; fi
+          set -euo pipefail
+          docker run -d --name playground -p 5177:5177 fruitback-playground:ci
+          for attempt in $(seq 1 60); do
+            if curl -sf -o /dev/null http://127.0.0.1:5177/; then break; fi
             sleep 1
           done
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: demo.fruitback.com' http://127.0.0.1:5177/)" = 200
-          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: evil.example' http://127.0.0.1:5177/)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5177/)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5177/@vite/client)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:5177/app/fruitback.tsx)" = 404
+          page=$(curl -s http://127.0.0.1:5177/)
+          if grep -q '@vite/client' <<<"$page"; then echo 'the page loads the client of Vite'; exit 1; fi
+          assets=$(docker exec playground sh -c 'cat build/client/assets/*.js')
+          grep -q 'https://api.demo.fruitback.com' <<<"$assets"
           docker rm -f playground
 
       - name: Boot the console for two workers, and check what each serves
