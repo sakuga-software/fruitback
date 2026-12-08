@@ -165,7 +165,8 @@ export async function getFeedback(
     // FRU-718: and change the status of a note from its thread, with the rights of the route of a status.
     const setsStatus = await statusSetterOf(request, config, store, route.client, clientId, checks);
     // FRU-707: what a visitor may do to the open notes of other visitors, where the site opens it. The
-    // routes decide again, note by note.
+    // routes decide again, note by note. FRU-645: never on the demo site, whose client comes with no
+    // `visitorOthers` (`closedToOthers` in `clientNamed`), and whose notes of others `shown` leaves out.
     const onOthers = await othersOffered(store, route.client, route.policy, reader, checks);
     // FRU-618: the notes an agent works on, and for a member of the team the address of its session.
     const agents = await agentsOf(
