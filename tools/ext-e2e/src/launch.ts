@@ -3,7 +3,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type Browser, type BrowserContext, type Page, type Worker, chromium, expect } from '@playwright/test';
-import { type Popup, type StorageArea, badgeOf, openOptions, openPopup, storageArea } from './surfaces.ts';
+import {
+  type Popup,
+  type StorageArea,
+  badgeOf,
+  openOptions,
+  openPopup,
+  openSidePanel,
+  storageArea,
+} from './surfaces.ts';
 
 /**
  * Loads an unpacked extension into a Chromium of its own, with a new profile (FRU-762).
@@ -18,6 +26,7 @@ export type Manifest = {
   host_permissions?: string[];
   permissions?: string[];
   action?: { default_popup?: string };
+  side_panel?: { default_path?: string };
   options_ui?: { page?: string };
   options_page?: string;
   background?: { service_worker?: string };
@@ -118,10 +127,17 @@ export type Ext = {
   /**
    * The popup for the tab of `on`. `via: 'action'` (the default) is the click on the icon, through
    * `Extensions.triggerAction`: the real popup, with `activeTab`. A Chromium without that call
-   * gives the popup in a tab behind the site, with no `activeTab`; so does `via: 'tab'`. `kind`
-   * says which one the spec got.
+   * gives the popup in a tab behind the site, with no `activeTab`; so does `via: 'tab'`.
+   * `via: 'opened'` takes the real popup that the extension opened itself (`action.openPopup`), and
+   * opens nothing. `kind` says which one the spec got.
    */
   popup(options: { on: Page; via?: Popup['kind'] }): Promise<Popup>;
+  /**
+   * The real side panel of the window of `on`, as a `Page` of a second connection: not in
+   * `context.pages()`, and the routes of `context` do not apply to it. With no `open`, the panel the
+   * spec opened through the extension, waited for. `open: true` opens it by the click on the icon.
+   */
+  sidePanel(options: { on: Page; open?: boolean }): Promise<Page>;
   /** The options page, in a tab of its own. */
   options(): Promise<Page>;
   /** The storage areas of the extension, read and written through CDP, not through its code. */
@@ -202,6 +218,7 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
       manifest,
       profile,
       popup: ({ on, via }) => openPopup(loadedExtension, on, via ?? 'action'),
+      sidePanel: ({ on, open }) => openSidePanel(loadedExtension, on, open ?? false),
       options: () => openOptions(loadedExtension),
       storage: { local: storageArea(loadedExtension, 'local'), session: storageArea(loadedExtension, 'session') },
       badge: ({ on }) => badgeOf(loadedExtension, on),
