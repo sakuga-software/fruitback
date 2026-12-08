@@ -46,6 +46,8 @@ new copy of the extension (in the output folder of the test).
 | `options()`                                                   | the options page of the manifest, as a `Page`                                                                                                                                                                                                                                                                                                                               |
 | `storage.local`, `storage.session`                            | `get(keys?)`, `set(values)`, `clear()`, through `Extensions.*StorageItems` on a target of the extension                                                                                                                                                                                                                                                                     |
 | `grant(hosts)`, `revoke(hosts)`                               | gives or withholds hosts as « Site access » of `chrome://extensions` does, and waits until `permissions.contains` says so. Each host must be written as in the copy's `host_permissions`: any other throws, with its name                                                                                                                                                   |
+| `stopWorker()`, `wakeWorker()`, `restartWorker()`             | stops the service worker (its target goes, its memory with it), and starts it again as an event does; `worker` then answers from the new run. While stopped, `worker.evaluate` never answers                                                                                                                                                                                |
+| `fireAlarm(name)`                                             | fires the alarm now: it is created again at now with its period, and the call waits until the browser fired it. Its next time moves to one period after now                                                                                                                                                                                                                 |
 | `badge({ on })`                                               | the text of the badge on the tab of `on`; the copy must hold the host of that tab                                                                                                                                                                                                                                                                                           |
 
 Without the runner, `launch(options)` answers the same `Ext`, and `ext.close()` closes it. Its
@@ -72,6 +74,9 @@ the system by default). A launch that fails removes its profile.
 - **`grant`, `revoke` and the refusal open a tab of `chrome://extensions` behind the active tab**,
   call `chrome.developerPrivate` there, and close it: no tab comes to the front. They never answer
   the browser's prompt: give the access first, then click what asks for it.
+- **The life of the worker goes through `ServiceWorker.stopWorker` and `startWorker`**, from a
+  `manifest.json` page of the extension opened in the background and closed after the call. Its
+  load alone wakes a stopped worker. Never `runtime.reload`: the copy does not come back.
 - **Every launch opens a DevTools port on `127.0.0.1`** (`--remote-debugging-port=0`), for the second
   connection.
 

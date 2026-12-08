@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { type Browser, type BrowserContext, type Page, type Worker, chromium, expect } from '@playwright/test';
 import { grant, refuseAll, revoke } from './access.ts';
+import { fireAlarm, stopWorker, wakeWorker } from './lifecycle.ts';
 import {
   type Popup,
   type StorageArea,
@@ -122,8 +123,8 @@ export type LaunchOptions = CopyOptions & {
 
 export type Ext = {
   context: BrowserContext;
-  /** The service worker of the copy. */
-  worker: Worker;
+  /** The service worker of the copy: after `wakeWorker()`, it answers from the new worker. */
+  readonly worker: Worker;
   id: string;
   /** The folder of the copy, and its manifest. */
   directory: string;
@@ -158,6 +159,20 @@ export type Ext = {
   grant(hosts: string[]): Promise<void>;
   /** Withholds these hosts, the same way, and waits until `permissions.contains` says so. */
   revoke(hosts: string[]): Promise<void>;
+  /**
+   * Stops the service worker, as the browser does when it is idle: its target goes, and what it
+   * held in memory with it. `worker` answers nothing until the next wake.
+   */
+  stopWorker(): Promise<void>;
+  /** Starts the service worker again, as an event does: its script runs from the top. */
+  wakeWorker(): Promise<void>;
+  /** `stopWorker()`, then `wakeWorker()`. */
+  restartWorker(): Promise<void>;
+  /**
+   * Fires the alarm `name` now, with no wait for its time: `alarms.onAlarm` runs. Its next time is
+   * one period after now. Throws when no alarm has that name.
+   */
+  fireAlarm(name: string): Promise<void>;
   /** Closes the browser and removes the profile. The copy stays, for the report of the run. */
   close(): Promise<void>;
 };
@@ -227,7 +242,9 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
 
     return {
       context,
-      worker,
+      get worker() {
+        return loadedExtension.worker;
+      },
       id,
       directory,
       manifest,
@@ -239,6 +256,13 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
       badge: ({ on }) => badgeOf(loadedExtension, on),
       grant: (hosts) => grant(loadedExtension, hosts),
       revoke: (hosts) => revoke(loadedExtension, hosts),
+      stopWorker: () => stopWorker(loadedExtension),
+      wakeWorker: () => wakeWorker(loadedExtension),
+      restartWorker: async () => {
+        await stopWorker(loadedExtension);
+        await wakeWorker(loadedExtension);
+      },
+      fireAlarm: (name) => fireAlarm(loadedExtension, name),
       close,
     };
   } catch (error) {

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Page, Worker } from '@playwright/test';
+import type { Browser, BrowserContext, Page, Worker } from '@playwright/test';
 import { serveSite, writeProbe } from '../tools/ext-e2e/spikes/probe.ts';
 import { test as base, expect, launch } from '../tools/ext-e2e/src/index.ts';
 
@@ -19,6 +19,8 @@ import { test as base, expect, launch } from '../tools/ext-e2e/src/index.ts';
 type Seen = { page: string; activeTabUrl: string | null; asked: string | null };
 /** What `probe()` answers in its service worker. */
 type Background = {
+  /** The name of this run of the script of the worker. */
+  instance: string;
   opened: string[];
   /** The changes of host access the worker received: `added <origins>`, `removed <origins>`. */
   access: string[];
@@ -287,6 +289,97 @@ test.describe('the access to a site', () => {
     );
     expect(await held(ext)).toEqual({ [SITE]: true, [OTHER]: true });
     expect((await background(ext.worker)).access).toEqual([]);
+  });
+});
+
+test.describe('the service worker', () => {
+  /** The targets of the extension's service worker that run now, as the browser lists them. */
+  const running = async (ext: { context: BrowserContext; id: string }) => {
+    const cdp = await (ext.context.browser() as Browser).newBrowserCDPSession();
+    const { targetInfos } = await cdp.send('Target.getTargets');
+    await cdp.detach();
+
+    return targetInfos.filter(
+      (each) => each.type === 'service_worker' && each.url.startsWith(`chrome-extension://${ext.id}/`),
+    ).length;
+  };
+  /** The alarms the probe fired, from the session storage: the worker that fired one may be gone. */
+  const fired = async (ext: { storage: { session: { get(keys: string[]): Promise<Record<string, unknown>> } } }) =>
+    ((await ext.storage.session.get(['fired'])).fired ?? []) as { name: string; by: string }[];
+
+  test('stopped, its target is gone; woken, a new run of its script answers, with the session storage kept', async ({
+    ext,
+    site,
+  }) => {
+    await site();
+    const first = (await background(ext.worker)).instance;
+    await ext.storage.session.set({ kept: 'across the stop' });
+    expect(await running(ext)).toBe(1);
+
+    await ext.stopWorker();
+    expect(await running(ext)).toBe(0);
+    // Stopped for real: nothing answers.
+    const answer = await Promise.race([
+      ext.worker.evaluate(() => 'answers'),
+      new Promise((resolve) => setTimeout(() => resolve('no answer in 1 s'), 1_000)),
+    ]);
+    expect(answer).toBe('no answer in 1 s');
+
+    await ext.wakeWorker();
+    expect(await running(ext)).toBe(1);
+    const woken = await background(ext.worker);
+    expect(woken.instance).not.toBe(first);
+    // What the worker held in memory went with it; the session storage stayed.
+    expect(woken.opened).toEqual([]);
+    expect(woken.session).toMatchObject({ kept: 'across the stop' });
+
+    await ext.restartWorker();
+    const again = await background(ext.worker);
+    expect(again.instance).not.toBe(woken.instance);
+    // The page of the extension that drives it opened behind the site: no tab came to the front.
+    expect(again.activated).toBe(0);
+    expect(ext.context.pages().map((each) => each.url())).not.toContainEqual(expect.stringContaining('manifest.json'));
+  });
+
+  test('an alarm fires on demand: on the running worker, and after a stop', async ({ ext }) => {
+    const first = (await background(ext.worker)).instance;
+
+    // Twice: the first alarm of a new browser fires at once, the next ones about 1 s after their time.
+    await ext.fireAlarm('hourly');
+    await ext.fireAlarm('hourly');
+    // Fired when the call returns: its period stays, and its next time is one period from now.
+    const hourly = await ext.worker.evaluate(() =>
+      (
+        globalThis as unknown as {
+          chrome: { alarms: { get(n: string): Promise<{ periodInMinutes?: number; scheduledTime: number }> } };
+        }
+      ).chrome.alarms.get('hourly'),
+    );
+    expect(hourly.periodInMinutes).toBe(60);
+    expect(hourly.scheduledTime).toBeGreaterThan(Date.now() + 59 * 60_000);
+    await expect
+      .poll(() => fired(ext))
+      .toEqual([
+        { name: 'hourly', by: first },
+        { name: 'hourly', by: first },
+      ]);
+
+    await ext.stopWorker();
+    await ext.fireAlarm('tomorrow');
+    expect(await running(ext)).toBe(1);
+    const woken = (await background(ext.worker)).instance;
+    expect(woken).not.toBe(first);
+    await expect
+      .poll(() => fired(ext))
+      .toEqual([
+        { name: 'hourly', by: first },
+        { name: 'hourly', by: first },
+        { name: 'tomorrow', by: woken },
+      ]);
+
+    await expect(ext.fireAlarm('never')).rejects.toThrow(
+      'fire the alarm never: the extension set no alarm of that name',
+    );
   });
 });
 
