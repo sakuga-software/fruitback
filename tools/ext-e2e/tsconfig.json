@@ -1,5 +1,5 @@
 {
-  // The spikes of FRU-740 run in Node and pass functions to the pages of the extension: the same
+  // The tool and the spikes of FRU-740 run in Node and pass functions to the pages of the extension: the same
   // two worlds as the specs. The root `typecheck` target runs `tsc` on this file.
   "extends": "../../e2e/tsconfig.json",
   "include": ["./**/*.ts"]

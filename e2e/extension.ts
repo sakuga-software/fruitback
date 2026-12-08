@@ -1,20 +1,15 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import {
-  type BrowserContext,
-  type Locator,
-  type Page,
-  type Worker,
-  test as base,
-  chromium,
-  expect,
-} from '@playwright/test';
+import { type BrowserContext, type Locator, type Page, type Worker, test as base, expect } from '@playwright/test';
+import { type Ext, copyExtension, launch, popupInTab } from '../tools/ext-e2e/src/index.ts';
 import { WORKER_ORIGIN, caseOf, hydrated } from './pin.ts';
 import { AUTHENTICATED_WORKER_ORIGIN } from './worker-sessions.ts';
 
 /**
  * The extension, loaded into a real Chromium, against the playground as an ordinary site (FRU-45).
+ * The loading, the copy and the popup in a tab go through the e2e tool of the extensions,
+ * `tools/ext-e2e` (FRU-762): `extension` is its `Ext`, so a spec can also call `extension.popup()`,
+ * `extension.storage` or `extension.badge()`.
  *
  * The site is `/?case=…&widget=off`: the playground with no widget of its own, so a widget on it
  * came from the extension or from what a spec mounts on purpose.
@@ -24,7 +19,6 @@ import { AUTHENTICATED_WORKER_ORIGIN } from './worker-sessions.ts';
 declare const chrome: {
   scripting: { getRegisteredContentScripts(): Promise<{ matches?: string[] }[]> };
   storage: Record<'local' | 'session', { get(keys: null): Promise<Record<string, unknown>> }>;
-  tabs: { create(properties: { url: string; active: boolean }): Promise<unknown> };
 };
 
 export const BUILT_EXTENSION = 'apps/extension/.output/chrome-mv3';
@@ -55,7 +49,7 @@ export function sessionSitesOf(worker: string): (url: URL) => boolean {
 export type LoadedExtension = { context: BrowserContext; worker: Worker; id: string };
 
 export const test = base.extend<{
-  extension: LoadedExtension;
+  extension: Ext;
   extraPermissions: string[];
   keepWelcome: boolean;
   alongside: string[];
@@ -83,40 +77,29 @@ export const test = base.extend<{
   /** More flags for Chromium, for one spec. */
   browserArgs: [[], { option: true }],
   extension: async ({ extraPermissions, keepWelcome, alongside, build, browserArgs }, use, testInfo) => {
-    const directory = copyWithLocalAccess(testInfo.outputPath('extension'), extraPermissions, undefined, build);
-    // Not under test-results: CI uploads that folder when the job fails, and after a pairing the profile
-    // holds a refresh token.
-    const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'fruitback-e2e-profile-'));
-    const context = await chromium.launchPersistentContext(profile, {
-      // The full Chromium in its new headless mode. The headless shell, which Playwright uses by
-      // default, loads no extension.
-      channel: 'chromium',
-      headless: true,
-      baseURL: PLAYGROUND_ORIGIN,
-      locale: 'en-US',
-      viewport: { width: 1440, height: 900 },
-      args: [
-        `--disable-extensions-except=${[directory, ...alongside].join(',')}`,
-        `--load-extension=${[directory, ...alongside].join(',')}`,
-        ...browserArgs,
-      ],
-    });
-
-    try {
-      const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-      const id = new URL(worker.url()).host;
+    refuseInstallTimeHosts(build);
+    // The profile is not under test-results (the tool keeps it in the temporary folder of the
+    // system): CI uploads that folder when the job fails, and after a pairing the profile holds a
+    // refresh token.
+    const extension = await launch({
+      from: build,
+      to: testInfo.outputPath('extension'),
+      hosts: localHosts(),
+      permissions: extraPermissions,
+      alongside,
       // A fresh profile is an install, so the background opens the welcome page (FRU-318). It opens
       // active, whenever the install event comes: after a spec brought its site to the front, it
       // would be the tab the popup reads. So it is waited for, and closed, before any spec runs.
-      const welcome = `chrome-extension://${id}/welcome.html`;
-      await expect.poll(() => context.pages().some((page) => page.url() === welcome), { timeout: 10_000 }).toBe(true);
-      if (!keepWelcome) {
-        for (const page of context.pages().filter((each) => each.url() === welcome)) await page.close();
-      }
-      await use({ context, worker, id });
+      welcomePage: 'welcome.html',
+      keepWelcomePage: keepWelcome,
+      args: browserArgs,
+      headless: true,
+      context: { baseURL: PLAYGROUND_ORIGIN, locale: 'en-US', viewport: { width: 1440, height: 900 } },
+    });
+    try {
+      await use(extension);
     } finally {
-      await context.close();
-      fs.rmSync(profile, { recursive: true, force: true });
+      await extension.close();
     }
   },
 });
@@ -135,12 +118,25 @@ export function copyWithLocalAccess(
   workers: string[] = [WORKER_ORIGIN, AUTHENTICATED_WORKER_ORIGIN],
   source: string = BUILT_EXTENSION,
 ): string {
+  refuseInstallTimeHosts(source);
+
+  return copyExtension({ from: source, to: directory, hosts: localHosts(workers), permissions: extraPermissions });
+}
+
+/** The playground and the workers: the hosts the copy holds. */
+function localHosts(workers: string[] = [WORKER_ORIGIN, AUTHENTICATED_WORKER_ORIGIN]): string[] {
+  return [`${PLAYGROUND_ORIGIN}/*`, ...workers.map((worker) => `${worker}/*`)];
+}
+
+/**
+ * The copy gets host access, so no spec can see a shipped manifest that asks for it at install. A
+ * static content script asks for its matches at install too.
+ */
+function refuseInstallTimeHosts(source: string): void {
   const builtPath = path.join(source, 'manifest.json');
   if (!fs.existsSync(builtPath)) {
     throw new Error(`${source} is not built. Run pnpm e2e, which builds it first.`);
   }
-  // The copy gets host access, so no spec can see a shipped manifest that asks for it at install. A
-  // static content script asks for its matches at install too.
   const built = JSON.parse(fs.readFileSync(builtPath, 'utf8')) as {
     host_permissions?: string[];
     content_scripts?: { matches?: string[] }[];
@@ -152,21 +148,6 @@ export function copyWithLocalAccess(
   if (installTimeHosts.length > 0) {
     throw new Error(`the built manifest asks for host access at install: ${installTimeHosts.join(', ')}`);
   }
-
-  const manifestPath = path.join(directory, 'manifest.json');
-  fs.cpSync(source, directory, { recursive: true });
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Record<string, unknown>;
-  manifest.host_permissions = [`${PLAYGROUND_ORIGIN}/*`, ...workers.map((worker) => `${worker}/*`)];
-  // A host (`<all_urls>`, or a pattern with a scheme) is a host permission in MV3, not a permission.
-  const hosts = extraPermissions.filter((each) => each === '<all_urls>' || each.includes('://'));
-  const others = extraPermissions.filter((each) => !hosts.includes(each));
-  if (hosts.length > 0) manifest.host_permissions = [...(manifest.host_permissions as string[]), ...hosts];
-  if (others.length > 0) {
-    manifest.permissions = [...((manifest.permissions as string[] | undefined) ?? []), ...others];
-  }
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-
-  return directory;
 }
 
 /** What a team-mode site ships: a dormant widget that mounts when the extension announces itself. */
@@ -249,15 +230,7 @@ export async function addRule(
  * The popup acts on the active tab of its window. It opens behind the site, so the site stays that tab.
  */
 export async function openPopup(extension: LoadedExtension, site: Page, _origin = PLAYGROUND_ORIGIN): Promise<Page> {
-  await site.bringToFront();
-  const url = `chrome-extension://${extension.id}/popup.html`;
-  await extension.worker.evaluate(async (popupUrl) => {
-    await chrome.tabs.create({ url: popupUrl, active: false });
-  }, url);
-
-  let popup: Page | undefined;
-  await expect.poll(() => (popup = extension.context.pages().find((page) => page.url() === url))).toBeDefined();
-  if (popup === undefined) throw new Error('the popup did not open');
+  const popup = await popupInTab(extension, site, 'popup.html');
 
   // A screen is drawn: the shell, past the screen that says it is loading. Screen 1 of the mock-up
   // of 2026-10-20 names no host (FRU-297), so the host is no longer what says the popup is ready.

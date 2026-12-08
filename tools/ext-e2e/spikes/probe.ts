@@ -21,6 +21,8 @@ export type ProbeOptions = {
   hosts?: string[];
   /** Hosts the probe may ask for later (`optional_host_permissions`). */
   optionalHosts?: string[];
+  /** The path of the options page. The tests of the tool give another one than `options.html`. */
+  optionsPage?: string;
 };
 
 const PAGE = (title: string) => `<!doctype html>
@@ -59,7 +61,10 @@ document.getElementById('ask').addEventListener('click', () => {
 api.runtime.sendMessage({ opened: location.pathname }).catch(() => undefined);
 `;
 
-/** The background: it counts the pages that opened, and answers its permissions. */
+/**
+ * The background: it counts the pages that opened, and answers its permissions and its storage.
+ * Its badge reads `all` on every tab, and `?badge=<text>` on a tab whose address it can read.
+ */
 const BACKGROUND = `
 const api = globalThis.browser ?? globalThis.chrome;
 globalThis.opened = [];
@@ -68,8 +73,16 @@ globalThis.probe = async () => ({
   opened: globalThis.opened,
   permissions: await api.permissions.getAll(),
   storage: await api.storage.local.get(null),
+  session: await api.storage.session.get(null),
 });
 api.runtime.onInstalled.addListener(() => api.storage.local.set({ installedAt: 'install' }));
+api.storage.session.set({ startedAt: 'start' });
+api.action.setBadgeText({ text: 'all' });
+// At each update of the tab, not only at « complete »: a navigation clears the text of its tab.
+api.tabs.onUpdated.addListener((tabId, _change, tab) => {
+  const text = tab.url === undefined ? null : new URL(tab.url).searchParams.get('badge');
+  if (text !== null) api.action.setBadgeText({ tabId, text });
+});
 `;
 
 /** Writes the probe for `options.browser` into `directory`, and answers the directory. */
@@ -81,7 +94,7 @@ export function writeProbe(directory: string, options: ProbeOptions): string {
     name: 'ext-e2e probe',
     version: '1.0.0',
     action: { default_popup: 'popup.html', default_title: 'ext-e2e probe' },
-    options_ui: { page: 'options.html', open_in_tab: true },
+    options_ui: { page: options.optionsPage ?? 'options.html', open_in_tab: true },
     permissions: ['activeTab', 'storage', ...(firefox ? [] : ['sidePanel'])],
     host_permissions: options.hosts ?? [],
     optional_host_permissions: options.optionalHosts ?? [],
@@ -98,7 +111,7 @@ export function writeProbe(directory: string, options: ProbeOptions): string {
   for (const [file, title] of [
     ['popup.html', 'Probe popup'],
     ['panel.html', 'Probe panel'],
-    ['options.html', 'Probe options'],
+    [options.optionsPage ?? 'options.html', 'Probe options'],
   ] as const) {
     fs.writeFileSync(path.join(directory, file), PAGE(title));
   }
@@ -108,7 +121,10 @@ export function writeProbe(directory: string, options: ProbeOptions): string {
   return directory;
 }
 
-/** Serves one page on `port`, for the tab the probe acts on. Answers a function that stops it. */
+/**
+ * Serves one page on `port` (0 for a free one), for the tab the probe acts on. Answers its origin
+ * and a function that stops it.
+ */
 export async function serveSite(port: number): Promise<{ origin: string; stop: () => Promise<void> }> {
   const server = http.createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -119,8 +135,10 @@ export async function serveSite(port: number): Promise<{ origin: string; stop: (
     server.listen(port, '127.0.0.1', resolve);
   });
 
+  const address = server.address();
+
   return {
-    origin: `http://localhost:${port}`,
+    origin: `http://localhost:${typeof address === 'object' && address !== null ? address.port : port}`,
     stop: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
