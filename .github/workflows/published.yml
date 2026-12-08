@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     # The image of `ci.yml`'s `e2e-shard`, for the same reason: no `playwright install`.
     container:
-      image: mcr.microsoft.com/playwright:v1.64.1-noble
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
       options: --user 1001
     timeout-minutes: 15
 

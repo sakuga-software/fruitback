@@ -2,7 +2,7 @@
   "name": "@fruitback/ext-e2e",
   "version": "0.0.0",
   "private": true,
-  "description": "The e2e tool of the extensions (FRU-740): a Playwright fixture that loads an unpacked MV3 extension and hands over its popup, side panel, options page, storage and badge, gives or withholds its host access, and stops, wakes and fires the alarms of its service worker.",
+  "description": "The e2e tool of the extensions (FRU-740): a Playwright fixture that loads an unpacked MV3 extension and hands over its popup, side panel, options page, storage and badge, gives or withholds its host access, and stops, wakes and fires the alarms of its service worker. In Firefox, through WebDriver BiDi: the popup and the options page in a tab, a real click and a capture.",
   "license": "MIT",
   "type": "module",
   "exports": {

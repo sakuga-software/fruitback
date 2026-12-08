@@ -379,8 +379,12 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
   The service worker stops and wakes through the `ServiceWorker` domain of CDP instead
   (`ext.stopWorker()`, `ext.wakeWorker()`), and an alarm fires on demand (`ext.fireAlarm()`,
   FRU-765).
-- **Firefox is measured, not promised.** Safari stays outside the automation: a smoke test of its
-  Xcode build and a checklist a person plays stand in for it (FRU-767,
+- **Firefox is driven through WebDriver BiDi, not through Playwright** (FRU-766): `extFirefox`, or
+  `launchFirefox()`, starts the Firefox of `@playwright/test` with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`,
+  installs the copy and hands over its pages as `FirefoxPage`s: popup and options in a tab, a real
+  click, a capture. Firefox is not a priority: no job of its own, one spec file in the parts of the
+  E2E suite. Safari stays outside the automation: a smoke test of its Xcode build and a checklist a
+  person plays stand in for it (FRU-767,
   [extension.md](extension.md#the-smoke-test-of-the-xcode-build-fru-767)).
 
 ### The decisions (2026-11-30)
@@ -492,8 +496,8 @@ starts the same binary with `--remote-debugging-port` and speaks BiDi to it with
 | `input.performActions` (a real click) or `captureScreenshot` there | `The command does not support browsing contexts in privileged scope` |
 
 On Firefox 158, Mathieu measured on 2026-11-28 that a real click works there, and that with
-`extensions.webextOptionalPermissionPrompts` set to `false` it grants the host with no prompt. That
-was not measured again: no Firefox 158 is on the machine, and none was installed for this.
+`extensions.webextOptionalPermissionPrompts` set to `false` it grants the host with no prompt.
+Firefox 159 confirms it: see step 6.
 
 ### What changes in the plan
 
@@ -521,6 +525,7 @@ and each mutant failed its test:
 | the badge read with no tab (the text of every tab) | the badge: `all` where the tab says `7`                    |
 | no removal of the profile when the launch fails    | the launch: its profile stays in the folder                |
 | the port read from `DevToolsActivePort` unchecked  | the popup: an `ENOENT` instead of the missing port         |
+| the worker handed over before it is `activated`    | the launch: a slow probe misses `tabs.onActivated`         |
 
 What the package rests on, measured on Chromium 156 (macOS arm64):
 
@@ -536,6 +541,12 @@ What the package rests on, measured on Chromium 156 (macOS arm64):
   on the second connection. The connection closes with the popup.
 - **Every launch adds `--remote-debugging-port=0`**, for that second connection: the specs of
   `e2e/extension.ts` run with it too.
+- **Playwright lists the service worker before Chromium runs its script** (FRU-778). The script
+  started up to 119 ms after the worker was listed, and until it runs the extension has no listener:
+  the browser dropped the `tabs.onUpdated` of the first page of a spec, and the badge test of the
+  time failed 3 times in 160 runs on 2 workers. The launch now waits until the worker is `activated`
+  (its script ran, then `install` and `activate`): 0 failures in 240 runs of that test, then 650 runs
+  of this file after FRU-765, and the other tests take the same time.
 
 The move of `e2e/extension.ts` costs no time. Eight specs of the extension, on one worker of this
 machine, twice each: 89.3 and 70.9 s before, 75.5 and 70.6 s after. On CI, the 181 spec files that
@@ -655,6 +666,58 @@ Each test of the package was run against a mutant of `lifecycle.ts`:
 | the page of the extension opened in the front   | the stop: no page of it is found among the background tabs     |
 | `fireAlarm` that returns before the alarm fired | the next time of the alarm, read when the call returns         |
 | `wakeWorker` that does not call `startWorker`   | passes: the load of the tool's page wakes the worker, measured |
+
+### Step 6: Firefox through WebDriver BiDi (FRU-766)
+
+Playwright 1.65.1 ships Firefox 159 and Chromium 159; the repository and the image of CI moved to
+it. The spike `tools/ext-e2e/spikes/firefox.ts` ran again on Firefox 159.0, macOS arm64, on
+2026-12-08:
+
+| What                                                                 | Firefox 157.0                                            | Firefox 159.0                                                |
+| -------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------ |
+| `webExtension.install` of a folder                                   | 106 to 152 ms                                            | 106 to 115 ms                                                |
+| `browsingContext.create`, headless                                   | no answer in 15 s                                        | no answer in 15 s                                            |
+| `browsingContext.create` with `background: true`                     | not measured                                             | a tab, behind the active one                                 |
+| Navigate to `moz-extension://…`, flag `-remote-allow-system-access`  | loaded                                                   | refused: `not allowed in this context`                       |
+| The same with the variable `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`        | not measured                                             | loaded; `script.evaluate` runs in it                         |
+| A page the extension opened itself (`tabs.create`), with no variable | not measured                                             | every command refused: `System access is required`           |
+| `input.performActions` (a real click) on a page of the extension     | `does not support browsing contexts in privileged scope` | works: its handler can call `permissions.request`            |
+| `browsingContext.captureScreenshot` there                            | the same refusal                                         | works                                                        |
+| `permissions.request` from `script.evaluate`, `userActivation: true` | `may only be called from a user input handler`           | the same                                                     |
+| After the real click, prompts on                                     | —                                                        | the prompt stays: `permissions.contains` is `false`          |
+| After the real click, `webextOptionalPermissionPrompts=false`        | —                                                        | granted, with no prompt                                      |
+| A host in `host_permissions` of the copy                             | not measured                                             | granted at install                                           |
+| `--remote-debugging-port 0`                                          | not measured                                             | a free port, printed as `WebDriver BiDi listening on ws://…` |
+
+What the driver (`tools/ext-e2e/src/firefox.ts`) does with it:
+
+- **It starts Firefox with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`** and `--remote-debugging-port 0`,
+  and reads the address that Firefox prints: no fixed port, so the workers of a run do not meet.
+- **The pages of the extension open in new tabs**, by `browsingContext.create` with `background:
+  true`, then `navigate`. Firefox gives each extension a random uuid; the preference
+  `extensions.webextensions.uuids` of the profile fixes it, so `extFirefox.origin` is known before
+  the install.
+- **`extensions.webextOptionalPermissionPrompts` is `false`** in the profile: a host that the
+  extension asks for after a real click is granted. Nothing answers a prompt.
+- **A `FirefoxPage` is not a Playwright `Page`**: `goto`, `click`, `textContent`, `evaluate`,
+  `screenshot`, `close`. `evaluate` sends its function as text, with its argument as JSON: a closure
+  does not reach the page.
+- **What BiDi does not reach throws, and says so**: the real popup (`via: 'opened'`), the sidebar,
+  the badge, `grant` and `revoke`, the worker and the alarms (Firefox runs an event page), and the
+  storage through the browser.
+- **The spec runs in the parts of the E2E suite** (`e2e/ext-e2e-firefox.spec.ts`), no job of its
+  own: the image of CI holds the same Firefox.
+
+Each test was run against a mutant of the driver:
+
+| Mutant of the driver                       | Failed on                                     |
+| ------------------------------------------ | --------------------------------------------- |
+| a click from a script (`element.click()`)  | the click: the host is not granted            |
+| the capture of another tab                 | the popup and the click: the capture is blank |
+| the options page guessed as `options.html` | the options page                              |
+| the popup that opens the options page      | the popup                                     |
+| the hosts of the spec left out of the copy | the hosts of the copy                         |
+| the prompts left on                        | the click: the prompt stays                   |
 
 ## The public demonstration (FRU-79)
 

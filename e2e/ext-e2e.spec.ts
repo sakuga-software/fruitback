@@ -389,6 +389,27 @@ test.describe('the service worker', () => {
 });
 
 test.describe('the launch', () => {
+  test.describe('of an extension slow to start', () => {
+    // FRU-778: its script keeps the worker busy before it adds its listeners. A worker handed over
+    // before its script ran misses the events of the first page of the spec.
+    test.use({
+      extPath: async ({ probe }, use, testInfo) => {
+        const copy = testInfo.outputPath('slow-probe');
+        fs.cpSync(probe, copy, { recursive: true });
+        const script = path.join(copy, 'background.js');
+        const busy = 'const busyUntil = Date.now() + 500; while (Date.now() < busyUntil);\n';
+        fs.writeFileSync(script, busy + fs.readFileSync(script, 'utf8'));
+        await use(copy);
+      },
+    });
+
+    test('hands over the worker once its script ran: the extension hears the first page', async ({ ext, site }) => {
+      await site();
+
+      await expect.poll(async () => (await background(ext.worker)).activated).toBe(1);
+    });
+  });
+
   test('that fails leaves no profile behind', async ({ probe }, testInfo) => {
     const parent = testInfo.outputPath('profiles');
     fs.mkdirSync(parent);
