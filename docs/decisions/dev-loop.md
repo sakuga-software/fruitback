@@ -271,6 +271,12 @@ builds `dist` first, because `package.spec.ts` loads the real file.
 
 ### The rules, in short
 
+- **A new spec of the extension uses the e2e tool of the extensions** (`tools/ext-e2e`, FRU-740):
+  the popup, the side panel, the options page, the storage, the badge, host access and the life of
+  the service worker, in Chromium, and the popup and the options page in Firefox. Its guide is
+  [tools/ext-e2e/README.md](../../tools/ext-e2e/README.md), and its decisions are in
+  [The e2e tool of the extensions](#the-e2e-tool-of-the-extensions-fru-740). `e2e/extension.ts`
+  loads the extension through it, so the rules below still hold for the specs that use it.
 - **`extension.spec.ts` loads the built extension into a real Chromium** (FRU-45), and `pnpm e2e`
   builds it first. The fixture launches `channel: 'chromium'`: the headless shell Playwright uses by
   default loads no extension (measured). Automation cannot answer a host permission prompt, so it
@@ -361,8 +367,9 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
 - **New specs of the extension use the tool. The 66 specs that exist move to it when a ticket
   touches them.** Nobody rewrites them in one go.
 - **The real popup and the side panel are opened by `Extensions.triggerAction`**, the click on the
-  icon. The Chromium of CI has it: Playwright 1.64.1, Chromium 156. The popup in a tab stays as the
-  fallback for a Chromium that lacks it, and the spec knows which one it got.
+  icon. The Chromium of CI has it: measured on Chromium 156 (Playwright 1.64.1), and the tests of
+  the tool pass on Chromium 159 (Playwright 1.65.1), the image of CI since FRU-766. The popup in a
+  tab stays as the fallback for a Chromium that lacks it, and the spec knows which one it got.
 - **Playwright hands over neither surface as a `Page` on its own context.** A second connection does:
   `chromium.connectOverCDP` on the port of the same browser (`--remote-debugging-port=0`, the port is
   in `DevToolsActivePort` of the profile). It lists only the targets that exist when it connects:
@@ -386,6 +393,45 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
   E2E suite. Safari stays outside the automation: a smoke test of its Xcode build and a checklist a
   person plays stand in for it (FRU-767,
   [extension.md](extension.md#the-smoke-test-of-the-xcode-build-fru-767)).
+
+### What the tool holds, and what it does not promise (FRU-768)
+
+Steps 2 to 7 are done (FRU-762 to FRU-767, and FRU-778). Each line names the version it rests on.
+« Measured » is a spike or a throwaway script, with its timings; « tested » is the test of the tool,
+in `e2e/ext-e2e.spec.ts` or `e2e/ext-e2e-firefox.spec.ts`, passing there. Chromium 156 is the one of
+Playwright 1.64.1, Chromium 159 and Firefox 159 those of Playwright 1.65.1, the image of CI since
+step 6.
+
+| Surface                                             | Chromium, the fixture `ext`    | Firefox, the fixture `extFirefox`                              |
+| --------------------------------------------------- | ------------------------------ | -------------------------------------------------------------- |
+| A new profile and a copy of the build per test      | measured on 156, tested on 159 | tested on 159                                                  |
+| The real popup, by the click on the icon            | measured on 156, tested on 159 | not promised: the popup page in a tab, with no `activeTab`     |
+| The popup page in a tab                             | measured on 156, tested on 159 | tested on 159                                                  |
+| The popup the extension opened (`action.openPopup`) | tested on 156 and 159          | not promised: throws                                           |
+| The side panel as a `Page`                          | measured on 156, tested on 159 | not promised: throws; the page of the sidebar opens in a tab   |
+| The options page                                    | tested on 156 and 159          | tested on 159                                                  |
+| A real click, a capture                             | Playwright's own `Page`        | measured and tested on 159; refused on 157                     |
+| The storage, through the browser                    | measured on 156, tested on 159 | not promised: throws                                           |
+| The badge                                           | measured on 156, tested on 159 | not promised: throws                                           |
+| Host access given and withheld during a spec        | measured on 156, tested on 159 | not promised: throws; a host of the copy is granted at install |
+| The refusal at launch                               | measured on 156, tested on 159 | not promised: the option throws                                |
+| The worker stopped and woken, an alarm fired now    | measured on 156, tested on 159 | not promised: throws (Firefox runs an event page)              |
+
+The guide of each surface, with an example and what it does when the browser does not allow it, is
+[tools/ext-e2e/README.md](../../tools/ext-e2e/README.md).
+
+What the tool does not promise:
+
+- **Safari.** No driver loads an extension there. The smoke test of the Xcode build and the
+  checklist that a person plays stand in for it (step 7, FRU-767,
+  [extension.md](extension.md#the-checklist-in-the-real-safari-before-a-release-fru-767)).
+- **In Firefox: the side panel, the badge, the storage, host access during a spec, the worker and
+  the alarms, and the real popup.** WebDriver BiDi has no command for them (read in its
+  specification, not measured); each call throws and says what to do instead, tested on Firefox 159. No job of its own for Firefox (decision 2).
+- **An answer to the browser's prompt**, in either browser: give the access first, then click.
+- **What the plan of the spec named and no step built**: the context menu, a helper that makes a
+  call with no gesture, and a log of the requests of each surface. The routes of `ext.context` do
+  not reach the real popup and the side panel, which are pages of a second connection.
 
 ### The decisions (2026-11-30)
 
@@ -508,7 +554,8 @@ Firefox 159 confirms it: see step 6.
   removed it; it failed on the session of the browser only.
 - `ext.grant()` and `ext.revoke()` work for the hosts the copy declares. Answering the prompt is not
   part of the tool.
-- Firefox waits for a Playwright that ships Firefox 158 or later, then it is measured again.
+- Firefox waits for a Playwright that ships Firefox 158 or later, then it is measured again. Done
+  in step 6, on Firefox 159.
 
 ### Step 2: the package (FRU-762)
 
