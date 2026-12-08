@@ -56,6 +56,13 @@ export function onlyTheirs(demo: boolean, issues: NoteIssue[], mine: ReadonlySet
   return demo ? issues.filter((issue) => mine.has(issue.note.id)) : issues;
 }
 
+/** What the read offers a visitor on the notes of others on the demo site: nothing (FRU-707). */
+export const CLOSED_TO_OTHERS: { readonly edit: false; readonly withdraw: false; readonly status: false } = {
+  edit: false,
+  withdraw: false,
+  status: false,
+};
+
 /**
  * The demo site as the routes read it: no right on the notes of others (FRU-707), whatever its row
  * says. `visitorMay(…, 'others')` then answers no on every route and in the read.

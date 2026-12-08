@@ -70,7 +70,7 @@ describe('the demo site of the landing (FRU-645)', () => {
 
   it('fails without the rule of the read (planted violation)', async () => {
     const mutant = await mutatedModule('feedback-routes.ts', {
-      from: 'const shown = onlyTheirs(isDemoSite(config, clientId), all, own);',
+      from: 'const shown = onlyTheirs(demo, all, own);',
       to: 'const shown = onlyTheirs(false, all, own);',
     });
     const site = await aVisitorSite({ demo: true, handle: mutant.module.handleRequest as Handle });

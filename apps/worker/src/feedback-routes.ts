@@ -44,7 +44,7 @@ import {
   takesStatuses,
 } from './store.ts';
 import { attachmentStoreFor, heldNotesFor } from './worker-stores.ts';
-import { isDemoSite, onlyTheirs } from './demo-site.ts';
+import { CLOSED_TO_OTHERS, isDemoSite, onlyTheirs } from './demo-site.ts';
 import { OWN_SOURCE, type SiteStatus, envelopeStatuses, withoutTrackerStatus } from './site-statuses.ts';
 import { trackerSourcesOf } from './tracker-states.ts';
 import type { StageExceptions } from './linear.ts';
@@ -149,7 +149,8 @@ export async function getFeedback(
     const own = reader.notes;
     // FRU-645: on the demo site of the landing, a reader sees the notes of their own browser only, never
     // what a stranger wrote. A reader the worker cannot name sees none.
-    const shown = onlyTheirs(isDemoSite(config, clientId), all, own);
+    const demo = isDemoSite(config, clientId);
+    const shown = onlyTheirs(demo, all, own);
     // FRU-475: the reader may edit a note of theirs that is still open (FRU-605), on a site with one
     // place whose store takes an edit. The route decides again; this only says where to offer it.
     // FRU-701: a visitor known by their browser too, where the site lets its visitors edit.
@@ -165,9 +166,10 @@ export async function getFeedback(
     // FRU-718: and change the status of a note from its thread, with the rights of the route of a status.
     const setsStatus = await statusSetterOf(request, config, store, route.client, clientId, checks);
     // FRU-707: what a visitor may do to the open notes of other visitors, where the site opens it. The
-    // routes decide again, note by note. FRU-645: never on the demo site, whose client comes with no
-    // `visitorOthers` (`closedToOthers` in `clientNamed`), and whose notes of others `shown` leaves out.
-    const onOthers = await othersOffered(store, route.client, route.policy, reader, checks);
+    // routes decide again, note by note. FRU-645: never on the demo site, whatever its row says: the
+    // read offers nothing there, and `clientNamed` gives the routes its client with no `visitorOthers`
+    // (`closedToOthers`), so a visitor acts on no note of another by its id (Kentō #d16cfa).
+    const onOthers = demo ? CLOSED_TO_OTHERS : await othersOffered(store, route.client, route.policy, reader, checks);
     // FRU-618: the notes an agent works on, and for a member of the team the address of its session.
     const agents = await agentsOf(
       request,
