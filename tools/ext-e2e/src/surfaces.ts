@@ -4,8 +4,9 @@ import { type Browser, type BrowserContext, type CDPSession, type Page, type Wor
 import type { Manifest } from './launch.ts';
 
 /**
- * The surfaces of an extension that a spec drives: the popup, the options page, the storage and the
- * badge (FRU-762). Each one goes through the browser, never through the code of the extension.
+ * The surfaces of an extension that a spec drives: the popup, the side panel, the options page, the
+ * storage and the badge (FRU-762, FRU-763). Each one goes through the browser, never through the code
+ * of the extension.
  */
 
 /** The only `chrome.*` calls the tool makes, from the service worker of the extension. */
@@ -15,6 +16,10 @@ declare const chrome: {
     query(filter: object): Promise<{ id?: number; url?: string }[]>;
   };
   action: { getBadgeText(details: { tabId: number }): Promise<string> };
+  sidePanel: {
+    getPanelBehavior(): Promise<{ openPanelOnActionClick?: boolean }>;
+    setPanelBehavior(behavior: { openPanelOnActionClick: boolean }): Promise<void>;
+  };
 };
 
 /** What the surfaces need of a loaded extension. */
@@ -33,10 +38,11 @@ export type Popup = {
   page: Page;
   /**
    * `action`: the real popup, opened by the click on the icon, with `activeTab`. Its `Page` belongs
-   * to a second connection: the routes of the spec's context do not apply to it. `tab`: the popup
-   * page in a tab behind the site, with no `activeTab`.
+   * to a second connection: the routes of the spec's context do not apply to it. `opened`: the real
+   * popup that the extension opened itself (`action.openPopup`), taken as it is, a `Page` of a second
+   * connection too. `tab`: the popup page in a tab behind the site, with no `activeTab`.
    */
-  kind: 'action' | 'tab';
+  kind: 'action' | 'opened' | 'tab';
 };
 
 type Target = { targetId: string; type: string; url: string };
