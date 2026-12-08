@@ -327,16 +327,6 @@ export async function launchFirefox(options: FirefoxLaunchOptions): Promise<Fire
   const uuid = randomUUID();
   const origin = `moz-extension://${uuid}`;
   const profile = fs.mkdtempSync(path.join(options.profileParent ?? os.tmpdir(), 'ext-e2e-firefox-'));
-  fs.writeFileSync(
-    path.join(profile, 'user.js'),
-    `${userJs({
-      'extensions.webextensions.uuids': JSON.stringify({ [id]: uuid }),
-      // A host that the extension asks for after a real click is given with no prompt: BiDi cannot
-      // answer the prompt (measured, FRU-766).
-      'extensions.webextOptionalPermissionPrompts': false,
-      ...options.prefs,
-    })}\n`,
-  );
   let child: ChildProcess | undefined;
   let bidi: Bidi | undefined;
   const close = async (): Promise<void> => {
@@ -353,6 +343,17 @@ export async function launchFirefox(options: FirefoxLaunchOptions): Promise<Fire
   };
 
   try {
+    // In the `try`: a write that fails still removes the profile.
+    fs.writeFileSync(
+      path.join(profile, 'user.js'),
+      `${userJs({
+        'extensions.webextensions.uuids': JSON.stringify({ [id]: uuid }),
+        // A host that the extension asks for after a real click is given with no prompt: BiDi cannot
+        // answer the prompt (measured, FRU-766).
+        'extensions.webextOptionalPermissionPrompts': false,
+        ...options.prefs,
+      })}\n`,
+    );
     const started = await start(options.binary ?? firefox.executablePath(), profile, options.headless ?? true);
     child = started.child;
     const client = await Bidi.connect(`${started.url}/session`);
