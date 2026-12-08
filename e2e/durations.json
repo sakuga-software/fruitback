@@ -100,7 +100,7 @@
   "dock.spec.ts": 10.5,
   "drafts.spec.ts": 29.4,
   "export.spec.ts": 18.2,
-  "ext-e2e-firefox.spec.ts": 8,
+  "ext-e2e-firefox.spec.ts": 11.8,
   "ext-e2e.spec.ts": 3.5,
   "extension-all-pages.spec.ts": 14.4,
   "extension-appearance.spec.ts": 26.9,
