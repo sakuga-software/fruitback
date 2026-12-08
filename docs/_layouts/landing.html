@@ -15,8 +15,8 @@
       The landing of fruitback.com, after the mock-up « Fruitback — landing V2 » of FRU-387. Every claim
       here is one the product keeps today: what the mock-up promised and the code does not do was left
       out or reworded, and the pull request of FRU-387 lists each one. The glyphs are drawn SVG in
-      currentColor, never an emoji or a dingbat (docs/decisions/icons.md). It needs no script: the
-      questions are <details>.
+      currentColor, never an emoji or a dingbat (docs/decisions/icons.md). The questions are <details>;
+      beside consent.js, its one script is « Clear my notes » of the demo of the hero (FRU-645).
     -->
     <svg width="0" height="0" style="position: absolute" aria-hidden="true" focusable="false">
       <symbol id="g-check" viewBox="0 0 16 16">
@@ -124,43 +124,45 @@
               alt=""
               aria-hidden="true"
             />
-            <figure class="browser" aria-label="A staging site with three pins, and the note of one of them open">
+            <!--
+              FRU-645: the shop is live. /demo/ mounts the widget with notes kept in this browser, so a
+              visitor leaves a real note in the frame and sees its pin, and nothing is sent anywhere.
+              « Clear my notes » empties the key the shop keeps them under, then shows the shop again.
+            -->
+            <figure class="browser browser-live" aria-label="A demo shop with Fruitback on it: leave a note">
               <div class="browser-bar">
                 <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="url">staging.acme.dev/blends</span>
+                <span class="url">fruitback.com/demo</span>
               </div>
-              <div class="browser-page" aria-hidden="true">
-                <p class="demo-head"><b>Acme roasters</b><span>Blends Subscriptions</span></p>
-                <p class="demo-title">Our blends</p>
-                <div class="demo-cards">
-                  <div class="demo-card">
-                    <b>Espresso</b><strong>9 €</strong><small>Dark, short, a little bitter.</small
-                    ><span class="demo-add">Add</span>
-                    <span class="pin pin-a pin-done stage-done"><i>3</i></span>
-                  </div>
-                  <div class="demo-card">
-                    <b>Latte</b><strong>19 €</strong><small>Round and milky.</small
-                    ><span class="demo-add demo-faint">Add</span>
-                    <span class="pin pin-b stage-progress"><i>1</i></span>
-                  </div>
-                  <div class="demo-card">
-                    <b>Mocha</b><strong>29 €</strong><small>Chocolate notes, for the afternoon.</small
-                    ><span class="demo-add">Add</span>
-                    <span class="pin pin-c stage-new"><i>2</i></span>
-                  </div>
-                </div>
-                <div class="demo-note">
-                  <p class="demo-note-head"><span class="drop stage-progress"></span>In progress <em>FRU-128 →</em></p>
-                  <p>The Add button is almost invisible until you hover it.</p>
-                  <p><code>&lt;AddToCart&gt; · src/components/Card.tsx:42</code></p>
-                  <p class="demo-note-meta">Marc: fix in review · 2 replies</p>
-                </div>
-                <span class="demo-launch"
-                  ><svg class="glyph" aria-hidden="true" focusable="false"><use href="#g-drop" /></svg>Leave
-                  feedback</span
-                >
-              </div>
+              <iframe
+                class="browser-frame"
+                src="{{ '/demo/' | relative_url }}"
+                title="Acme roasters, a demo shop: press Leave a note, point at something and write"
+              ></iframe>
             </figure>
+            <p class="demo-live">
+              This shop is live. Press <b>Leave a note</b>, point at anything and write: your pin shows at once. Your
+              notes stay in this browser: nothing is sent, and nobody else sees them.
+              <button class="demo-clear" type="button" data-demo-clear>Clear my notes</button>
+            </p>
+            <script>
+              // FRU-645: the notes of the demo are under this key of localStorage, as /demo/ keeps them.
+              document.querySelector('[data-demo-clear]')?.addEventListener('click', () => {
+                try {
+                  localStorage.removeItem('fruitback:landing-demo');
+                } catch {
+                  // A browser that refuses the storage kept no note.
+                }
+                // A frame of another origin refuses `reload()`: it is then loaded again by its address
+                // (Kentō #0043cc). Not first: the same address set again crashed headless Chrome (measured).
+                const frame = document.querySelector('.browser-frame');
+                try {
+                  frame?.contentWindow?.location.reload();
+                } catch {
+                  if (frame) frame.src = frame.getAttribute('src') ?? frame.src;
+                }
+              });
+            </script>
           </div>
 
           <ul class="lands" aria-label="Where a note lands">
