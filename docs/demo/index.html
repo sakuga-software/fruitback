@@ -42,7 +42,11 @@ permalink: /demo/
     </main>
     <script src="{{ site.demo.script }}"></script>
     <script>
-      Fruitback.init({ notes: Fruitback.localNotes({ key: 'fruitback:landing-demo' }) });
+      // A widget that did not load, or one of before FRU-646 with no `localNotes`: the shop stays a plain
+      // page, with no error (Kentō #149b64).
+      if (window.Fruitback?.localNotes) {
+        Fruitback.init({ notes: Fruitback.localNotes({ key: 'fruitback:landing-demo' }) });
+      }
     </script>
   </body>
 </html>

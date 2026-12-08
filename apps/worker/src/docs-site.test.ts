@@ -202,6 +202,8 @@ describe('the landing (FRU-418)', () => {
     // The widget mounts by hand, with the notes of this browser, under the key « Clear my notes » empties.
     assert.match(shop, /Fruitback\.init\(\{ notes: Fruitback\.localNotes\(\{ key: 'fruitback:landing-demo' \}\) \}\)/);
     assert.match(landing, /localStorage\.removeItem\('fruitback:landing-demo'\)/);
+    // Kentō #149b64: only with a widget that has `localNotes`, so a script that fails leaves a plain shop.
+    assert.match(shop, /if \(window\.Fruitback\?\.localNotes\) \{\s*Fruitback\.init\(/);
     // No worker: nothing names one, so no note leaves the browser.
     for (const page of [landing, shop]) {
       assert.ok(!page.includes('data-fruitback-endpoint='), 'a page of the demo names a worker');
