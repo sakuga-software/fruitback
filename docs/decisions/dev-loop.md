@@ -521,6 +521,7 @@ and each mutant failed its test:
 | the badge read with no tab (the text of every tab) | the badge: `all` where the tab says `7`                    |
 | no removal of the profile when the launch fails    | the launch: its profile stays in the folder                |
 | the port read from `DevToolsActivePort` unchecked  | the popup: an `ENOENT` instead of the missing port         |
+| the worker handed over before it is `activated`    | the launch: a slow probe misses `tabs.onActivated`         |
 
 What the package rests on, measured on Chromium 156 (macOS arm64):
 
@@ -536,6 +537,12 @@ What the package rests on, measured on Chromium 156 (macOS arm64):
   on the second connection. The connection closes with the popup.
 - **Every launch adds `--remote-debugging-port=0`**, for that second connection: the specs of
   `e2e/extension.ts` run with it too.
+- **Playwright lists the service worker before Chromium runs its script** (FRU-778). The script
+  started up to 119 ms after the worker was listed, and until it runs the extension has no listener:
+  the browser dropped the `tabs.onUpdated` of the first page of a spec, and the badge test of the
+  time failed 3 times in 160 runs on 2 workers. The launch now waits until the worker is `activated`
+  (its script ran, then `install` and `activate`): 0 failures in 240 runs of that test, then 650 runs
+  of this file after FRU-765, and the other tests take the same time.
 
 The move of `e2e/extension.ts` costs no time. Eight specs of the extension, on one worker of this
 machine, twice each: 89.3 and 70.9 s before, 75.5 and 70.6 s after. On CI, the 181 spec files that
