@@ -270,6 +270,8 @@ async function start(
   let printed = '';
   const url = await new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => {
+      // The caller never gets this process: it stops here, or it outlives the test.
+      child.kill('SIGKILL');
       reject(new Error(`Firefox printed no BiDi address in ${STARTS_WITHIN / 1000} s:\n${printed.slice(-2000)}`));
     }, STARTS_WITHIN);
     child.stderr?.on('data', (chunk: Buffer) => {
