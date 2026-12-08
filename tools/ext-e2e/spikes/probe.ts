@@ -64,7 +64,7 @@ api.runtime.sendMessage({ opened: location.pathname }).catch(() => undefined);
 /**
  * The background: it counts the pages that opened, the changes of its host access and the alarms it
  * fired, and answers its permissions and its storage. `instance` names each run of its script.
- * Its badge reads `all` on every tab, and `?badge=<text>` on a tab whose address it can read.
+ * Its badge reads `all` on every tab, and `mark(url, text)` sets the text of the tab of `url`.
  */
 const BACKGROUND = `
 const api = globalThis.browser ?? globalThis.chrome;
@@ -101,11 +101,14 @@ api.runtime.onInstalled.addListener(() => {
 });
 api.storage.session.set({ startedAt: 'start' });
 api.action.setBadgeText({ text: 'all' });
-// At each update of the tab, not only at « complete »: a navigation clears the text of its tab.
-api.tabs.onUpdated.addListener((tabId, _change, tab) => {
-  const text = tab.url === undefined ? null : new URL(tab.url).searchParams.get('badge');
-  if (text !== null) api.action.setBadgeText({ tabId, text });
-});
+// The text of the tab that shows \`url\`, set when a test asks, once the tab has loaded. Set from
+// \`tabs.onUpdated\`, it was lost now and then: a navigation clears the text of its tab, and on CI
+// that came after the last update twice (runs 48048889889 and 48055138392).
+globalThis.mark = async (url, text) => {
+  const tabs = (await api.tabs.query({})).filter((tab) => tab.url === url);
+  if (tabs.length !== 1) throw new Error(tabs.length + ' tabs show ' + url);
+  await api.action.setBadgeText({ tabId: tabs[0].id, text });
+};
 `;
 
 /** Writes the probe for `options.browser` into `directory`, and answers the directory. */

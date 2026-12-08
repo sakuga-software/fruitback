@@ -187,10 +187,15 @@ test.describe('the badge', () => {
   test.use({ extHosts: ['http://localhost/*'] });
 
   test('is the text of the tab, or the text of every tab when the tab has none', async ({ ext, site, origin }) => {
-    const marked = await site('/?badge=7');
+    const marked = await site('/?marked');
     const plain = await site('/');
+    // The text of one tab, set by the extension once the tab has loaded: a navigation clears it.
+    await ext.worker.evaluate(
+      ({ url, text }) => (globalThis as unknown as { mark(u: string, t: string): Promise<void> }).mark(url, text),
+      { url: marked.url(), text: '7' },
+    );
 
-    await expect.poll(() => ext.badge({ on: marked })).toBe('7');
+    expect(await ext.badge({ on: marked })).toBe('7');
     expect(await ext.badge({ on: plain })).toBe('all');
 
     // The control: a tab whose address the copy cannot read is refused, not read as another tab.
