@@ -1,4 +1,4 @@
-import { type Page, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import {
   OPEN_SIDEBAR,
   PLAYGROUND_ORIGIN,
@@ -13,9 +13,6 @@ import {
 import { pinFor } from './pin.ts';
 import {
   paired,
-  clickPanel,
-  inPanel,
-  inTarget,
   words,
   panelWords,
   plantOn,
@@ -32,7 +29,8 @@ import { AUTHENTICATED_WORKER_ORIGIN, noteWriters } from './worker-sessions.ts';
  * The side panel of the browser (FRU-296): its place in the manifest, the warnings Chrome shows for
  * it, and the panel opened from a click in the popup, which follows the active tab. Its search and its
  * rows of the whole site are in `side-panel-search.spec.ts`, and `side-panel.ts` holds what both use:
- * one file took 165 s on one worker of CI (FRU-480).
+ * one file took 165 s on one worker of CI (FRU-480). The panel is the real one, as a `Page` of the
+ * e2e tool of the extensions (FRU-763).
  */
 
 /** The `chrome.*` calls of this spec, from the service worker. */
@@ -42,7 +40,7 @@ declare const chrome: {
     getContexts(filter: { contextTypes: string[] }): Promise<{ documentUrl?: string }[]>;
   };
   management: { getPermissionWarningsByManifest(manifest: string): Promise<string[]> };
-  tabs: { create(properties: { url: string; active: boolean }): Promise<unknown> };
+  tabs: { query(filter: { active: boolean; currentWindow: boolean }): Promise<{ url?: string }[]> };
   storage: Record<
     'local' | 'session',
     { get(keys: null): Promise<Record<string, unknown>>; remove(keys: string[]): Promise<void> }
@@ -93,16 +91,18 @@ test('a click in the popup opens the panel on the tab, and the panel follows the
 
   await clickThatClosesPopup(popup, popup.getByRole('button', { name: OPEN_SIDEBAR }));
   await expect.poll(panels).toEqual([`chrome-extension://${extension.id}/sidepanel.html`]);
+  const panel = await extension.sidePanel({ on: page });
 
   // The panel names the site of the tab.
-  await expect.poll(async () => (await panelWords(page)).site).toBe(new URL(PLAYGROUND_ORIGIN).host);
-  const said = await words(page);
-  expect(await panelWords(page)).toMatchObject({ title: said.title, close: said.close });
+  await expect.poll(async () => (await panelWords(panel)).site).toBe(new URL(PLAYGROUND_ORIGIN).host);
+  const said = await words(panel);
+  expect(await panelWords(panel)).toMatchObject({ title: said.title, close: said.close });
   // FRU-533: the title, the action and the foot sit on the gutter of 12 px, in the panel itself.
   expect(
-    await inPanel<number[]>(
-      page,
-      `['.panel-title', '.panel-action .kit-primary', '.panel-where'].map((selector) => Math.round(document.querySelector(selector).getBoundingClientRect().left))`,
+    await panel.evaluate(() =>
+      ['.panel-title', '.panel-action .kit-primary', '.panel-where'].map((selector) =>
+        Math.round((document.querySelector(selector) as Element).getBoundingClientRect().left),
+      ),
     ),
   ).toEqual([12, 12, 12]);
 
@@ -113,10 +113,10 @@ test('a click in the popup opens the panel on the tab, and the panel follows the
   // FRU-532: the copy may read that page, so the popup may too: « Open Fruitback » in place of the
   // sentence.
   await expect
-    .poll(() => panelWords(page))
+    .poll(() => panelWords(panel))
     .toMatchObject({ site: null, lines: [said.notOn[0]], openPopup: said.openPopup });
   await page.bringToFront();
-  await expect.poll(() => panelWords(page)).toMatchObject({ site: new URL(PLAYGROUND_ORIGIN).host });
+  await expect.poll(() => panelWords(panel)).toMatchObject({ site: new URL(PLAYGROUND_ORIGIN).host });
 });
 
 test('« Open Fruitback » of a panel on a page Fruitback is not on opens the popup on that page (FRU-532)', async ({
@@ -129,8 +129,9 @@ test('« Open Fruitback » of a panel on a page Fruitback is not on opens the po
   await popup.getByRole('button', { name: /^(Turn on|Activer)$/ }).click();
   await expect(page.getByRole('button', { name: 'Leave a note' })).toBeVisible();
   await clickThatClosesPopup(popup, popup.getByRole('button', { name: OPEN_SIDEBAR }));
-  await expect.poll(async () => (await panelWords(page)).site).toBe(new URL(PLAYGROUND_ORIGIN).host);
-  const said = await words(page);
+  const panel = await extension.sidePanel({ on: page });
+  await expect.poll(async () => (await panelWords(panel)).site).toBe(new URL(PLAYGROUND_ORIGIN).host);
+  const said = await words(panel);
   const popups = () =>
     extension.worker.evaluate(async () =>
       (await chrome.runtime.getContexts({ contextTypes: ['POPUP'] })).map((context) => context.documentUrl),
@@ -141,23 +142,24 @@ test('« Open Fruitback » of a panel on a page Fruitback is not on opens the po
   const blank = await extension.context.newPage();
   await blank.goto('about:blank');
   await blank.bringToFront();
-  await expect.poll(() => panelWords(page)).toMatchObject({ site: null, lines: [...said.notOn], openPopup: null });
+  await expect.poll(() => panelWords(panel)).toMatchObject({ site: null, lines: [...said.notOn], openPopup: null });
 
   // A page of a site with no rule that the copy may read: the button, and the popup opens on it.
   const other = await extension.context.newPage();
   await other.goto(`${AUTHENTICATED_WORKER_ORIGIN}/health`);
   await other.bringToFront();
-  await expect.poll(() => panelWords(page)).toMatchObject({ openPopup: said.openPopup });
+  await expect.poll(() => panelWords(panel)).toMatchObject({ openPopup: said.openPopup });
   expect(await popups()).toEqual([]);
-  expect(await clickPanel(page, 'button.panel-open-popup')).toBe(true);
+  await panel.locator('button.panel-open-popup').click();
   await expect.poll(popups).toEqual([`chrome-extension://${extension.id}/popup.html`]);
   // The popup reads the page the panel was on, so it shows that site, not « http and https pages ».
+  const opened = await extension.popup({ on: other, via: 'opened' });
   expect(
-    await inTarget<string | undefined>(
-      page,
-      '/popup.html',
-      `chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab?.url)`,
-    ),
+    await opened.page.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+      return tab?.url;
+    }),
   ).toBe(`${AUTHENTICATED_WORKER_ORIGIN}/health`);
 });
 
@@ -190,7 +192,8 @@ test('« Notes on this page » lists the pins of the page, opens a row from a pi
   // The panel, from the popup.
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
-  await expect.poll(async () => (await panelRows(page).catch(() => ({ tabs: [], rows: [] }))).tabs.length).toBe(3);
+  const panel = await extension.sidePanel({ on: page });
+  await expect.poll(async () => (await panelRows(panel)).tabs.length).toBe(3);
 
   // The same numbers as the pins; Open and Done count the stages of the pins.
   const pins = await page.locator('[data-fruitback-pin]').evaluateAll((all) =>
@@ -201,8 +204,8 @@ test('« Notes on this page » lists the pins of the page, opens a row from a pi
   );
   const open = pins.filter((pin) => !pin.done);
   const done = pins.filter((pin) => pin.done);
-  const listed = await panelRows(page);
-  const said = await words(page);
+  const listed = await panelRows(panel);
+  const said = await words(panel);
   expect(listed.tabs).toEqual([`${said.ready} · 0`, `${said.open} · ${open.length}`, `${said.done} · ${done.length}`]);
   expect(listed.rows.map((row) => row.number).sort()).toEqual(open.map((pin) => pin.number).sort());
 
@@ -213,65 +216,50 @@ test('« Notes on this page » lists the pins of the page, opens a row from a pi
     .first();
   await first.locator('.fruitback-pin-badge').click();
   await expect
-    .poll(async () => (await panelRows(page)).rows.filter((row) => row.open).map((row) => row.number))
+    .poll(async () => (await panelRows(panel)).rows.filter((row) => row.open).map((row) => row.number))
     .toEqual([open[0]?.number]);
   await page.keyboard.press('Escape');
 
   // « Show on the page »: the thread of the note opens on the page.
-  const target = (await panelRows(page)).rows[0];
+  const target = (await panelRows(panel)).rows[0];
   expect(target).toBeDefined();
-  await clickInRow(page, target?.note ?? '', 'row');
-  await expect.poll(() => clickInRow(page, target?.note ?? '', said.show)).toBe(true);
+  await clickInRow(panel, target?.note ?? '', 'row');
+  await clickInRow(panel, target?.note ?? '', said.show);
   await expect(page.getByRole('dialog', { name: /^(Note|Feedback) / })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // « Reply »: the reply is in the thread of the widget.
-  await expect.poll(() => clickInRow(page, target?.note ?? '', said.reply)).toBe(true);
+  await clickInRow(panel, target?.note ?? '', said.reply);
   // What is typed stays when the field closes, and comes back with it (FRU-606).
-  await inPanel(
-    page,
-    `(() => {
-      const field = document.querySelector('.panel-reply-field');
-      field.value = 'Answered from the side panel';
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('.panel-reply-actions .panel-link').click();
-    })()`,
-  );
-  await expect.poll(() => inPanel<number>(page, `document.querySelectorAll('.panel-reply-field').length`)).toBe(0);
-  await expect.poll(() => clickInRow(page, target?.note ?? '', said.reply)).toBe(true);
-  expect(
-    await inPanel<[string, string | null]>(
-      page,
-      `(() => { const field = document.querySelector('.panel-reply-field'); return [field?.value ?? '', field?.getAttribute('rows') ?? null]; })()`,
-    ),
-  ).toEqual(['Answered from the side panel', '2']);
+  // The first field and the first list, as `querySelector` finds them.
+  const field = panel.locator('.panel-reply-field').first();
+  await field.fill('Answered from the side panel');
+  await panel.locator('.panel-reply-actions .panel-link').click();
+  await expect(panel.locator('.panel-reply-field')).toHaveCount(0);
+  await clickInRow(panel, target?.note ?? '', said.reply);
+  await expect(field).toHaveValue('Answered from the side panel');
+  await expect(field).toHaveAttribute('rows', '2');
   // Enter sends, as in the thread of the widget.
-  await inPanel(
-    page,
-    `document.querySelector('.panel-reply-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`,
-  );
-  await expect
-    .poll(() => inPanel<string>(page, `document.querySelector('.panel-replies')?.textContent ?? ''`), {
-      timeout: 20_000,
-    })
-    .toContain('Answered from the side panel');
+  await field.press('Enter');
+  await expect(panel.locator('.panel-replies').first()).toContainText('Answered from the side panel', {
+    timeout: 20_000,
+  });
   // A long note wraps inside its row: nothing runs past the edge of the panel (review of #404).
   expect(
-    await inPanel<number>(
-      page,
-      `[...document.querySelectorAll('.panel-row-head')].filter((head) => head.scrollWidth > head.clientWidth).length`,
-    ),
+    await panel
+      .locator('.panel-row-head')
+      .evaluateAll((heads) => heads.filter((head) => head.scrollWidth > head.clientWidth).length),
   ).toBe(0);
   // The focus is back on « Reply » of the row, not on the body of the panel (review).
   await expect
-    .poll(() => inPanel<string | null>(page, `document.activeElement?.getAttribute('data-action') ?? null`))
+    .poll(() => panel.evaluate(() => document.activeElement?.getAttribute('data-action') ?? null))
     .toBe('reply');
-  await clickInRow(page, target?.note ?? '', said.show);
+  await clickInRow(panel, target?.note ?? '', said.show);
   await expect(page.getByRole('dialog', { name: /^(Note|Feedback) / })).toContainText('Answered from the side panel');
 
   // The panel read no worker for the notes of the page: they went through the widget of the tab. Its
   // one read of the worker here is the list of the notes to check of the other pages (FRU-734).
-  const fetched = await inPanel<string[]>(page, `performance.getEntriesByType('resource').map((entry) => entry.name)`);
+  const fetched = await panel.evaluate(() => performance.getEntriesByType('resource').map((entry) => entry.name));
   const read = fetched.filter((url) => !url.startsWith('chrome-extension://'));
   expect(read.filter((url) => new URL(url).searchParams.get('check') !== '1')).toEqual([]);
   expect(read.every((url) => new URL(url).pathname === '/session/notes')).toBe(true);
@@ -327,29 +315,30 @@ test('« To check »: « Looks fixed » sends a note to Done, « Still wrong » 
 
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
-  await expect.poll(async () => (await readyBlock(page).catch(() => ({ items: [] }))).items.length).toBe(2);
-  const said = await words(page);
-  const ready = await readyBlock(page);
+  const panel = await extension.sidePanel({ on: page });
+  await expect.poll(async () => (await readyBlock(panel)).items.length).toBe(2);
+  const said = await words(panel);
+  const ready = await readyBlock(panel);
   expect(ready.title).toBe(`${said.ready} · 2`);
   expect(ready.items.map((item) => item.note).sort()).toEqual(['Check note 2', 'Check note 3']);
   // No reply of the team: who marked it done is not known, only when.
   expect(ready.items.find((item) => item.note === 'Check note 3')?.meta).toMatch(new RegExp(`^${said.markedDone} · `));
   // The panel opens on « To check » while a note waits there, and they are not in Done.
-  expect((await panelRows(page)).tabs).toEqual([`${said.ready} · 2`, `${said.open} · 1`, `${said.done} · 1`]);
+  expect((await panelRows(panel)).tabs).toEqual([`${said.ready} · 2`, `${said.open} · 1`, `${said.done} · 1`]);
 
   // « Looks fixed »: the note is in Done, checked by the person.
-  expect(await verdict(page, 'Check note 3', said.fixed)).toBe(true);
-  await expect.poll(async () => (await readyBlock(page)).title, { timeout: 20_000 }).toBe(`${said.ready} · 1`);
+  await verdict(panel, 'Check note 3', said.fixed);
+  await expect.poll(async () => (await readyBlock(panel)).title, { timeout: 20_000 }).toBe(`${said.ready} · 1`);
   await expect
-    .poll(() => rowMeta(page, 'Check note 3'))
+    .poll(() => rowMeta(panel, 'Check note 3'))
     .toBe(`${said.doneStage} · ${said.checkedByYou} · ${said.justNow}`);
 
   // « Still wrong »: the note is open again, New, reopened by the person.
-  await chooseTab(page, 'check');
-  expect(await verdict(page, 'Check note 2', said.wrong)).toBe(true);
-  await expect.poll(async () => (await readyBlock(page)).title, { timeout: 20_000 }).toBe(`${said.ready} · 0`);
+  await chooseTab(panel, 'check');
+  await verdict(panel, 'Check note 2', said.wrong);
+  await expect.poll(async () => (await readyBlock(panel)).title, { timeout: 20_000 }).toBe(`${said.ready} · 0`);
   await expect
-    .poll(() => rowMeta(page, 'Check note 2'))
+    .poll(() => rowMeta(panel, 'Check note 2'))
     .toBe(`${said.newStage} · ${said.reopenedByYou} · ${said.justNow}`);
 
   // The pins of the page say the same: the store moved the note, and the widget read it.
@@ -394,38 +383,26 @@ test('« To check » lists a note to check of another page, and takes its verdic
   await expect(page.locator('[data-fruitback-host-launch]')).toBeVisible();
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
+  const panel = await extension.sidePanel({ on: page });
   const elsewhere = () =>
-    inPanel<{ notes: string[]; title: string | null }>(
-      page,
-      `({
-        notes: [...document.querySelectorAll('.ready-elsewhere [data-site-note] .ready-note')].map((each) => each.textContent),
-        title: document.querySelector('.ready-elsewhere-title')?.textContent ?? null,
-      })`,
-    ).catch(() => ({ notes: [] as string[], title: null }));
+    panel.evaluate(() => ({
+      notes: [...document.querySelectorAll('.ready-elsewhere [data-site-note] .ready-note')].map(
+        (each) => each.textContent,
+      ),
+      title: document.querySelector('.ready-elsewhere-title')?.textContent ?? null,
+    }));
   await expect.poll(async () => (await elsewhere()).notes, { timeout: 20_000 }).toEqual(['Far note']);
   expect((await elsewhere()).title).toMatch(/ · 1$/);
 
   // « Looks fixed » from this page: the worker takes it, and the note leaves the list.
-  const clicked = await inPanel<boolean>(
-    page,
-    `(() => {
-      const button = document.querySelector('.ready-elsewhere [data-site-note] .ready-fixed');
-      button?.click();
-      return button !== null;
-    })()`,
-  );
-  expect(clicked).toBe(true);
+  await panel.locator('.ready-elsewhere [data-site-note] .ready-fixed').first().click();
   await expect.poll(async () => (await elsewhere()).notes, { timeout: 20_000 }).toEqual([]);
-  expect(
-    await inPanel<string | null>(page, `document.querySelector('.ready-problem')?.textContent ?? null`),
-  ).toBeNull();
+  await expect(panel.locator('.ready-problem')).toHaveCount(0);
 
   // The store holds the verdict: the first page shows the note checked, out of « To check ».
   await openBareSite(page, 'side-panel-elsewhere-a');
   await expect(page.locator('[data-fruitback-pin]')).toHaveCount(1);
-  await expect
-    .poll(async () => (await readyBlock(page).catch(() => ({ items: [] }))).items.length, { timeout: 20_000 })
-    .toBe(0);
+  await expect.poll(async () => (await readyBlock(panel)).items.length, { timeout: 20_000 }).toBe(0);
 });
 
 test('a reply on its way holds its field, opened again from another note: no second send (FRU-620)', async ({
@@ -460,58 +437,44 @@ test('a reply on its way holds its field, opened again from another note: no sec
 
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
-  await expect.poll(async () => (await panelRows(page).catch(() => ({ tabs: [], rows: [] }))).rows.length).toBe(2);
-  const said = await words(page);
+  const panel = await extension.sidePanel({ on: page });
+  await expect.poll(async () => (await panelRows(panel)).rows.length).toBe(2);
+  const said = await words(panel);
   const field = () =>
-    inPanel<{ value: string; field: boolean; send: boolean } | null>(
-      page,
-      `(() => { const field = document.querySelector('.panel-reply-field'); const send = document.querySelector('.panel-send'); return field === null ? null : { value: field.value, field: field.disabled, send: send?.disabled ?? false }; })()`,
-    );
+    panel.evaluate(() => {
+      const field = document.querySelector<HTMLTextAreaElement>('.panel-reply-field');
+      const send = document.querySelector<HTMLButtonElement>('.panel-send');
+
+      return field === null ? null : { value: field.value, field: field.disabled, send: send?.disabled ?? false };
+    });
 
   // « A »: a reply, sent with Enter. It waits.
-  await clickInRow(page, 'Reply once A', 'row');
-  await expect.poll(() => clickInRow(page, 'Reply once A', said.reply)).toBe(true);
-  await inPanel(
-    page,
-    `(() => {
-      const field = document.querySelector('.panel-reply-field');
-      field.value = 'Sent once';
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    })()`,
-  );
+  await clickInRow(panel, 'Reply once A', 'row');
+  await clickInRow(panel, 'Reply once A', said.reply);
+  await panel.locator('.panel-reply-field').first().fill('Sent once');
+  await panel.locator('.panel-reply-field').first().press('Enter');
   await expect.poll(() => posts.length).toBe(1);
 
   // The reply of « B », then the one of « A » again: its field is held while its send runs.
-  await clickInRow(page, 'Reply once B', 'row');
-  await expect.poll(() => clickInRow(page, 'Reply once B', said.reply)).toBe(true);
+  await clickInRow(panel, 'Reply once B', 'row');
+  await clickInRow(panel, 'Reply once B', said.reply);
   await expect.poll(async () => (await field())?.field).toBe(false);
-  await clickInRow(page, 'Reply once A', 'row');
-  await expect.poll(() => clickInRow(page, 'Reply once A', said.reply)).toBe(true);
+  await clickInRow(panel, 'Reply once A', 'row');
+  await clickInRow(panel, 'Reply once A', said.reply);
   await expect.poll(field).toEqual({ value: 'Sent once', field: true, send: true });
-  // Enter and « Send » both do nothing there.
-  await inPanel(
-    page,
-    `(() => {
-      document.querySelector('.panel-reply-field').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      document.querySelector('.panel-reply-form').requestSubmit();
-    })()`,
-  );
+  // Enter and « Send » both do nothing there. Sent as events: a disabled field takes no key press.
+  await panel.evaluate(() => {
+    document
+      .querySelector('.panel-reply-field')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    document.querySelector<HTMLFormElement>('.panel-reply-form')?.requestSubmit();
+  });
 
   // The worker answers: one reply, and the field of « A » goes.
   release();
-  await expect
-    .poll(() => inPanel<string>(page, `document.querySelector('.panel-replies')?.textContent ?? ''`), {
-      timeout: 20_000,
-    })
-    .toContain('Sent once');
+  await expect(panel.locator('.panel-replies').first()).toContainText('Sent once', { timeout: 20_000 });
   expect(posts).toHaveLength(1);
-  expect(
-    await inPanel<number>(
-      page,
-      `[...document.querySelectorAll('.panel-reply-body')].filter((body) => body.textContent === 'Sent once').length`,
-    ),
-  ).toBe(1);
+  await expect(panel.locator('.panel-reply-body', { hasText: /^Sent once$/ })).toHaveCount(1);
 });
 
 test('a tab whose widget is gone does not leave the panel reading for ever (FRU-299, review)', async ({
@@ -541,18 +504,20 @@ test('a tab whose widget is gone does not leave the panel reading for ever (FRU-
 
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
+  const panel = await extension.sidePanel({ on: page });
   // The panel first follows the tab and reads: « Reading… » (`no-widget`). Polled on what it shows,
   // never on what it does not: a panel not drawn yet has no « Reading… » either (it made this flaky).
   const shows = () =>
-    inPanel<string>(
-      page,
-      `document.querySelector('.panel-reading') ? 'reading' : document.querySelector('.panel-failed button') ? 'reload' : 'other'`,
-    ).catch(() => 'other');
+    panel.evaluate(() => {
+      if (document.querySelector('.panel-reading')) return 'reading';
+
+      return document.querySelector('.panel-failed button') ? 'reload' : 'other';
+    });
   await expect.poll(shows, { timeout: 10_000 }).toBe('reading');
 
   // Not « Reading… » for ever: once the page still has no widget, the panel says to reload it.
   await expect.poll(shows, { timeout: 15_000 }).toBe('reload');
-  expect(await inPanel<string>(page, `document.querySelector('.panel-failed p')?.textContent ?? ''`)).toMatch(
+  expect(await panel.evaluate(() => document.querySelector('.panel-failed p')?.textContent ?? '')).toMatch(
     /did not start on this page|n’a pas démarré sur cette page/,
   );
 });
@@ -606,20 +571,23 @@ test('a row of the panel wears the colour and the name of the status its pin wea
 
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
+  const panel = await extension.sidePanel({ on: page });
   const drawn = () =>
-    inPanel<{ word: string; fill: string; text: string; stage: string }[]>(
-      page,
-      `[...document.querySelectorAll('li[data-note]')].map((row) => {
-        const drop = row.querySelector('.kit-drop');
-        return {
-          // The stage first, then the status (FRU-606): the status is what follows the stage.
-          word: (row.querySelector('.panel-row-stage')?.textContent ?? '').split(' · ').slice(1).join(' · '),
-          fill: getComputedStyle(drop).backgroundColor,
-          text: getComputedStyle(drop.querySelector('.kit-drop-number')).color,
-          stage: drop.dataset.stage,
-        };
-      }).sort((a, b) => a.word.localeCompare(b.word))`,
-    ).catch(() => []);
+    panel.evaluate(() =>
+      [...document.querySelectorAll('li[data-note]')]
+        .map((row) => {
+          const drop = row.querySelector('.kit-drop') as HTMLElement;
+
+          return {
+            // The stage first, then the status (FRU-606): the status is what follows the stage.
+            word: (row.querySelector('.panel-row-stage')?.textContent ?? '').split(' · ').slice(1).join(' · '),
+            fill: getComputedStyle(drop).backgroundColor,
+            text: getComputedStyle(drop.querySelector('.kit-drop-number') as Element).color,
+            stage: drop.dataset.stage,
+          };
+        })
+        .sort((a, b) => a.word.localeCompare(b.word)),
+    );
 
   // The violet takes white (5.70:1), the pale yellow the ink: as the pins on the page.
   await expect.poll(drawn).toEqual([
@@ -638,15 +606,9 @@ test('extension mode on a site of the Cloud that its members read: the panel say
   await openBareSite(page, 'side-panel-members-only');
   await expect(page.getByRole('button', { name: 'Notes from members only' })).toBeVisible();
 
-  // The panel behind the site, as a tab that is not active: it follows the site's tab. The popup of
-  // this rule offers no « Open sidebar », and Playwright hands no `Page` for a real panel.
-  const url = `chrome-extension://${extension.id}/sidepanel.html`;
-  await extension.worker.evaluate(async (panelUrl) => {
-    await chrome.tabs.create({ url: panelUrl, active: false });
-  }, url);
-  let found: Page | undefined;
-  await expect.poll(() => (found = extension.context.pages().find((each) => each.url() === url))).toBeDefined();
-  const panel = found as Page;
+  // The real panel, on the site's tab. The popup of this rule offers no « Open sidebar »: the tool
+  // opens the panel by the click on the icon.
+  const panel = await extension.sidePanel({ on: page, open: true });
 
   // The line of the popup, not « could not be read » (the widget gives its host `failed` for it).
   await expect(panel.locator('.panel-members [role="status"]')).toHaveText(
@@ -663,15 +625,10 @@ test('extension mode on a site of the Cloud that its members read: the panel say
     );
   await panel.locator('.panel-members button.panel-open-popup').click();
   await expect.poll(popups).toEqual([`chrome-extension://${extension.id}/popup.html`]);
-  await expect
-    .poll(() =>
-      inTarget<boolean>(
-        page,
-        '/popup.html',
-        `[...document.querySelectorAll('button')].some((button) => /^(Sign in to Fruitback|Se connecter à Fruitback)$/.test(button.textContent ?? ''))`,
-      ).catch(() => false),
-    )
-    .toBe(true);
+  const opened = await extension.popup({ on: page, via: 'opened' });
+  await expect(
+    opened.page.locator('button', { hasText: /^(Sign in to Fruitback|Se connecter à Fruitback)$/ }),
+  ).not.toHaveCount(0);
 });
 
 test('extension mode on a site of the Cloud that its members read, with a session of the account that ended: the panel says to sign in (FRU-735)', async ({
@@ -741,13 +698,7 @@ test('extension mode on a site of the Cloud that its members read, with a sessio
   await openBareSite(page, 'side-panel-session-ended');
   await expect(page.getByRole('button', { name: 'Notes from members only' })).toBeVisible();
 
-  const url = `chrome-extension://${extension.id}/sidepanel.html`;
-  await extension.worker.evaluate(async (panelUrl) => {
-    await chrome.tabs.create({ url: panelUrl, active: false });
-  }, url);
-  let found: Page | undefined;
-  await expect.poll(() => (found = extension.context.pages().find((each) => each.url() === url))).toBeDefined();
-  const panel = found as Page;
+  const panel = await extension.sidePanel({ on: page, open: true });
 
   // The line of a person with no session, as the popup says it: not « your account is not one of them ».
   await expect(panel.locator('.panel-members [role="status"]')).toHaveText(

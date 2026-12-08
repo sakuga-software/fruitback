@@ -354,8 +354,9 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
 
 - **The tool lives in `tools/ext-e2e`**, in this repository, and its API names nothing of Fruitback:
   a site, a person and a worker come from the spec. It can leave the repository later. Its fixture
-  `ext` (FRU-762) loads a copy into a new profile and hands over the popup, the options page, the
-  storage and the badge; `e2e/extension.ts` loads through it, and its `extension` is an `Ext`.
+  `ext` (FRU-762) loads a copy into a new profile and hands over the popup, the side panel
+  (FRU-763), the options page, the storage and the badge; `e2e/extension.ts` loads through it, and
+  its `extension` is an `Ext`.
   `tools/ext-e2e/README.md` is its guide.
 - **New specs of the extension use the tool. The 66 specs that exist move to it when a ticket
   touches them.** Nobody rewrites them in one go.
@@ -370,10 +371,14 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
   on a target of the extension** (its service worker, or one of its pages), never on the session of
   the browser.
 - **Host access changes during a spec through the API of `chrome://extensions`**
-  (`chrome.developerPrivate`), and only for a host that the copy of the manifest declares. Withhold
-  it for the refusal path, grant it again, and the extension receives `permissions.onRemoved` and
-  `onAdded`. Nothing answers the browser's prompt: grant first, then click.
+  (`chrome.developerPrivate`), and only for a host that the copy of the manifest declares:
+  `ext.grant()`, `ext.revoke()`, and the refusal mode `extRefuseHosts` (FRU-764). The extension
+  receives `permissions.onRemoved` and `onAdded`. Nothing answers the browser's prompt: grant first,
+  then click.
 - **Never `runtime.reload` an extension loaded with `--load-extension`.** It does not come back.
+  The service worker stops and wakes through the `ServiceWorker` domain of CDP instead
+  (`ext.stopWorker()`, `ext.wakeWorker()`), and an alarm fires on demand (`ext.fireAlarm()`,
+  FRU-765).
 - **Firefox is measured, not promised.** Safari stays outside the automation: a smoke test of its
   Xcode build and a checklist a person plays stand in for it (FRU-767,
   [extension.md](extension.md#the-smoke-test-of-the-xcode-build-fru-767)).
@@ -541,6 +546,115 @@ The tickets of steps 2 to 8, in Linear: FRU-762 (the package: loading, isolation
 storage, badge), FRU-763 (the side panel as a `Page`), FRU-764 (host access during a spec, and the
 refusal path), FRU-765 (the service worker and the alarms), FRU-766 (Firefox, once Playwright ships
 158 or later), FRU-767 (the Safari checklist and the Xcode smoke test) and FRU-768 (the guide).
+
+### Step 3: the side panel as a `Page` (FRU-763)
+
+`ext.sidePanel({ on })` hands over the real side panel as a `Page` of a second connection, as the
+real popup is. `inPanel()` and `inTarget()` of `e2e/side-panel.ts`, which sent JavaScript in strings
+through `Target.sendMessageToTarget`, are gone: the helpers take the panel's `Page`, read it with
+`evaluate` and click it with locators. `axe` runs on it through `AxeBuilder`, in its legacy mode:
+the other mode opens a blank tab for its last step, and the panel follows the active tab.
+
+- **With no `open`, the tool opens nothing.** It waits for the panel that the spec opened through
+  the extension (« Open sidebar » of the popup), so a button that opens no panel fails the spec.
+- **`open: true` opens it by the click on the icon**: `sidePanel.setPanelBehavior({
+  openPanelOnActionClick: true })`, `Extensions.triggerAction` on the tab of `on`, then the behavior
+  read before is put back. The two specs of a site that its members read (FRU-729, FRU-735) opened
+  `sidepanel.html` in a tab; they use the real panel now.
+- **`popup({ on, via: 'opened' })` takes the popup that the extension opened itself**
+  (`action.openPopup`, FRU-532), and clicks nothing.
+- **A surface is a page target that Playwright's context does not list.** Measured on Chromium 156:
+  the side panel is a target of type `page`, like a tab that shows the same address. Playwright's
+  persistent context lists every tab and neither the panel nor the popup, so the tool excludes the
+  target ids of the context's pages. Two surfaces at the same address (two windows) are refused.
+- **The panel reads no `activeTab`**, measured in step 1: the click that opens it grants it to the
+  popup only.
+
+Each test of the package was run against a mutant, and each mutant failed it:
+
+| Mutant of the tool                                     | Failed on                                                  |
+| ------------------------------------------------------ | ---------------------------------------------------------- |
+| the side panel opened in a tab                         | `runtime.getContexts`: no `SIDE_PANEL`                     |
+| the behavior of the icon not put back                  | `getPanelBehavior`: `openPanelOnActionClick` stays true    |
+| the popup of `action.openPopup` taken in a tab         | `tabs.getCurrent` in the page: a tab                       |
+| a tab at the address of the panel counted as a surface | the tab is taken for the panel: no `SIDE_PANEL` was opened |
+
+The move costs no time. The two files of the side panel, 15 tests, on one worker of this machine,
+twice each: 158.4 and 161.0 s before, 157.8 and 158.0 s after. On CI, `side-panel.spec.ts` took
+126.7 to 150.1 s and `side-panel-search.spec.ts` 57.1 to 65.8 s over five runs before the move
+(`main` and the pull request of step 2).
+
+### Step 4: host access during a spec, and the refusal (FRU-764)
+
+`ext.grant(hosts)` and `ext.revoke(hosts)` give and withhold a host as « Site access » of
+`chrome://extensions` does; `extRefuseHosts: true` (`refuseHosts` in `launch()` and in
+`e2e/extension.ts`) withholds every host of the copy at launch, as « On click » does. Each call
+waits until `permissions.contains` says the change happened.
+
+- **Only a host the copy declares, written as in `host_permissions`.** Measured on Chromium 156:
+  `addHostPermission` of a host the copy does not declare answers with no error and grants nothing;
+  `removeHostPermission` of one fires `permissions.onRemoved` all the same; a narrower pattern than
+  the declared one throws `Invalid host`. So the tool checks the host first, and its error names it.
+- **`removeHostPermission` works from the start**, with every host granted: the host goes, the
+  others stay. The spike had measured it only after `hostAccess: 'ON_CLICK'`.
+- **The page of `chrome://extensions` opens behind the active tab** (`tabs.create` with
+  `active: false`, from the service worker) and closes after the call: no `tabs.onActivated`
+  fires. A tab opened by `context.newPage()` would come to the front, and the popup and the side
+  panel act on the active tab.
+- **« Screen 4 » of `popup-layout.spec.ts` runs on the refusal mode.** It faked a removed access
+  with `127.0.0.1`, a host the copy did not declare; it now withholds `localhost:8788`, which the
+  copy declares, and a new test gives it back, then clicks « Allow access again »: the request
+  answers at once, with no prompt.
+
+Each test of the package was run against a mutant of `access.ts`, and each mutant failed it:
+
+| Mutant of the tool                                    | Failed on                                                 |
+| ----------------------------------------------------- | --------------------------------------------------------- |
+| any host accepted, declared or not                    | the undeclared host: no error that names it               |
+| the refusal mode withholds nothing                    | the refusal: the extension still holds the hosts          |
+| `revoke` that calls `addHostPermission`               | the withdrawal: the extension still holds the host        |
+| the page of `chrome://extensions` opened in the front | the withdrawal: `tabs.onActivated` fired during the grant |
+
+### Step 5: the service worker's life, and the alarms (FRU-765)
+
+`ext.stopWorker()`, `ext.wakeWorker()`, `ext.restartWorker()` and `ext.fireAlarm(name)`. A spec
+tests what the extension keeps and loses between two runs of its worker, and an alarm with no wait
+for its time. Measured on Chromium 156 (macOS arm64), with the probe, 3 runs each unless said:
+
+| What                                                                             | Measured                                                                       |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `ServiceWorker.stopWorker(versionId)`, from a session of a page of the extension | the target goes in 12 to 14 ms                                                 |
+| `ServiceWorker.startWorker(scopeURL)`                                            | a new run of the script answers in 2 or 3 ms                                   |
+| `Target.closeTarget` on the worker's target                                      | stops it in 12 ms; but not once `startWorker` started it, even after `disable` |
+| A message from a page of the extension (`runtime.sendMessage`)                   | wakes it in 0 to 5 ms (the probe listens to `onMessage`)                       |
+| The load of a page of the extension, nothing sent                                | wakes it within 500 ms; `ServiceWorker.enable` alone does not                  |
+| Nothing at all                                                                   | still stopped after 2 s; and a running worker was not stopped in 40 s idle     |
+| Playwright's `Worker` after a wake                                               | the same object, and it answers from the new run; while stopped, no answer     |
+| `storage.session` after a stop                                                   | kept; what the worker held in memory is gone                                   |
+| An alarm created again with `when: Date.now()`, on a stopped worker              | `onAlarm` runs 3 to 8 ms after, in a worker it woke                            |
+| The same on a running worker                                                     | 983 to 999 ms after; the first alarm of a new browser fires at once            |
+| The alarm after it fired                                                         | its period stays, its next time is one period after the fire                   |
+
+- **Stop and wake through the `ServiceWorker` domain, never `closeTarget`**: a worker that
+  `startWorker` started does not stop on `closeTarget`.
+- **The page that drives it is `manifest.json` of the extension**, opened in the background with
+  `Target.createTarget` and closed after the call: it has `chrome.alarms` whatever pages the
+  extension ships, and no tab comes to the front. Its load wakes a stopped worker, so after
+  `stopWorker()` a `fireAlarm()` finds the worker running: the measure above, from a page already
+  open, is what shows that an alarm alone wakes it.
+- **`fireAlarm` changes the alarm**: it is created again at now with its period, so its next time
+  moves to one period after now. It waits until the browser fired it (a one-time alarm is gone, a
+  periodic one has its next time); what the extension does then, the spec polls.
+
+Each test of the package was run against a mutant of `lifecycle.ts`:
+
+| Mutant of the tool                              | Failed on                                                      |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `stopWorker` that stops nothing                 | the stop: its target never goes                                |
+| `fireAlarm` that drops the period               | the second fire: the one-time alarm is gone                    |
+| the page of the extension opened in the front   | the stop: no page of it is found among the background tabs     |
+| `fireAlarm` that returns before the alarm fired | the next time of the alarm, read when the call returns         |
+| `wakeWorker` that does not call `startWorker`   | passes: the load of the tool's page wakes the worker, measured |
 
 ## The public demonstration (FRU-79)
 
