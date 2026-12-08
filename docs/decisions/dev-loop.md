@@ -374,7 +374,9 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
   it for the refusal path, grant it again, and the extension receives `permissions.onRemoved` and
   `onAdded`. Nothing answers the browser's prompt: grant first, then click.
 - **Never `runtime.reload` an extension loaded with `--load-extension`.** It does not come back.
-- **Firefox is measured, not promised.** Safari stays outside the automation.
+- **Firefox is measured, not promised.** Safari stays outside the automation: a smoke test of its
+  Xcode build and a checklist a person plays stand in for it (FRU-767,
+  [extension.md](extension.md#the-smoke-test-of-the-xcode-build-fru-767)).
 
 ### The decisions (2026-11-30)
 
@@ -544,11 +546,14 @@ refusal path), FRU-765 (the service worker and the alarms), FRU-766 (Firefox, on
 
 ### The rules, in short
 
-- **The public demonstration is this playground, served in development mode** (FRU-79):
+- **The public demonstration is this playground, built in development mode** (FRU-79, FRU-777):
   `demo.fruitback.com`, with its worker on `api.demo.fruitback.com`. A production build of the page
   loses the component and the file of a note (measured: `bound qi`, and a chunk of the bundle), and
-  those two are the product. `apps/playground/Dockerfile` therefore runs a development server. It
-  must hold no secret and no volume. Anybody can write to that worker: it keeps its notes in SQLite,
+  those two are the product. `apps/playground/Dockerfile` therefore builds as the E2E suite does
+  (`react-router build --mode development --minify false --sourcemapClient`) and serves the build
+  with `react-router-serve`: no server of Vite since FRU-777. The address of the worker and the
+  notice are build arguments, with the values of the demonstration as defaults. It must hold no
+  secret and no volume. Anybody can write to that worker: it keeps its notes in SQLite,
   holds no key of any tracker, and is emptied every night by `apps/playground/demo/reset.sh`, from
   the crontab of the host. Dokploy builds both applications from `main` on each push.
 
@@ -566,10 +571,15 @@ product to somebody without `pnpm dev`.
   `{ component: 'bound qi', file: '/assets/site-state-Bgn4uEnK.js' }`. In development mode the same
   click carries `{ component: 'Button', file: 'site.tsx', line: 58 }`. The component and the file
   come from metadata that only a development build of React keeps.
-- **A development server on the internet is acceptable here for one reason: the container holds
-  nothing.** No secret in its environment, no volume, and its files are this public repository.
-  Vite refuses a `Host` it does not know (`PLAYGROUND_ALLOWED_HOSTS`) and a path outside the
-  workspace (`/@fs/etc/passwd` answers `403`, measured). Do not copy this Dockerfile for a real site.
+- **Since FRU-777 that development build is served, not the server of Vite.** Measured on the image
+  with a worker of its own: a note planted on « Ajouter » carries `{ component: 'Button', file:
+  '../../../app/components/site.tsx', line: 58, column: 5 }`, through the client source maps. The
+  page loads 22 resources where the server of Vite loaded 105, and its console says nothing of Vite.
+  The step « Boot the demonstration » of `ci.yml` fails on an image that serves `/@vite/client`
+  (measured on the image of before: it answers `200`, and the step stops there).
+- **The container holds nothing.** No secret in its environment, no volume, and its files are this
+  public repository. The source maps of the client are public for the same reason. Do not copy this
+  Dockerfile for a real site: a real site serves a production build.
 - **The worker holds no key.** SQLite, `FRUITBACK_READ=public`, `RATE_LIMIT_PER_MINUTE=10`,
   `ALLOWED_ORIGINS=https://demo.fruitback.com`, and no session path: a session needs an identity
   secret, and this instance must hold none. `TRUSTED_PROXY_HOPS=1`, because Traefik is in front:
@@ -583,9 +593,6 @@ product to somebody without `pnpm dev`.
   replies go with their notes (measured: 1 note and 1 reply before, 0 and 0 after). Removing the
   file does nothing: the worker keeps its connection. A container that took no note has no table
   yet, and the script says so and stops.
-- **The socket of Vite goes through the proxy.** The page is on 443 and the server on 5177. The
-  client opens its socket on the port of the server by default, which Traefik does not publish.
-  When `PLAYGROUND_ALLOWED_HOSTS` is set, `vite.config.ts` sets `hmr.clientPort` to 443.
 - **The name of the Swarm service is in the script.** Dokploy generates it. If the worker
   application is created again, the name changes and the script finds no container: it then exits
   1 and writes that in `reset.log`.
