@@ -153,7 +153,14 @@
                 } catch {
                   // A browser that refuses the storage kept no note.
                 }
-                document.querySelector('.browser-frame')?.contentWindow?.location.reload();
+                // A frame of another origin refuses `reload()`: it is then loaded again by its address
+                // (Kentō #0043cc). Not first: the same address set again crashed headless Chrome (measured).
+                const frame = document.querySelector('.browser-frame');
+                try {
+                  frame?.contentWindow?.location.reload();
+                } catch {
+                  if (frame) frame.src = frame.getAttribute('src') ?? frame.src;
+                }
               });
             </script>
           </div>
