@@ -353,7 +353,10 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
 ### The rules, in short
 
 - **The tool lives in `tools/ext-e2e`**, in this repository, and its API names nothing of Fruitback:
-  a site, a person and a worker come from the spec. It can leave the repository later.
+  a site, a person and a worker come from the spec. It can leave the repository later. Its fixture
+  `ext` (FRU-762) loads a copy into a new profile and hands over the popup, the options page, the
+  storage and the badge; `e2e/extension.ts` loads through it, and its `extension` is an `Ext`.
+  `tools/ext-e2e/README.md` is its guide.
 - **New specs of the extension use the tool. The 66 specs that exist move to it when a ticket
   touches them.** Nobody rewrites them in one go.
 - **The real popup and the side panel are opened by `Extensions.triggerAction`**, the click on the
@@ -371,7 +374,9 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
   it for the refusal path, grant it again, and the extension receives `permissions.onRemoved` and
   `onAdded`. Nothing answers the browser's prompt: grant first, then click.
 - **Never `runtime.reload` an extension loaded with `--load-extension`.** It does not come back.
-- **Firefox is measured, not promised.** Safari stays outside the automation.
+- **Firefox is measured, not promised.** Safari stays outside the automation: a smoke test of its
+  Xcode build and a checklist a person plays stand in for it (FRU-767,
+  [extension.md](extension.md#the-smoke-test-of-the-xcode-build-fru-767)).
 
 ### The decisions (2026-11-30)
 
@@ -496,6 +501,42 @@ was not measured again: no Firefox 158 is on the machine, and none was installed
   part of the tool.
 - Firefox waits for a Playwright that ships Firefox 158 or later, then it is measured again.
 
+### Step 2: the package (FRU-762)
+
+`tools/ext-e2e/src/` holds the package, and `e2e/ext-e2e.spec.ts` its tests, one per surface,
+against the probe of the spikes. They are in `e2e/` so the parts of the suite run them, with no job
+of their own; they need none of the suite's servers. Each test was run against a mutant of the tool,
+and each mutant failed its test:
+
+| Mutant of the tool                                 | Failed on                                                  |
+| -------------------------------------------------- | ---------------------------------------------------------- |
+| the popup always opened in a tab                   | the popup: `kind` is `tab`, and the popup reads no address |
+| the options page guessed as `options.html`         | the options page: the probe declares `settings.html`       |
+| the storage area always `local`                    | the storage: the session area holds the local items        |
+| the badge read with no tab (the text of every tab) | the badge: `all` where the tab says `7`                    |
+| no removal of the profile when the launch fails    | the launch: its profile stays in the folder                |
+| the port read from `DevToolsActivePort` unchecked  | the popup: an `ENOENT` instead of the missing port         |
+
+What the package rests on, measured on Chromium 156 (macOS arm64):
+
+- **The grant of the click stays with its tab.** After the real popup closed, the popup page in a
+  tab, on the same tab, still read the address of the site. A control of « no `activeTab` » opens
+  on another tab.
+- **`Extensions.getStorageItems` answers the values as they are stored**, objects included, and
+  `setStorageItems` takes objects: the types of Playwright say strings, and are wrong there.
+- **The worker reads the address of a tab only for a host the copy holds.** So `ext.badge()` finds
+  the tab by its address, and refuses a tab it cannot read. It does not fall back on the active
+  tab: bringing a tab to the front fires `tabs.onActivated`, which may change the badge.
+- **The real popup is a new page target of the extension after the click**, found by its target id
+  on the second connection. The connection closes with the popup.
+- **Every launch adds `--remote-debugging-port=0`**, for that second connection: the specs of
+  `e2e/extension.ts` run with it too.
+
+The move of `e2e/extension.ts` costs no time. Eight specs of the extension, on one worker of this
+machine, twice each: 89.3 and 70.9 s before, 75.5 and 70.6 s after. On CI, the 181 spec files that
+both runs measured took 3942 s of tests on `main` (run 47096144818) and 3865 s on the pull request
+(run 47124496784); `ext-e2e.spec.ts` took 2.4 s there, with its first four tests.
+
 The tickets of steps 2 to 8, in Linear: FRU-762 (the package: loading, isolation, popup, options,
 storage, badge), FRU-763 (the side panel as a `Page`), FRU-764 (host access during a spec, and the
 refusal path), FRU-765 (the service worker and the alarms), FRU-766 (Firefox, once Playwright ships
@@ -505,11 +546,14 @@ refusal path), FRU-765 (the service worker and the alarms), FRU-766 (Firefox, on
 
 ### The rules, in short
 
-- **The public demonstration is this playground, served in development mode** (FRU-79):
+- **The public demonstration is this playground, built in development mode** (FRU-79, FRU-777):
   `demo.fruitback.com`, with its worker on `api.demo.fruitback.com`. A production build of the page
   loses the component and the file of a note (measured: `bound qi`, and a chunk of the bundle), and
-  those two are the product. `apps/playground/Dockerfile` therefore runs a development server. It
-  must hold no secret and no volume. Anybody can write to that worker: it keeps its notes in SQLite,
+  those two are the product. `apps/playground/Dockerfile` therefore builds as the E2E suite does
+  (`react-router build --mode development --minify false --sourcemapClient`) and serves the build
+  with `react-router-serve`: no server of Vite since FRU-777. The address of the worker and the
+  notice are build arguments, with the values of the demonstration as defaults. It must hold no
+  secret and no volume. Anybody can write to that worker: it keeps its notes in SQLite,
   holds no key of any tracker, and is emptied every night by `apps/playground/demo/reset.sh`, from
   the crontab of the host. Dokploy builds both applications from `main` on each push.
 
@@ -527,10 +571,15 @@ product to somebody without `pnpm dev`.
   `{ component: 'bound qi', file: '/assets/site-state-Bgn4uEnK.js' }`. In development mode the same
   click carries `{ component: 'Button', file: 'site.tsx', line: 58 }`. The component and the file
   come from metadata that only a development build of React keeps.
-- **A development server on the internet is acceptable here for one reason: the container holds
-  nothing.** No secret in its environment, no volume, and its files are this public repository.
-  Vite refuses a `Host` it does not know (`PLAYGROUND_ALLOWED_HOSTS`) and a path outside the
-  workspace (`/@fs/etc/passwd` answers `403`, measured). Do not copy this Dockerfile for a real site.
+- **Since FRU-777 that development build is served, not the server of Vite.** Measured on the image
+  with a worker of its own: a note planted on « Ajouter » carries `{ component: 'Button', file:
+  '../../../app/components/site.tsx', line: 58, column: 5 }`, through the client source maps. The
+  page loads 22 resources where the server of Vite loaded 105, and its console says nothing of Vite.
+  The step « Boot the demonstration » of `ci.yml` fails on an image that serves `/@vite/client`
+  (measured on the image of before: it answers `200`, and the step stops there).
+- **The container holds nothing.** No secret in its environment, no volume, and its files are this
+  public repository. The source maps of the client are public for the same reason. Do not copy this
+  Dockerfile for a real site: a real site serves a production build.
 - **The worker holds no key.** SQLite, `FRUITBACK_READ=public`, `RATE_LIMIT_PER_MINUTE=10`,
   `ALLOWED_ORIGINS=https://demo.fruitback.com`, and no session path: a session needs an identity
   secret, and this instance must hold none. `TRUSTED_PROXY_HOPS=1`, because Traefik is in front:
@@ -544,9 +593,6 @@ product to somebody without `pnpm dev`.
   replies go with their notes (measured: 1 note and 1 reply before, 0 and 0 after). Removing the
   file does nothing: the worker keeps its connection. A container that took no note has no table
   yet, and the script says so and stops.
-- **The socket of Vite goes through the proxy.** The page is on 443 and the server on 5177. The
-  client opens its socket on the port of the server by default, which Traefik does not publish.
-  When `PLAYGROUND_ALLOWED_HOSTS` is set, `vite.config.ts` sets `hmr.clientPort` to 443.
 - **The name of the Swarm service is in the script.** Dokploy generates it. If the worker
   application is created again, the name changes and the script finds no container: it then exits
   1 and writes that in `reset.log`.

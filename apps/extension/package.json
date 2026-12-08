@@ -15,6 +15,7 @@
     "build:firefox": "wxt build -b firefox",
     "build:safari": "wxt build -b safari",
     "safari:xcode": "node safari-xcode.ts",
+    "safari:smoke": "wxt build -b safari && node safari-xcode.ts && node safari-smoke.ts",
     "zip": "wxt zip",
     "zip:firefox": "wxt zip -b firefox",
     "format": "oxfmt --check .",
@@ -40,7 +41,7 @@
     "storybook": "10.6.3",
     "tailwindcss": "^4.3.3",
     "typescript": "catalog:",
-    "vite": "^8.3.5",
+    "vite": "^8.4.0",
     "wxt": "^0.21.4"
   },
   "nx": {

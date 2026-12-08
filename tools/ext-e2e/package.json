@@ -2,7 +2,13 @@
   "name": "@fruitback/ext-e2e",
   "version": "0.0.0",
   "private": true,
-  "description": "The e2e tool of the extensions (FRU-740). For now, the spikes of step 1: what each browser lets a test drive.",
+  "description": "The e2e tool of the extensions (FRU-740): a Playwright fixture that loads an unpacked MV3 extension and hands over its popup, options page, storage and badge.",
   "license": "MIT",
-  "type": "module"
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.64.1"
+  }
 }
