@@ -1,7 +1,7 @@
 import { type SQL, and, eq, gt, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { DAY_MS, DELETED_SWEEP_BATCH, type DeletedNotes } from './deleted-notes.ts';
 import { keptRowOf } from './note-rows.ts';
-import type { Database, Db } from './postgres.ts';
+import type { Database } from './postgres.ts';
 import { migrated } from './postgres-migrate.ts';
 import { connectors, done_notices, note_index, note_versions, notes, sites } from './postgres-schema.ts';
 
@@ -78,68 +78,49 @@ export function createPostgresDeletedNotes(database: Database): DeletedNotes {
           .for('update', { of: note_index, skipLocked: true });
         if (due.length === 0) return { erased: 0, pages: [] };
 
-        return { erased: due.length, pages: await eraseNotes(db, due, now) };
+        const kept = due.flatMap((row) => {
+          const id = keptRowOf(row.place, row.kind, row.reference);
+
+          return id === undefined ? [] : [{ ...row, id }];
+        });
+        const ofTracker = due.filter((row) => keptRowOf(row.place, row.kind, row.reference) === undefined);
+        const pairs = (rows: readonly { site: string; note: string }[]) =>
+          or(...rows.map((row) => and(eq(note_index.site_id, row.site), eq(note_index.note_id, row.note))));
+
+        // The worker keeps it: the note goes whole, its replies and labels with it, then its row of the
+        // index with its versions and the address that waited for it (`ON DELETE CASCADE`).
+        if (kept.length > 0) {
+          await db
+            .delete(notes)
+            .where(or(...kept.map((row) => and(eq(notes.id, row.id), eq(notes.client_id, row.site)))));
+          await db.delete(note_index).where(pairs(kept));
+        }
+        // A tracker keeps it: the words the worker kept go, and the row stays to hide its issue.
+        if (ofTracker.length > 0) {
+          await db
+            .delete(note_versions)
+            .where(
+              or(
+                ...ofTracker.map((row) =>
+                  and(eq(note_versions.site_id, row.site), eq(note_versions.note_id, row.note)),
+                ),
+              ),
+            );
+          await db
+            .delete(done_notices)
+            .where(
+              or(
+                ...ofTracker.map((row) => and(eq(done_notices.site_id, row.site), eq(done_notices.note_id, row.note))),
+              ),
+            );
+          await db
+            .update(note_index)
+            .set({ excerpt: '', author_visitor: null, selector: null, component: null, erased_at: now })
+            .where(pairs(ofTracker));
+        }
+
+        return { erased: due.length, pages: [...new Set(kept.map((row) => row.page))] };
       });
     },
   };
-}
-
-/** A row of the index that a sweep erases, as `eraseNotes` reads it. */
-export type DueNote = {
-  site: string;
-  note: string;
-  place: string;
-  kind: string | null;
-  reference: string | null;
-  page: string;
-};
-
-/**
- * Erases notes of the index, in the transaction of their sweep (FRU-704, FRU-645): the rows are locked
- * already. Answers the pages of the notes that went whole, whose cached reads the caller drops.
- *
- * - The worker keeps it: the note goes whole, its replies and labels with it, then its row of the index
- *   with its versions and the address that waited for it (`ON DELETE CASCADE`).
- * - A tracker keeps it: the words the worker kept go, and the row stays, marked `erased_at` and
- *   `removed_at`, to hide its issue. A note its visitor deleted keeps the moment of the deletion.
- */
-export async function eraseNotes(db: Db, due: readonly DueNote[], now: number): Promise<string[]> {
-  const kept = due.flatMap((row) => {
-    const id = keptRowOf(row.place, row.kind, row.reference);
-
-    return id === undefined ? [] : [{ ...row, id }];
-  });
-  const ofTracker = due.filter((row) => keptRowOf(row.place, row.kind, row.reference) === undefined);
-  const pairs = (rows: readonly { site: string; note: string }[]) =>
-    or(...rows.map((row) => and(eq(note_index.site_id, row.site), eq(note_index.note_id, row.note))));
-
-  if (kept.length > 0) {
-    await db.delete(notes).where(or(...kept.map((row) => and(eq(notes.id, row.id), eq(notes.client_id, row.site)))));
-    await db.delete(note_index).where(pairs(kept));
-  }
-  if (ofTracker.length > 0) {
-    await db
-      .delete(note_versions)
-      .where(
-        or(...ofTracker.map((row) => and(eq(note_versions.site_id, row.site), eq(note_versions.note_id, row.note)))),
-      );
-    await db
-      .delete(done_notices)
-      .where(
-        or(...ofTracker.map((row) => and(eq(done_notices.site_id, row.site), eq(done_notices.note_id, row.note)))),
-      );
-    await db
-      .update(note_index)
-      .set({
-        excerpt: '',
-        author_visitor: null,
-        selector: null,
-        component: null,
-        removed_at: sql`COALESCE(${note_index.removed_at}, ${now})`,
-        erased_at: now,
-      })
-      .where(pairs(ofTracker));
-  }
-
-  return [...new Set(kept.map((row) => row.page))];
 }

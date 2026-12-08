@@ -193,23 +193,22 @@ describe('the landing (FRU-418)', () => {
     assert.ok(!landing.includes('attached to every note'), 'the landing says every note carries the React component');
   });
 
-  it('shows the shop of the hero live only when a demo site is named, and its picture otherwise (FRU-645)', () => {
+  it('shows the shop of the hero live, with notes that stay in the browser (FRU-645)', () => {
     const landing = readFileSync(new URL('_layouts/landing.html', DOCS), 'utf8');
     const shop = readFileSync(new URL('demo/index.html', DOCS), 'utf8');
     const config = readFileSync(new URL('_config.yml', DOCS), 'utf8');
-    const named = "{% if site.demo.site and site.demo.site != '' %}";
 
-    const [live = '', still = ''] = landing.split(named)[1]?.split('{% endif %}')[0]?.split('{% else %}') ?? [];
-    assert.match(live, /<iframe[^>]*src="\{\{ '\/demo\/' \| relative_url \}\}"/, 'the hero frames no /demo/');
-    assert.match(still, /A staging site with three pins/, 'the hero lost the picture of the shop');
-    // The script of the widget, on /demo/ only, and only with a demo site.
-    const script = shop.split(named)[1]?.split('{% endif %}')[0] ?? '';
-    assert.match(script, /data-fruitback-client="\{\{ site\.demo\.site \}\}"/);
-    assert.equal(shop.split('data-fruitback-client').length - 1, 1);
-    assert.ok(!landing.includes('data-fruitback-client'), 'the landing itself loads the widget');
-    // The worker and the console of the Cloud.
-    assert.match(config, /^ {2}api: https:\/\/api\.fruitback\.com$/m);
+    assert.match(landing, /<iframe[^>]*src="\{\{ '\/demo\/' \| relative_url \}\}"/, 'the hero frames no /demo/');
+    // The widget mounts by hand, with the notes of this browser, under the key « Clear my notes » empties.
+    assert.match(shop, /Fruitback\.init\(\{ notes: Fruitback\.localNotes\(\{ key: 'fruitback:landing-demo' \}\) \}\)/);
+    assert.match(landing, /localStorage\.removeItem\('fruitback:landing-demo'\)/);
+    // No worker: nothing names one, so no note leaves the browser.
+    for (const page of [landing, shop]) {
+      assert.ok(!page.includes('data-fruitback-endpoint='), 'a page of the demo names a worker');
+      assert.ok(!page.includes('data-fruitback-client='), 'a page of the demo names a site');
+    }
     assert.match(config, /^ {2}script: https:\/\/app\.fruitback\.com\/fruitback\.iife\.js$/m);
+    assert.doesNotMatch(config, /^ {2}(site|api):/m);
   });
 
   it('names only fragments that are headings of their guide', () => {

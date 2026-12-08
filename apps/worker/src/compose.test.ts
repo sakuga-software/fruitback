@@ -32,7 +32,6 @@ const NOT_PASSED: Readonly<Record<string, string>> = {
   FRUITBACK_POSTHOG_KEY: 'Fruitback Cloud only: a self-hosted worker sends nothing with it (FRU-755)',
   FRUITBACK_POSTHOG_HOST: 'Fruitback Cloud only, with FRUITBACK_POSTHOG_KEY (FRU-755)',
   FRUITBACK_POSTHOG_PERSONAL_KEY: 'Fruitback Cloud only, with FRUITBACK_POSTHOG_KEY (FRU-755)',
-  FRUITBACK_DEMO_SITE: 'the demo site of the landing, which the Cloud names (FRU-645)',
 };
 
 function workerVariables(): string[] {

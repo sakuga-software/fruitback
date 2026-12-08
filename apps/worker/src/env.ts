@@ -19,7 +19,6 @@ import { DEFAULT_LIMIT } from './rate-limit.ts';
 import { DEFAULT_STORE_PROVIDER, type StoreConfig, storeProviderFor } from './store-config.ts';
 import { readStoreConfig } from './stores.ts';
 import { SIGN_UP_MODES, SIGN_UP_REFUSED, readSignUp } from './sign-up.ts';
-import { DEMO_SITE_ID } from './demo-site.ts';
 
 /**
  * The worker of before FRU-225, for the tests of its code alone: no database, and the sites in
@@ -103,12 +102,6 @@ export type WorkerEnv = {
    * destination: a note of a site with none is refused, and the notes kept before are read-only.
    */
   FRUITBACK_TASKS?: string;
-  /**
-   * The id of the demo site of the landing (FRU-645), `site_…` as the console gives it. Its notes go one
-   * hour after they are written, and a reader sees only the notes of their own browser there. See
-   * `demo-site.ts`. Absent: no site is a demo. A value that is not the id of one site is refused at boot.
-   */
-  FRUITBACK_DEMO_SITE?: string;
   /**
    * Who may read pins: `public` (the default, and what this worker has always done) or
    * `authenticated` (FRU-40). A mapped client's own `read` overrides this.
@@ -286,11 +279,6 @@ const configSchema = z.object({
    * typo must not turn the module off, or on, with no word.
    */
   tasks: z.enum(['on', 'off']),
-  /**
-   * The demo site of the landing (FRU-645), or absent. An operator names it: no workspace can make one
-   * of its sites a demo, whose notes go after an hour. `DEMO_SITE_ID` refuses a list or a typo.
-   */
-  demoSite: z.string().regex(DEMO_SITE_ID).optional(),
   /**
    * Who may read pins when a client does not say for itself (FRU-40).
    *
@@ -538,7 +526,6 @@ export function readConfig(env: WorkerEnv): ConfigResult {
     showComments: env.FRUITBACK_HIDE_COMMENTS !== '1',
     updateCheck: env.FRUITBACK_NO_UPDATE_CHECK !== '1',
     tasks: readTasks(env.FRUITBACK_TASKS),
-    demoSite: env.FRUITBACK_DEMO_SITE?.trim() || undefined,
     read: readAccess(env.FRUITBACK_READ),
     // A client's own `origins` are sites that must be able to reach this worker, so they join the
     // allowlist rather than having to be repeated in `ALLOWED_ORIGINS` — two lists to keep in step
@@ -1000,7 +987,6 @@ const NAMES_BY_FIELD: Record<string, string> = {
   rateLimitPerMinute: 'RATE_LIMIT_PER_MINUTE',
   read: 'FRUITBACK_READ',
   tasks: 'FRUITBACK_TASKS (on or off)',
-  demoSite: 'FRUITBACK_DEMO_SITE (the id of one site, as the console gives it: site_…)',
   teamLocale: 'FRUITBACK_TEAM_LOCALE',
   // Absent until FRU-33, and it showed: a secret under 32 characters failed the schema, matched no
   // name, and answered `503 misconfigured, missing:` with nothing after the colon. Every field that

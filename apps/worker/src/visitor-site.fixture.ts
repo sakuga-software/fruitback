@@ -66,8 +66,6 @@ export async function aVisitorSite(
     signed?: boolean;
     /** FRU-705: the site recognises its visitors by an address they confirm (`askLink`, `confirm`). */
     email?: boolean;
-    /** FRU-645: the worker names the site as its demo site, in `FRUITBACK_DEMO_SITE`. */
-    demo?: boolean;
   } = {},
 ) {
   const handle = options.handle ?? handleRequest;
@@ -77,7 +75,6 @@ export async function aVisitorSite(
   const workspace = await workspaceIn(world, alice.token, 'Acme');
   const site = (await world.accounts.addSite(workspace, { origin: ORIGIN, visibility: 'everyone', writers: 'anyone' }))
     .id;
-  if (options.demo === true) world.env.FRUITBACK_DEMO_SITE = site;
   const bob = await signInTo(world, 'bob@acme.dev');
   await memberOf(world, workspace, bob.id, 'member');
   const bobToken = await sessionOf(world, bob.id, workspace);

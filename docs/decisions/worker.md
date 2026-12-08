@@ -2064,50 +2064,6 @@ site opened to anyone, a site closed again when a caller names no `writers`, and
 - **30 days, `HELD_NOTE_KEEP_MS`**: the reads ignore an older row at once, and `sweepHeldNotes` runs
   on the timer of `sweepDoneNotices` (`server.ts`).
 
-## The demo site of the landing (FRU-645)
-
-### The rules, in short
-
-- **`FRUITBACK_DEMO_SITE` names one site, the demo of the hero of fruitback.com** (`demoSite` of the
-  configuration, `demo-site.ts`). A value that is not one id (`DEMO_SITE_ID`) is refused at boot. The
-  Cloud names the site its administrator made; the worker of development names `demo`, which `POST
-  /__dev/demo` makes.
-- **Its notes go one hour after they are written** (`DEMO_NOTE_KEEP_MS`). `sweepDemoNotes` runs every
-  `DEMO_SWEEP_MS` (5 minutes) in `server.ts`, so a note lives an hour and five minutes at most. It
-  erases through `eraseNotes` of `deleted-notes-postgres.ts`, the erase of « Deleted notes », taken out
-  of that sweep for both: a note the worker keeps goes whole, a note of a tracker keeps a row with no
-  words, marked `removed_at` and `erased_at`. Then the `held_notes` older than an hour, and the cached
-  reads of their pages (`sweepAndForget`). The index finds every note: a note whose row a failed write
-  did not make gets one at the next read of its page (`refresh`), and goes at the pass after. A delete
-  of the old rows of `notes` with no row of the index was tried and taken out (Kentō #89c43c, #a03910
-  on #1062): it raced the batch of the index, for a case that the next read mends.
-- **A reader sees only the notes of their browser there** (`onlyTheirs` in `getFeedback`, after
-  `notesOfReader`): the notes that are `mine`, an open note of the key of the browser or of the
-  account. A reader the worker cannot name reads none.
-- **The safeguards of the site are the console's**: « Notes per visitor » counts as on any site.
-  « Hold new visitor notes » stays off on the demo: a held note shows no pin until a member approves
-  it, and the demo is the pin. « On notes of others » is closed by the code, whatever the row says:
-  `clientNamed` of `request-context.ts` gives the demo site with no `visitorOthers`
-  (`closedToOthers`), so `visitorMay(…, 'others')` answers no on every route and in the read. The
-  read hides the notes of others, and a visitor must not act on one by its id (Kentō #d16cfa on #1062).
-- **The site is compared as the read names it**: `normalizeClientId` only trims, and `readConfig`
-  trims `FRUITBACK_DEMO_SITE`, so `isDemoSite` compares two trimmed ids exactly; ids are not folded
-  to one case anywhere in the worker.
-
-### The reasons
-
-- **A variable of the operator, not a setting of the site.** A setting would be a migration, a line in
-  the tab « Access » and a value of `POST …/sites`, for one site of the Cloud; and any workspace could
-  turn it on and lose its notes after an hour. The variable needs none of it, and only the operator
-  sets it. No job of the CI and no service of a third party: the worker already has its timers.
-- **Every five minutes, not every hour.** « Erased every hour » with a pass each hour would keep a
-  note up to two hours, or erase one written a second before the pass. An hour after it was written,
-  looked for every five minutes, is a promise the landing can say.
-- **Only the reader's notes.** The landing is the page of the product that anybody reaches: a note of
-  a stranger on it, an insult or a link, is the one thing the demo must not show. A visitor sees what
-  they wrote, which is what the demo is for. The read is filtered after the cache, so the cached
-  answer of the page is shared and never served whole.
-
 ## The notes in PostgreSQL (FRU-218)
 
 Mathieu decided on 2026-10-13 that a worker always has PostgreSQL, self-hosted too. Nothing can take

@@ -21,12 +21,9 @@ defaults:
 exclude:
   - decisions/
 
-# The demo in the hero of the landing (FRU-645): /demo/, the shop « Acme roasters », loads the widget on
-# the demo site of Fruitback Cloud, and the hero shows it in its browser frame. `site` is the id of that
-# site (`site_…`), which an administrator of the Cloud makes in the console and writes here; the worker
-# names the same id in FRUITBACK_DEMO_SITE, so its notes go after an hour and each visitor reads only
-# their own. Empty: the hero shows the picture of the shop, and /demo/ the shop with no widget.
+# The demo in the hero of the landing (FRU-645): /demo/, the shop « Acme roasters », mounts the widget
+# with notes kept in the browser of the visitor (`Fruitback.localNotes`), and the hero shows it in its
+# browser frame. Nothing leaves the browser: no worker, no site, no key. `script` is the widget that the
+# console of the Cloud serves, and it must export `localNotes` (FRU-646).
 demo:
-  api: https://api.fruitback.com
   script: https://app.fruitback.com/fruitback.iife.js
-  site: ''

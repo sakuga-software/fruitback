@@ -7,31 +7,22 @@ import type { BrowserContext } from '@playwright/test';
  * The landing of fruitback.com and its page /demo/, as GitHub Pages renders them, for a spec (FRU-645).
  *
  * Jekyll is not a dependency of this repository. The two files use a handful of Liquid tags, and this
- * renders exactly those: `relative_url` of a path, the values of `site`, and the one `if` on the demo
- * site. Anything else of Liquid fails the render, so a new tag in the files fails the spec instead of
- * reaching the browser as text.
+ * renders exactly those: `relative_url` of a path and the values of `site`. Anything else of Liquid
+ * fails the render, so a new tag in the files fails the spec instead of reaching the browser as text.
  */
 
 /** What `demo` of `docs/_config.yml` says, as a spec chooses it. */
-export type DemoConfig = { api: string; script: string; site: string };
-
-const DEMO_IF =
-  /\{% if site\.demo\.site and site\.demo\.site != '' %\}([\s\S]*?)(?:\{% else %\}([\s\S]*?))?\{% endif %\}/g;
+export type DemoConfig = { script: string };
 
 /** A file of `docs/`, rendered with `demo`. From the root of the repository, where Playwright runs. */
 export function renderDocsPage(path: string, demo: DemoConfig): string {
   const source = readFileSync(`docs/${path}`, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '');
   const values: Record<string, string> = {
     'site.description': 'Visual feedback on a live site, delivered to your tracker.',
-    'site.demo.api': demo.api,
     'site.demo.script': demo.script,
-    'site.demo.site': demo.site,
     content: '',
   };
   const rendered = source
-    .replaceAll(DEMO_IF, (_, live: string, otherwise: string | undefined) =>
-      demo.site === '' ? (otherwise ?? '') : live,
-    )
     .replaceAll(/\{\{ '([^']+)' \| relative_url \}\}/g, (_, url: string) => url)
     .replaceAll(/\{\{ ([a-z.]+) \}\}/g, (tag: string, name: string) => {
       const value = values[name];
@@ -57,8 +48,8 @@ const TYPES: Record<string, string> = {
  * The landing, served on this machine on a port of its own: `/`, `/demo/`, the files of `docs/assets/`,
  * and the script of the widget at `/fruitback.iife.js`, as the console serves it.
  *
- * A server and not `page.route`: Chrome counts a page that a route answers as one of the internet, and
- * refuses its calls to a worker of this machine (Local Network Access, measured on the read of the pins).
+ * A server and not `page.route`: the page and its frame come from one origin, as on GitHub Pages, so
+ * the spec counts each request that leaves it as the browser sends it.
  */
 export async function serveLanding(demo: DemoConfig): Promise<{ origin: string; close: () => Promise<void> }> {
   const widget = readFileSync('packages/widget/dist/fruitback.iife.js', 'utf8');

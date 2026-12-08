@@ -42,16 +42,11 @@ export type DeletedNotes = {
 };
 
 /**
- * The sweep, then the cached reads of the pages of the notes that went whole (review of #999), for
- * « Deleted notes » and for the demo site of the landing (FRU-645): a read
+ * The sweep, then the cached reads of the pages of the notes that went whole (review of #999): a read
  * cached before the sweep still holds the note, and only the mark of its row in the index hid it, so
  * the pin would show again until the cache runs out. A note of a tracker keeps its mark: nothing to drop.
  */
-export async function sweepAndForget(
-  deleted: Pick<DeletedNotes, 'sweep'>,
-  kv: Kv | undefined,
-  now: number,
-): Promise<number> {
+export async function sweepAndForget(deleted: DeletedNotes, kv: Kv | undefined, now: number): Promise<number> {
   const { erased, pages } = await deleted.sweep(now);
   if (kv !== undefined && pages.length > 0) await invalidatePages(kv, pages);
 

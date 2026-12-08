@@ -14,19 +14,12 @@ permalink: /demo/
     <link rel="icon" href="{{ '/assets/favicon.svg' | relative_url }}" type="image/svg+xml" />
     <link rel="stylesheet" href="{{ '/assets/landing.css' | relative_url }}" />
     <!--
-      The demo of the hero of the landing (FRU-645). The widget, in public mode, on the demo site of
-      Fruitback Cloud that `demo` of _config.yml names: a visitor leaves a real note and sees its pin.
-      The worker erases the notes of that site one hour after they are written, and shows each visitor
-      their own notes only. With no site named, the shop is there and the widget is not.
+      The demo of the hero of the landing (FRU-645). The widget with notes kept in this browser
+      (`Fruitback.localNotes`, FRU-646): a visitor leaves a note and sees its pin, and nothing leaves the
+      browser. No `data-fruitback-endpoint` and no `data-fruitback-client` on the script, so it mounts
+      nothing by itself: the script after the shop mounts it. « Clear my notes » under the frame of the
+      hero empties the same key.
     -->
-    {% if site.demo.site and site.demo.site != '' %}
-    <script
-      src="{{ site.demo.script }}"
-      data-fruitback-endpoint="{{ site.demo.api }}"
-      data-fruitback-client="{{ site.demo.site }}"
-      defer
-    ></script>
-    {% endif %}
   </head>
   <body class="demo-page">
     <main class="browser-page">
@@ -47,5 +40,9 @@ permalink: /demo/
         </div>
       </div>
     </main>
+    <script src="{{ site.demo.script }}"></script>
+    <script>
+      Fruitback.init({ notes: Fruitback.localNotes({ key: 'fruitback:landing-demo' }) });
+    </script>
   </body>
 </html>

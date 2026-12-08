@@ -11,7 +11,6 @@ import {
   sweepDoneNotices,
   sweepHeldNotes,
   sweepDeletedNotes,
-  sweepDemoNotes,
 } from './app.ts';
 import { systemResolver } from './domain-proof.ts';
 import { announceAuth } from './auth.ts';
@@ -25,7 +24,6 @@ import { type Kv, processKv } from './kv.ts';
 import { type Release, githubReleaseCheck } from './release.ts';
 import { createSender } from './rest-send.ts';
 import { funnelNotice } from './analytics.ts';
-import { DEMO_SWEEP_MS } from './demo-site.ts';
 
 /** How often the worker looks for a delivery that is due. A first attempt waits this long at most. */
 export const DELIVERY_PASS_MS = 15_000;
@@ -226,24 +224,6 @@ export function startServer(env: WorkerEnv = process.env): Server {
     }, DONE_SWEEP_MS);
     sweep.unref();
     server.on('close', () => clearInterval(sweep));
-
-    // FRU-645: the notes of the demo site of the landing go one hour after they are written. A pass
-    // every five minutes, so a note lives an hour and five minutes at most. Nothing on a worker that
-    // names no demo site.
-    if (config.config.demoSite !== undefined) {
-      let clearing = false;
-      const demo = setInterval(() => {
-        if (clearing) return;
-        clearing = true;
-        void sweepDemoNotes(env)
-          .catch((error: unknown) =>
-            console.error('[fruitback] a pass over the notes of the demo site did not finish', error),
-          )
-          .finally(() => (clearing = false));
-      }, DEMO_SWEEP_MS);
-      demo.unref();
-      server.on('close', () => clearInterval(demo));
-    }
   }
 
   // FRU-144: better-auth is built here when it is on, before its first request. See `announceAuth`.
@@ -281,14 +261,6 @@ export function startServer(env: WorkerEnv = process.env): Server {
       // FRU-755: a key of the funnel on a worker that is not the Cloud sends nothing, and says so.
       const funnel = funnelNotice(config.config);
       if (funnel !== undefined) console.warn(funnel);
-
-      // FRU-645: an operator who named a demo site reads which one, and what it does to its notes.
-      if (config.config.demoSite !== undefined) {
-        console.log(
-          `[fruitback] demo site ${config.config.demoSite}: its notes go one hour after they are written, ` +
-            'and a reader sees only the notes of their own browser',
-        );
-      }
 
       // FRU-221: after the lines above, so the link is the last thing a person reads in `docker logs`.
       void announceFirstAdmin(config.config);
