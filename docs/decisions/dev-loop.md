@@ -354,8 +354,9 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
 
 - **The tool lives in `tools/ext-e2e`**, in this repository, and its API names nothing of Fruitback:
   a site, a person and a worker come from the spec. It can leave the repository later. Its fixture
-  `ext` (FRU-762) loads a copy into a new profile and hands over the popup, the options page, the
-  storage and the badge; `e2e/extension.ts` loads through it, and its `extension` is an `Ext`.
+  `ext` (FRU-762) loads a copy into a new profile and hands over the popup, the side panel
+  (FRU-763), the options page, the storage and the badge; `e2e/extension.ts` loads through it, and
+  its `extension` is an `Ext`.
   `tools/ext-e2e/README.md` is its guide.
 - **New specs of the extension use the tool. The 66 specs that exist move to it when a ticket
   touches them.** Nobody rewrites them in one go.
@@ -370,12 +371,20 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
   on a target of the extension** (its service worker, or one of its pages), never on the session of
   the browser.
 - **Host access changes during a spec through the API of `chrome://extensions`**
-  (`chrome.developerPrivate`), and only for a host that the copy of the manifest declares. Withhold
-  it for the refusal path, grant it again, and the extension receives `permissions.onRemoved` and
-  `onAdded`. Nothing answers the browser's prompt: grant first, then click.
+  (`chrome.developerPrivate`), and only for a host that the copy of the manifest declares:
+  `ext.grant()`, `ext.revoke()`, and the refusal mode `extRefuseHosts` (FRU-764). The extension
+  receives `permissions.onRemoved` and `onAdded`. Nothing answers the browser's prompt: grant first,
+  then click.
 - **Never `runtime.reload` an extension loaded with `--load-extension`.** It does not come back.
-- **Firefox is measured, not promised.** Safari stays outside the automation: a smoke test of its
-  Xcode build and a checklist a person plays stand in for it (FRU-767,
+  The service worker stops and wakes through the `ServiceWorker` domain of CDP instead
+  (`ext.stopWorker()`, `ext.wakeWorker()`), and an alarm fires on demand (`ext.fireAlarm()`,
+  FRU-765).
+- **Firefox is driven through WebDriver BiDi, not through Playwright** (FRU-766): `extFirefox`, or
+  `launchFirefox()`, starts the Firefox of `@playwright/test` with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`,
+  installs the copy and hands over its pages as `FirefoxPage`s: popup and options in a tab, a real
+  click, a capture. Firefox is not a priority: no job of its own, one spec file in the parts of the
+  E2E suite. Safari stays outside the automation: a smoke test of its Xcode build and a checklist a
+  person plays stand in for it (FRU-767,
   [extension.md](extension.md#the-smoke-test-of-the-xcode-build-fru-767)).
 
 ### The decisions (2026-11-30)
@@ -487,8 +496,8 @@ starts the same binary with `--remote-debugging-port` and speaks BiDi to it with
 | `input.performActions` (a real click) or `captureScreenshot` there | `The command does not support browsing contexts in privileged scope` |
 
 On Firefox 158, Mathieu measured on 2026-11-28 that a real click works there, and that with
-`extensions.webextOptionalPermissionPrompts` set to `false` it grants the host with no prompt. That
-was not measured again: no Firefox 158 is on the machine, and none was installed for this.
+`extensions.webextOptionalPermissionPrompts` set to `false` it grants the host with no prompt.
+Firefox 159 confirms it: see step 6.
 
 ### What changes in the plan
 
@@ -516,6 +525,7 @@ and each mutant failed its test:
 | the badge read with no tab (the text of every tab) | the badge: `all` where the tab says `7`                    |
 | no removal of the profile when the launch fails    | the launch: its profile stays in the folder                |
 | the port read from `DevToolsActivePort` unchecked  | the popup: an `ENOENT` instead of the missing port         |
+| the worker handed over before it is `activated`    | the launch: a slow probe misses `tabs.onActivated`         |
 
 What the package rests on, measured on Chromium 156 (macOS arm64):
 
@@ -531,6 +541,12 @@ What the package rests on, measured on Chromium 156 (macOS arm64):
   on the second connection. The connection closes with the popup.
 - **Every launch adds `--remote-debugging-port=0`**, for that second connection: the specs of
   `e2e/extension.ts` run with it too.
+- **Playwright lists the service worker before Chromium runs its script** (FRU-778). The script
+  started up to 119 ms after the worker was listed, and until it runs the extension has no listener:
+  the browser dropped the `tabs.onUpdated` of the first page of a spec, and the badge test of the
+  time failed 3 times in 160 runs on 2 workers. The launch now waits until the worker is `activated`
+  (its script ran, then `install` and `activate`): 0 failures in 240 runs of that test, then 650 runs
+  of this file after FRU-765, and the other tests take the same time.
 
 The move of `e2e/extension.ts` costs no time. Eight specs of the extension, on one worker of this
 machine, twice each: 89.3 and 70.9 s before, 75.5 and 70.6 s after. On CI, the 181 spec files that
@@ -541,6 +557,167 @@ The tickets of steps 2 to 8, in Linear: FRU-762 (the package: loading, isolation
 storage, badge), FRU-763 (the side panel as a `Page`), FRU-764 (host access during a spec, and the
 refusal path), FRU-765 (the service worker and the alarms), FRU-766 (Firefox, once Playwright ships
 158 or later), FRU-767 (the Safari checklist and the Xcode smoke test) and FRU-768 (the guide).
+
+### Step 3: the side panel as a `Page` (FRU-763)
+
+`ext.sidePanel({ on })` hands over the real side panel as a `Page` of a second connection, as the
+real popup is. `inPanel()` and `inTarget()` of `e2e/side-panel.ts`, which sent JavaScript in strings
+through `Target.sendMessageToTarget`, are gone: the helpers take the panel's `Page`, read it with
+`evaluate` and click it with locators. `axe` runs on it through `AxeBuilder`, in its legacy mode:
+the other mode opens a blank tab for its last step, and the panel follows the active tab.
+
+- **With no `open`, the tool opens nothing.** It waits for the panel that the spec opened through
+  the extension (« Open sidebar » of the popup), so a button that opens no panel fails the spec.
+- **`open: true` opens it by the click on the icon**: `sidePanel.setPanelBehavior({
+  openPanelOnActionClick: true })`, `Extensions.triggerAction` on the tab of `on`, then the behavior
+  read before is put back. The two specs of a site that its members read (FRU-729, FRU-735) opened
+  `sidepanel.html` in a tab; they use the real panel now.
+- **`popup({ on, via: 'opened' })` takes the popup that the extension opened itself**
+  (`action.openPopup`, FRU-532), and clicks nothing.
+- **A surface is a page target that Playwright's context does not list.** Measured on Chromium 156:
+  the side panel is a target of type `page`, like a tab that shows the same address. Playwright's
+  persistent context lists every tab and neither the panel nor the popup, so the tool excludes the
+  target ids of the context's pages. Two surfaces at the same address (two windows) are refused.
+- **The panel reads no `activeTab`**, measured in step 1: the click that opens it grants it to the
+  popup only.
+
+Each test of the package was run against a mutant, and each mutant failed it:
+
+| Mutant of the tool                                     | Failed on                                                  |
+| ------------------------------------------------------ | ---------------------------------------------------------- |
+| the side panel opened in a tab                         | `runtime.getContexts`: no `SIDE_PANEL`                     |
+| the behavior of the icon not put back                  | `getPanelBehavior`: `openPanelOnActionClick` stays true    |
+| the popup of `action.openPopup` taken in a tab         | `tabs.getCurrent` in the page: a tab                       |
+| a tab at the address of the panel counted as a surface | the tab is taken for the panel: no `SIDE_PANEL` was opened |
+
+The move costs no time. The two files of the side panel, 15 tests, on one worker of this machine,
+twice each: 158.4 and 161.0 s before, 157.8 and 158.0 s after. On CI, `side-panel.spec.ts` took
+126.7 to 150.1 s and `side-panel-search.spec.ts` 57.1 to 65.8 s over five runs before the move
+(`main` and the pull request of step 2).
+
+### Step 4: host access during a spec, and the refusal (FRU-764)
+
+`ext.grant(hosts)` and `ext.revoke(hosts)` give and withhold a host as « Site access » of
+`chrome://extensions` does; `extRefuseHosts: true` (`refuseHosts` in `launch()` and in
+`e2e/extension.ts`) withholds every host of the copy at launch, as « On click » does. Each call
+waits until `permissions.contains` says the change happened.
+
+- **Only a host the copy declares, written as in `host_permissions`.** Measured on Chromium 156:
+  `addHostPermission` of a host the copy does not declare answers with no error and grants nothing;
+  `removeHostPermission` of one fires `permissions.onRemoved` all the same; a narrower pattern than
+  the declared one throws `Invalid host`. So the tool checks the host first, and its error names it.
+- **`removeHostPermission` works from the start**, with every host granted: the host goes, the
+  others stay. The spike had measured it only after `hostAccess: 'ON_CLICK'`.
+- **The page of `chrome://extensions` opens behind the active tab** (`tabs.create` with
+  `active: false`, from the service worker) and closes after the call: no `tabs.onActivated`
+  fires. A tab opened by `context.newPage()` would come to the front, and the popup and the side
+  panel act on the active tab.
+- **« Screen 4 » of `popup-layout.spec.ts` runs on the refusal mode.** It faked a removed access
+  with `127.0.0.1`, a host the copy did not declare; it now withholds `localhost:8788`, which the
+  copy declares, and a new test gives it back, then clicks « Allow access again »: the request
+  answers at once, with no prompt.
+
+Each test of the package was run against a mutant of `access.ts`, and each mutant failed it:
+
+| Mutant of the tool                                    | Failed on                                                 |
+| ----------------------------------------------------- | --------------------------------------------------------- |
+| any host accepted, declared or not                    | the undeclared host: no error that names it               |
+| the refusal mode withholds nothing                    | the refusal: the extension still holds the hosts          |
+| `revoke` that calls `addHostPermission`               | the withdrawal: the extension still holds the host        |
+| the page of `chrome://extensions` opened in the front | the withdrawal: `tabs.onActivated` fired during the grant |
+
+### Step 5: the service worker's life, and the alarms (FRU-765)
+
+`ext.stopWorker()`, `ext.wakeWorker()`, `ext.restartWorker()` and `ext.fireAlarm(name)`. A spec
+tests what the extension keeps and loses between two runs of its worker, and an alarm with no wait
+for its time. Measured on Chromium 156 (macOS arm64), with the probe, 3 runs each unless said:
+
+| What                                                                             | Measured                                                                       |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `ServiceWorker.stopWorker(versionId)`, from a session of a page of the extension | the target goes in 12 to 14 ms                                                 |
+| `ServiceWorker.startWorker(scopeURL)`                                            | a new run of the script answers in 2 or 3 ms                                   |
+| `Target.closeTarget` on the worker's target                                      | stops it in 12 ms; but not once `startWorker` started it, even after `disable` |
+| A message from a page of the extension (`runtime.sendMessage`)                   | wakes it in 0 to 5 ms (the probe listens to `onMessage`)                       |
+| The load of a page of the extension, nothing sent                                | wakes it within 500 ms; `ServiceWorker.enable` alone does not                  |
+| Nothing at all                                                                   | still stopped after 2 s; and a running worker was not stopped in 40 s idle     |
+| Playwright's `Worker` after a wake                                               | the same object, and it answers from the new run; while stopped, no answer     |
+| `storage.session` after a stop                                                   | kept; what the worker held in memory is gone                                   |
+| An alarm created again with `when: Date.now()`, on a stopped worker              | `onAlarm` runs 3 to 8 ms after, in a worker it woke                            |
+| The same on a running worker                                                     | 983 to 999 ms after; the first alarm of a new browser fires at once            |
+| The alarm after it fired                                                         | its period stays, its next time is one period after the fire                   |
+
+- **Stop and wake through the `ServiceWorker` domain, never `closeTarget`**: a worker that
+  `startWorker` started does not stop on `closeTarget`.
+- **The page that drives it is `manifest.json` of the extension**, opened in the background with
+  `Target.createTarget` and closed after the call: it has `chrome.alarms` whatever pages the
+  extension ships, and no tab comes to the front. Its load wakes a stopped worker, so after
+  `stopWorker()` a `fireAlarm()` finds the worker running: the measure above, from a page already
+  open, is what shows that an alarm alone wakes it.
+- **`fireAlarm` changes the alarm**: it is created again at now with its period, so its next time
+  moves to one period after now. It waits until the browser fired it (a one-time alarm is gone, a
+  periodic one has its next time); what the extension does then, the spec polls.
+
+Each test of the package was run against a mutant of `lifecycle.ts`:
+
+| Mutant of the tool                              | Failed on                                                      |
+| ----------------------------------------------- | -------------------------------------------------------------- |
+| `stopWorker` that stops nothing                 | the stop: its target never goes                                |
+| `fireAlarm` that drops the period               | the second fire: the one-time alarm is gone                    |
+| the page of the extension opened in the front   | the stop: no page of it is found among the background tabs     |
+| `fireAlarm` that returns before the alarm fired | the next time of the alarm, read when the call returns         |
+| `wakeWorker` that does not call `startWorker`   | passes: the load of the tool's page wakes the worker, measured |
+
+### Step 6: Firefox through WebDriver BiDi (FRU-766)
+
+Playwright 1.65.1 ships Firefox 159 and Chromium 159; the repository and the image of CI moved to
+it. The spike `tools/ext-e2e/spikes/firefox.ts` ran again on Firefox 159.0, macOS arm64, on
+2026-12-08:
+
+| What                                                                 | Firefox 157.0                                            | Firefox 159.0                                                |
+| -------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------ |
+| `webExtension.install` of a folder                                   | 106 to 152 ms                                            | 106 to 115 ms                                                |
+| `browsingContext.create`, headless                                   | no answer in 15 s                                        | no answer in 15 s                                            |
+| `browsingContext.create` with `background: true`                     | not measured                                             | a tab, behind the active one                                 |
+| Navigate to `moz-extension://…`, flag `-remote-allow-system-access`  | loaded                                                   | refused: `not allowed in this context`                       |
+| The same with the variable `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`        | not measured                                             | loaded; `script.evaluate` runs in it                         |
+| A page the extension opened itself (`tabs.create`), with no variable | not measured                                             | every command refused: `System access is required`           |
+| `input.performActions` (a real click) on a page of the extension     | `does not support browsing contexts in privileged scope` | works: its handler can call `permissions.request`            |
+| `browsingContext.captureScreenshot` there                            | the same refusal                                         | works                                                        |
+| `permissions.request` from `script.evaluate`, `userActivation: true` | `may only be called from a user input handler`           | the same                                                     |
+| After the real click, prompts on                                     | —                                                        | the prompt stays: `permissions.contains` is `false`          |
+| After the real click, `webextOptionalPermissionPrompts=false`        | —                                                        | granted, with no prompt                                      |
+| A host in `host_permissions` of the copy                             | not measured                                             | granted at install                                           |
+| `--remote-debugging-port 0`                                          | not measured                                             | a free port, printed as `WebDriver BiDi listening on ws://…` |
+
+What the driver (`tools/ext-e2e/src/firefox.ts`) does with it:
+
+- **It starts Firefox with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`** and `--remote-debugging-port 0`,
+  and reads the address that Firefox prints: no fixed port, so the workers of a run do not meet.
+- **The pages of the extension open in new tabs**, by `browsingContext.create` with `background:
+  true`, then `navigate`. Firefox gives each extension a random uuid; the preference
+  `extensions.webextensions.uuids` of the profile fixes it, so `extFirefox.origin` is known before
+  the install.
+- **`extensions.webextOptionalPermissionPrompts` is `false`** in the profile: a host that the
+  extension asks for after a real click is granted. Nothing answers a prompt.
+- **A `FirefoxPage` is not a Playwright `Page`**: `goto`, `click`, `textContent`, `evaluate`,
+  `screenshot`, `close`. `evaluate` sends its function as text, with its argument as JSON: a closure
+  does not reach the page.
+- **What BiDi does not reach throws, and says so**: the real popup (`via: 'opened'`), the sidebar,
+  the badge, `grant` and `revoke`, the worker and the alarms (Firefox runs an event page), and the
+  storage through the browser.
+- **The spec runs in the parts of the E2E suite** (`e2e/ext-e2e-firefox.spec.ts`), no job of its
+  own: the image of CI holds the same Firefox.
+
+Each test was run against a mutant of the driver:
+
+| Mutant of the driver                       | Failed on                                     |
+| ------------------------------------------ | --------------------------------------------- |
+| a click from a script (`element.click()`)  | the click: the host is not granted            |
+| the capture of another tab                 | the popup and the click: the capture is blank |
+| the options page guessed as `options.html` | the options page                              |
+| the popup that opens the options page      | the popup                                     |
+| the hosts of the spec left out of the copy | the hosts of the copy                         |
+| the prompts left on                        | the click: the prompt stays                   |
 
 ## The public demonstration (FRU-79)
 

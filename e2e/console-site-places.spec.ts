@@ -896,6 +896,9 @@ test('a Linear of many teams gives them a page at a time, and a search asks it f
   ]);
   await page.getByRole('option', { name: 'More teams of Linear · Key of Ana…', exact: true }).click();
   await expect.poll(more).toEqual(['after=c-2']);
+  // The list of the first opening is gone before the second one: Playwright 1.65 clicks while it still
+  // closes, and the new list opens with the focus on the page, where « Escape » closes nothing (FRU-766).
+  await expect(page.getByRole('listbox')).toHaveCount(0);
   await add(page).click();
   await expect(page.getByRole('option')).toHaveText([
     'Add a destination…',

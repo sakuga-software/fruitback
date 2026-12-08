@@ -3,7 +3,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type Browser, type BrowserContext, type Page, type Worker, chromium, expect } from '@playwright/test';
-import { type Popup, type StorageArea, badgeOf, openOptions, openPopup, storageArea } from './surfaces.ts';
+import { grant, refuseAll, revoke } from './access.ts';
+import { fireAlarm, stopWorker, wakeWorker } from './lifecycle.ts';
+import {
+  type Popup,
+  type StorageArea,
+  badgeOf,
+  openOptions,
+  openPopup,
+  openSidePanel,
+  storageArea,
+} from './surfaces.ts';
 
 /**
  * Loads an unpacked extension into a Chromium of its own, with a new profile (FRU-762).
@@ -18,6 +28,7 @@ export type Manifest = {
   host_permissions?: string[];
   permissions?: string[];
   action?: { default_popup?: string };
+  side_panel?: { default_path?: string };
   options_ui?: { page?: string };
   options_page?: string;
   background?: { service_worker?: string };
@@ -93,6 +104,11 @@ export type LaunchOptions = CopyOptions & {
   welcomePage?: string;
   /** The welcome page stays open, for a spec that reads it. */
   keepWelcomePage?: boolean;
+  /**
+   * The refusal: every host of `host_permissions` withheld at launch, as a person who sets « On
+   * click » in « Site access ». The hosts stay declared, so `grant()` gives one back.
+   */
+  refuseHosts?: boolean;
   /** More flags for Chromium. */
   args?: string[];
   headless?: boolean;
@@ -107,8 +123,11 @@ export type LaunchOptions = CopyOptions & {
 
 export type Ext = {
   context: BrowserContext;
-  /** The service worker of the copy. */
-  worker: Worker;
+  /**
+   * The service worker of the copy: after `wakeWorker()`, it answers from the new worker. Read
+   * `ext.worker` at each use: a `worker` taken out of `ext` keeps the object of that moment.
+   */
+  readonly worker: Worker;
   id: string;
   /** The folder of the copy, and its manifest. */
   directory: string;
@@ -118,19 +137,84 @@ export type Ext = {
   /**
    * The popup for the tab of `on`. `via: 'action'` (the default) is the click on the icon, through
    * `Extensions.triggerAction`: the real popup, with `activeTab`. A Chromium without that call
-   * gives the popup in a tab behind the site, with no `activeTab`; so does `via: 'tab'`. `kind`
-   * says which one the spec got.
+   * gives the popup in a tab behind the site, with no `activeTab`; so does `via: 'tab'`.
+   * `via: 'opened'` takes the real popup that the extension opened itself (`action.openPopup`), and
+   * opens nothing. `kind` says which one the spec got.
    */
   popup(options: { on: Page; via?: Popup['kind'] }): Promise<Popup>;
+  /**
+   * The real side panel of the window of `on`, as a `Page` of a second connection: not in
+   * `context.pages()`, and the routes of `context` do not apply to it. With no `open`, the panel the
+   * spec opened through the extension, waited for. `open: true` opens it by the click on the icon.
+   */
+  sidePanel(options: { on: Page; open?: boolean }): Promise<Page>;
   /** The options page, in a tab of its own. */
   options(): Promise<Page>;
   /** The storage areas of the extension, read and written through CDP, not through its code. */
   storage: { local: StorageArea; session: StorageArea };
   /** The text of the badge on the tab of `on`. The copy must hold the host of that tab. */
   badge(options: { on: Page }): Promise<string>;
+  /**
+   * Gives the extension these hosts, as « Site access » of `chrome://extensions` does, and waits
+   * until `permissions.contains` says so. Each one must be a pattern of the copy's
+   * `host_permissions`, as written there: any other throws, with its name.
+   */
+  grant(hosts: string[]): Promise<void>;
+  /** Withholds these hosts, the same way, and waits until `permissions.contains` says so. */
+  revoke(hosts: string[]): Promise<void>;
+  /**
+   * Stops the service worker, as the browser does when it is idle: its target goes, and what it
+   * held in memory with it. `worker` answers nothing until the next wake.
+   */
+  stopWorker(): Promise<void>;
+  /** Starts the service worker again, as an event does: its script runs from the top. */
+  wakeWorker(): Promise<void>;
+  /** `stopWorker()`, then `wakeWorker()`. */
+  restartWorker(): Promise<void>;
+  /**
+   * Fires the alarm `name` now, with no wait for its time: `alarms.onAlarm` runs. Its next time is
+   * one period after now. Throws when no alarm has that name.
+   */
+  fireAlarm(name: string): Promise<void>;
   /** Closes the browser and removes the profile. The copy stays, for the report of the run. */
   close(): Promise<void>;
 };
+
+/** How long the service worker of the copy may take to be activated, once it is listed. */
+const STARTS_WITHIN = 10_000;
+
+/**
+ * Waits until the service worker is `activated`: its script ran, and its `install` and `activate`
+ * events are done.
+ *
+ * Playwright lists a worker when its target exists, before Chromium runs its script. Measured
+ * (FRU-778): the script started up to 119 ms after the worker was listed. Until the script runs,
+ * the extension has no listener, and the browser drops the events of the first steps of a spec, for
+ * example the `tabs.onUpdated` of its first page. The listeners the script adds later are only for
+ * the events after them.
+ */
+async function activated(worker: Worker, id: string): Promise<void> {
+  const state = await worker.evaluate(
+    (within) =>
+      new Promise<string>((resolve) => {
+        const own = (
+          globalThis as unknown as {
+            serviceWorker: { state: string; addEventListener(type: 'statechange', listener: () => void): void };
+          }
+        ).serviceWorker;
+        const settle = () => {
+          if (own.state === 'activated' || own.state === 'redundant') resolve(own.state);
+        };
+        own.addEventListener('statechange', settle);
+        settle();
+        setTimeout(() => resolve(own.state), within);
+      }),
+    STARTS_WITHIN,
+  );
+  if (state !== 'activated') {
+    throw new Error(`the service worker of ${id} is ${state} after ${STARTS_WITHIN} ms, not activated`);
+  }
+}
 
 /** Loads a copy of `options.from` into a new Chromium, with a new profile. */
 export async function launch(options: LaunchOptions): Promise<Ext> {
@@ -185,6 +269,7 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
         throw new Error(`no service worker of ${id} in 10 s; the workers: ${seen.join(', ') || 'none'}`);
       });
     const worker = workerOf() as Worker;
+    await activated(worker, id);
     if (options.welcomePage !== undefined) {
       const welcome = `${prefix}${options.welcomePage}`;
       await expect.poll(() => context.pages().some((page) => page.url() === welcome), { timeout: 10_000 }).toBe(true);
@@ -193,18 +278,31 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
       }
     }
     const loadedExtension = { context, worker, id, profile, manifest, connections };
+    if (options.refuseHosts ?? false) await refuseAll(loadedExtension);
 
     return {
       context,
-      worker,
+      get worker() {
+        return loadedExtension.worker;
+      },
       id,
       directory,
       manifest,
       profile,
       popup: ({ on, via }) => openPopup(loadedExtension, on, via ?? 'action'),
+      sidePanel: ({ on, open }) => openSidePanel(loadedExtension, on, open ?? false),
       options: () => openOptions(loadedExtension),
       storage: { local: storageArea(loadedExtension, 'local'), session: storageArea(loadedExtension, 'session') },
       badge: ({ on }) => badgeOf(loadedExtension, on),
+      grant: (hosts) => grant(loadedExtension, hosts),
+      revoke: (hosts) => revoke(loadedExtension, hosts),
+      stopWorker: () => stopWorker(loadedExtension),
+      wakeWorker: () => wakeWorker(loadedExtension),
+      restartWorker: async () => {
+        await stopWorker(loadedExtension);
+        await wakeWorker(loadedExtension);
+      },
+      fireAlarm: (name) => fireAlarm(loadedExtension, name),
       close,
     };
   } catch (error) {

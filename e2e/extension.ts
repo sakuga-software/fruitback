@@ -55,6 +55,7 @@ export const test = base.extend<{
   alongside: string[];
   build: string;
   browserArgs: string[];
+  refuseHosts: boolean;
 }>({
   /**
    * Permissions the copy holds beyond the shipped manifest, for one spec (FRU-297). A popup opened in
@@ -76,7 +77,12 @@ export const test = base.extend<{
   build: [BUILT_EXTENSION, { option: true }],
   /** More flags for Chromium, for one spec. */
   browserArgs: [[], { option: true }],
-  extension: async ({ extraPermissions, keepWelcome, alongside, build, browserArgs }, use, testInfo) => {
+  /**
+   * The refusal (FRU-764): the copy declares the local hosts, and the browser withholds them all at
+   * launch, as « Site access: On click » does. `extension.grant()` gives one back.
+   */
+  refuseHosts: [false, { option: true }],
+  extension: async ({ extraPermissions, keepWelcome, alongside, build, browserArgs, refuseHosts }, use, testInfo) => {
     refuseInstallTimeHosts(build);
     // The profile is not under test-results (the tool keeps it in the temporary folder of the
     // system): CI uploads that folder when the job fails, and after a pairing the profile holds a
@@ -92,6 +98,7 @@ export const test = base.extend<{
       // would be the tab the popup reads. So it is waited for, and closed, before any spec runs.
       welcomePage: 'welcome.html',
       keepWelcomePage: keepWelcome,
+      refuseHosts,
       args: browserArgs,
       headless: true,
       context: { baseURL: PLAYGROUND_ORIGIN, locale: 'en-US', viewport: { width: 1440, height: 900 } },
