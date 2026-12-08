@@ -218,6 +218,15 @@ test.describe('the access to a site', () => {
       },
       [SITE, OTHER],
     );
+  /** Whether the worker reads the address of the tab of `page`: only a host it holds shows it. */
+  const reads = (ext: { worker: Worker }, page: Page) =>
+    ext.worker.evaluate(async (url) => {
+      const { tabs } = (
+        globalThis as unknown as { chrome: { tabs: { query(f: object): Promise<{ url?: string }[]> } } }
+      ).chrome;
+
+      return (await tabs.query({})).some((tab) => tab.url === url);
+    }, page.url());
   /** The address of the active tab, as the worker reads it. */
   const activeTab = (ext: { worker: Worker }) =>
     ext.worker.evaluate(async () => {
@@ -232,20 +241,20 @@ test.describe('the access to a site', () => {
     ext,
     site,
   }) => {
-    const page = await site('/?badge=4');
+    const page = await site('/?withdrawn');
     const activated = (await background(ext.worker)).activated;
     // The control: the copy holds the site, so the worker reads its tab.
     expect(await held(ext)).toEqual({ [SITE]: true, [OTHER]: true });
-    await expect.poll(() => ext.badge({ on: page })).toBe('4');
+    expect(await reads(ext, page)).toBe(true);
 
     await ext.revoke([SITE]);
     expect(await held(ext)).toEqual({ [SITE]: false, [OTHER]: true });
     // Withdrawn for real: the worker no longer reads the address of the tab.
-    await expect(ext.badge({ on: page })).rejects.toThrow('the copy must hold the host of the site');
+    expect(await reads(ext, page)).toBe(false);
 
     await ext.grant([SITE]);
     expect(await held(ext)).toEqual({ [SITE]: true, [OTHER]: true });
-    await expect.poll(() => ext.badge({ on: page })).toBe('4');
+    expect(await reads(ext, page)).toBe(true);
     expect((await background(ext.worker)).access).toEqual([`removed ${SITE}`, `added ${SITE}`]);
     // The page of `chrome://extensions` opened behind the site, and is gone: no tab came to the front.
     expect((await background(ext.worker)).activated).toBe(activated);
