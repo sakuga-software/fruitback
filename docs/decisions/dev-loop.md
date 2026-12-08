@@ -354,8 +354,9 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
 
 - **The tool lives in `tools/ext-e2e`**, in this repository, and its API names nothing of Fruitback:
   a site, a person and a worker come from the spec. It can leave the repository later. Its fixture
-  `ext` (FRU-762) loads a copy into a new profile and hands over the popup, the options page, the
-  storage and the badge; `e2e/extension.ts` loads through it, and its `extension` is an `Ext`.
+  `ext` (FRU-762) loads a copy into a new profile and hands over the popup, the side panel
+  (FRU-763), the options page, the storage and the badge; `e2e/extension.ts` loads through it, and
+  its `extension` is an `Ext`.
   `tools/ext-e2e/README.md` is its guide.
 - **New specs of the extension use the tool. The 66 specs that exist move to it when a ticket
   touches them.** Nobody rewrites them in one go.
@@ -541,6 +542,43 @@ The tickets of steps 2 to 8, in Linear: FRU-762 (the package: loading, isolation
 storage, badge), FRU-763 (the side panel as a `Page`), FRU-764 (host access during a spec, and the
 refusal path), FRU-765 (the service worker and the alarms), FRU-766 (Firefox, once Playwright ships
 158 or later), FRU-767 (the Safari checklist and the Xcode smoke test) and FRU-768 (the guide).
+
+### Step 3: the side panel as a `Page` (FRU-763)
+
+`ext.sidePanel({ on })` hands over the real side panel as a `Page` of a second connection, as the
+real popup is. `inPanel()` and `inTarget()` of `e2e/side-panel.ts`, which sent JavaScript in strings
+through `Target.sendMessageToTarget`, are gone: the helpers take the panel's `Page`, read it with
+`evaluate` and click it with locators. `axe` runs on it through `AxeBuilder`, in its legacy mode:
+the other mode opens a blank tab for its last step, and the panel follows the active tab.
+
+- **With no `open`, the tool opens nothing.** It waits for the panel that the spec opened through
+  the extension (« Open sidebar » of the popup), so a button that opens no panel fails the spec.
+- **`open: true` opens it by the click on the icon**: `sidePanel.setPanelBehavior({
+  openPanelOnActionClick: true })`, `Extensions.triggerAction` on the tab of `on`, then the behavior
+  read before is put back. The two specs of a site that its members read (FRU-729, FRU-735) opened
+  `sidepanel.html` in a tab; they use the real panel now.
+- **`popup({ on, via: 'opened' })` takes the popup that the extension opened itself**
+  (`action.openPopup`, FRU-532), and clicks nothing.
+- **A surface is a page target that Playwright's context does not list.** Measured on Chromium 156:
+  the side panel is a target of type `page`, like a tab that shows the same address. Playwright's
+  persistent context lists every tab and neither the panel nor the popup, so the tool excludes the
+  target ids of the context's pages. Two surfaces at the same address (two windows) are refused.
+- **The panel reads no `activeTab`**, measured in step 1: the click that opens it grants it to the
+  popup only.
+
+Each test of the package was run against a mutant, and each mutant failed it:
+
+| Mutant of the tool                                     | Failed on                                                  |
+| ------------------------------------------------------ | ---------------------------------------------------------- |
+| the side panel opened in a tab                         | `runtime.getContexts`: no `SIDE_PANEL`                     |
+| the behavior of the icon not put back                  | `getPanelBehavior`: `openPanelOnActionClick` stays true    |
+| the popup of `action.openPopup` taken in a tab         | `tabs.getCurrent` in the page: a tab                       |
+| a tab at the address of the panel counted as a surface | the tab is taken for the panel: no `SIDE_PANEL` was opened |
+
+The move costs no time. The two files of the side panel, 15 tests, on one worker of this machine,
+twice each: 158.4 and 161.0 s before, 157.8 and 158.0 s after. On CI, `side-panel.spec.ts` took
+126.7 to 150.1 s and `side-panel-search.spec.ts` 57.1 to 65.8 s over five runs before the move
+(`main` and the pull request of step 2).
 
 ## The public demonstration (FRU-79)
 

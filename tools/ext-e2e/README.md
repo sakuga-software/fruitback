@@ -37,13 +37,14 @@ new copy of the extension (in the output folder of the test).
 
 `baseURL`, `locale`, `viewport` and `headless` come from the `use` of the Playwright configuration.
 
-| `ext.…`                                                       | What                                                                                                                                                                                                                                                        |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `context`, `worker`, `id`, `directory`, `manifest`, `profile` | the persistent context, the service worker, the id, the folder of the copy, its manifest and the folder of the profile                                                                                                                                      |
-| `popup({ on, via? })`                                         | `{ page, kind }`. `kind: 'action'`: the real popup, opened by `Extensions.triggerAction` on the tab of `on`, with `activeTab`. A Chromium without that call, or `via: 'tab'`, gives `kind: 'tab'`: the popup page in a tab behind `on`, with no `activeTab` |
-| `options()`                                                   | the options page of the manifest, as a `Page`                                                                                                                                                                                                               |
-| `storage.local`, `storage.session`                            | `get(keys?)`, `set(values)`, `clear()`, through `Extensions.*StorageItems` on a target of the extension                                                                                                                                                     |
-| `badge({ on })`                                               | the text of the badge on the tab of `on`; the copy must hold the host of that tab                                                                                                                                                                           |
+| `ext.…`                                                       | What                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`, `worker`, `id`, `directory`, `manifest`, `profile` | the persistent context, the service worker, the id, the folder of the copy, its manifest and the folder of the profile                                                                                                                                                                                                                                                      |
+| `popup({ on, via? })`                                         | `{ page, kind }`. `kind: 'action'`: the real popup, opened by `Extensions.triggerAction` on the tab of `on`, with `activeTab`. A Chromium without that call, or `via: 'tab'`, gives `kind: 'tab'`: the popup page in a tab behind `on`, with no `activeTab`. `via: 'opened'` takes the real popup that the extension opened itself (`action.openPopup`), and clicks nothing |
+| `sidePanel({ on, open? })`                                    | the real side panel of the window of `on`, as a `Page`. With no `open`, the panel the spec opened through the extension, waited for: the tool opens nothing. `open: true` opens it by the click on the icon (`setPanelBehavior`, `triggerAction`, then the behavior of before put back)                                                                                     |
+| `options()`                                                   | the options page of the manifest, as a `Page`                                                                                                                                                                                                                                                                                                                               |
+| `storage.local`, `storage.session`                            | `get(keys?)`, `set(values)`, `clear()`, through `Extensions.*StorageItems` on a target of the extension                                                                                                                                                                                                                                                                     |
+| `badge({ on })`                                               | the text of the badge on the tab of `on`; the copy must hold the host of that tab                                                                                                                                                                                                                                                                                           |
 
 Without the runner, `launch(options)` answers the same `Ext`, and `ext.close()` closes it. Its
 options: `from` and `to` (the build and the folder of its copy), `hosts`, `permissions`,
@@ -55,9 +56,13 @@ the system by default). A launch that fails removes its profile.
 
 ### What to know
 
-- **The real popup is a `Page` of a second connection** (`connectOverCDP` on the port of the same
-  browser). It is not in `ext.context.pages()`, and the routes of `ext.context` do not apply to it.
-  The connection closes with the popup.
+- **The real popup and the side panel are `Page`s of a second connection** (`connectOverCDP` on the
+  port of the same browser). They are not in `ext.context.pages()`, and the routes of `ext.context`
+  do not apply to their own requests. The connection closes with its page.
+- **A surface is the page target at its address that `ext.context` does not list**: a tab that shows
+  `sidepanel.html` is not taken for the panel. Two windows with a panel each are refused.
+- **`AxeBuilder` on the panel needs `setLegacyMode()`**: its other mode opens a blank tab, and the
+  panel follows the active tab.
 - **The grant of the click stays with its tab** until the tab navigates: after a real popup, a popup
   in a tab on the same tab still reads its address (measured).
 - **The badge is read by the address of the tab.** The tool does not fall back on the active tab:

@@ -100,12 +100,52 @@ function popupPath(manifest: Manifest): string {
 
 export async function openPopup(loaded: Loaded, site: Page, via: Popup['kind']): Promise<Popup> {
   const path = popupPath(loaded.manifest);
+  if (via === 'opened') {
+    const url = `chrome-extension://${loaded.id}/${path}`;
+    const target = await browserSession(loaded.context, (cdp) =>
+      until(() => surfaceTarget(loaded, cdp, url), `the popup ${url} that the extension opened`),
+    );
+
+    return { page: await pageOf(loaded, target), kind: 'opened' };
+  }
   if (via === 'action') {
     const page = await popupByAction(loaded, site);
     if (page !== undefined) return { page, kind: 'action' };
   }
 
   return { page: await popupInTab(loaded, site, path), kind: 'tab' };
+}
+
+/**
+ * The page at `url` that is open as a surface of the browser, not as a tab: the real popup or the
+ * side panel. Playwright's context lists every tab and neither surface (measured, FRU-740), so a
+ * page target of that address that the context does not list is the surface. Answers `undefined`
+ * while there is none, and throws when there are two.
+ */
+async function surfaceTarget(
+  loaded: Pick<Loaded, 'context'>,
+  cdp: CDPSession,
+  url: string,
+): Promise<Target | undefined> {
+  const shown = (await targets(cdp, 'page')).filter((each) => each.url === url);
+  if (shown.length === 0) return undefined;
+  const tabs = new Set<string>();
+  for (const page of loaded.context.pages().filter((each) => each.url() === url)) {
+    tabs.add(await targetIdOf(page));
+  }
+  const surfaces = shown.filter((each) => !tabs.has(each.targetId));
+  if (surfaces.length > 1) throw new Error(`${surfaces.length} surfaces show ${url}: one window at a time`);
+
+  return surfaces[0];
+}
+
+async function targetIdOf(page: Page): Promise<string> {
+  const session = await page.context().newCDPSession(page);
+  try {
+    return (await session.send('Target.getTargetInfo')).targetInfo.targetId;
+  } finally {
+    await session.detach().catch(() => undefined);
+  }
 }
 
 /**
@@ -154,16 +194,20 @@ async function popupByAction(loaded: Loaded, site: Page): Promise<Page | undefin
   });
   if (target === undefined) return undefined;
 
+  return pageOf(loaded, target);
+}
+
+/**
+ * `target` as a `Page` of a second connection: Playwright's own context does not list the popup and
+ * the side panel. That connection lists only the targets that exist when it connects, so it connects
+ * once the target is there. It serves this page only, and closes with it.
+ */
+async function pageOf(loaded: Pick<Loaded, 'profile' | 'connections'>, target: Target): Promise<Page> {
   const port = debuggingPort(loaded.profile);
   const connection = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   loaded.connections.push(connection);
   for (const page of connection.contexts().flatMap((context) => context.pages())) {
-    if (page.url() !== target.url) continue;
-    const session = await page.context().newCDPSession(page);
-    const { targetInfo } = await session.send('Target.getTargetInfo');
-    await session.detach().catch(() => undefined);
-    if (targetInfo.targetId !== target.targetId) continue;
-    // The connection serves this popup only: it goes with it.
+    if (page.url() !== target.url || (await targetIdOf(page)) !== target.targetId) continue;
     page.once('close', () => void connection.close().catch(() => undefined));
     await page.waitForLoadState('domcontentloaded');
 
@@ -171,6 +215,48 @@ async function popupByAction(loaded: Loaded, site: Page): Promise<Page | undefin
   }
   await connection.close();
   throw new Error(`the second connection lists no page of ${target.url}`);
+}
+
+/** The path of the side panel in the manifest, with no leading slash. */
+function panelPath(manifest: Manifest): string {
+  const panel = manifest.side_panel?.default_path;
+  if (panel === undefined) throw new Error('the manifest declares no side_panel.default_path');
+
+  return panel.replace(/^\//, '');
+}
+
+/**
+ * The real side panel, as a `Page` of a second connection.
+ *
+ * With no `open`, it is the panel that the spec opened through the extension (a button of its popup,
+ * `sidePanel.open`): the tool waits for it, and opens nothing, so a spec whose button opens no panel
+ * fails. With `open: true`, the tool opens it on the tab of `site` by the click on the icon: it sets
+ * `sidePanel.setPanelBehavior({ openPanelOnActionClick: true })`, sends `Extensions.triggerAction`,
+ * then puts back the behavior it read before. A panel that is open already is taken as it is.
+ */
+export async function openSidePanel(loaded: Loaded, site: Page, open: boolean): Promise<Page> {
+  const url = `chrome-extension://${loaded.id}/${panelPath(loaded.manifest)}`;
+  const target = await browserSession(loaded.context, async (cdp) => {
+    const already = await surfaceTarget(loaded, cdp, url);
+    if (already !== undefined || !open) {
+      return already ?? until(() => surfaceTarget(loaded, cdp, url), `the side panel ${url}`);
+    }
+    await site.bringToFront();
+    const before = await loaded.worker.evaluate(() => chrome.sidePanel.getPanelBehavior());
+    await loaded.worker.evaluate(() => chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }));
+    try {
+      await cdp.send('Extensions.triggerAction', { id: loaded.id, targetId: await tabOf(cdp, site) });
+    } finally {
+      await loaded.worker.evaluate(
+        (wanted) => chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: wanted }),
+        before.openPanelOnActionClick ?? false,
+      );
+    }
+
+    return until(() => surfaceTarget(loaded, cdp, url), `the side panel ${url} that the click on the icon opens`);
+  });
+
+  return pageOf(loaded, target);
 }
 
 /**

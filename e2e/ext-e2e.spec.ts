@@ -6,8 +6,8 @@ import { serveSite, writeProbe } from '../tools/ext-e2e/spikes/probe.ts';
 import { test as base, expect, launch } from '../tools/ext-e2e/src/index.ts';
 
 /**
- * The tests of the e2e tool of the extensions (FRU-762), one per surface: the popup, the options
- * page, the storage and the badge. Each one fails when the tool hands over something else than the
+ * The tests of the e2e tool of the extensions (FRU-762, FRU-763), one per surface: the popup, the
+ * side panel, the options page, the storage and the badge. Each one fails when the tool hands over something else than the
  * real surface.
  *
  * They drive the probe of the spikes (`tools/ext-e2e/spikes/probe.ts`), a small extension that
@@ -80,6 +80,68 @@ test('the popup is the real one, with activeTab, and the tab is the fallback the
     .poll(() => inTab.page.evaluate(() => (globalThis as unknown as { probe(): Promise<Seen> }).probe()))
     .toEqual({ page: '/popup.html', activeTabUrl: null, asked: null });
   await expect.poll(async () => (await background(ext.worker)).opened).toEqual(['/popup.html', '/popup.html']);
+});
+
+/** The `chrome.*` calls of these tests, from the service worker or a page of the probe. */
+type Chrome = {
+  runtime: { getContexts(filter: { contextTypes: string[] }): Promise<{ documentUrl?: string }[]> };
+  tabs: { getCurrent(): Promise<object | undefined> };
+  sidePanel: { getPanelBehavior(): Promise<{ openPanelOnActionClick?: boolean }> };
+  action: { openPopup(): Promise<void> };
+};
+/** The pages that the browser counts as `type` (`SIDE_PANEL`, `POPUP`, `TAB`). */
+const contexts = (worker: { evaluate<T, A>(run: (arg: A) => Promise<T>, arg: A): Promise<T> }, type: string) =>
+  worker.evaluate(
+    async (contextType) =>
+      (
+        await (globalThis as unknown as { chrome: Chrome }).chrome.runtime.getContexts({ contextTypes: [contextType] })
+      ).map((each) => each.documentUrl),
+    type,
+  );
+
+/** `no tab` in the side panel and in the popup; a page in a tab gets its `Tab` from `getCurrent`. */
+const tabOfThePage = (page: Page) =>
+  page.evaluate(async () =>
+    (await (globalThis as unknown as { chrome: Chrome }).chrome.tabs.getCurrent()) === undefined ? 'no tab' : 'a tab',
+  );
+
+test('the side panel is the real one, as a Page, and the popup it opens too', async ({ ext, site }) => {
+  const page = await site();
+  // The control: the same pages in tabs, which the tool must not take for the surfaces.
+  const inTabs = [`chrome-extension://${ext.id}/panel.html`, `chrome-extension://${ext.id}/popup.html`];
+  for (const url of inTabs) await (await ext.context.newPage()).goto(url);
+  await page.bringToFront();
+
+  const panel = await ext.sidePanel({ on: page, open: true });
+  expect(panel.url()).toBe(`chrome-extension://${ext.id}/panel.html`);
+  // The browser counts it as the side panel, and as no tab.
+  expect(await contexts(ext.worker, 'SIDE_PANEL')).toEqual([panel.url()]);
+  expect((await contexts(ext.worker, 'TAB')).toSorted()).toEqual(inTabs.toSorted());
+  expect(await tabOfThePage(panel)).toBe('no tab');
+  expect(ext.context.pages()).not.toContain(panel);
+  // A `Page` to drive: a locator, and the script of the panel.
+  await expect(panel.getByRole('heading', { name: 'Probe panel' })).toBeVisible();
+  expect(await panel.evaluate(() => (globalThis as unknown as { probe(): Promise<Seen> }).probe())).toMatchObject({
+    page: '/panel.html',
+  });
+  // The click on the icon opens the popup again: the tool put back the behavior it read.
+  expect(
+    await ext.worker.evaluate(() => (globalThis as unknown as { chrome: Chrome }).chrome.sidePanel.getPanelBehavior()),
+  ).toEqual({ openPanelOnActionClick: false });
+
+  // Asked again, with no `open`: the same panel, as the spec left it.
+  await panel.evaluate(() => Object.assign(globalThis, { left: 'by the spec' }));
+  const again = await ext.sidePanel({ on: page });
+  expect(await again.evaluate(() => (globalThis as unknown as { left?: string }).left)).toBe('by the spec');
+
+  // The popup that the extension opens itself (`action.openPopup`), taken as it is.
+  await panel.evaluate(() => (globalThis as unknown as { chrome: Chrome }).chrome.action.openPopup());
+  const opened = await ext.popup({ on: page, via: 'opened' });
+  expect(opened.kind).toBe('opened');
+  expect(opened.page.url()).toBe(`chrome-extension://${ext.id}/popup.html`);
+  expect(await contexts(ext.worker, 'POPUP')).toEqual([opened.page.url()]);
+  expect(await tabOfThePage(opened.page)).toBe('no tab');
+  await expect(opened.page.getByRole('heading', { name: 'Probe popup' })).toBeVisible();
 });
 
 test('the options page is the one of the manifest, a page of the extension', async ({ ext }) => {
