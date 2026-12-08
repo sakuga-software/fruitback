@@ -62,15 +62,25 @@ api.runtime.sendMessage({ opened: location.pathname }).catch(() => undefined);
 `;
 
 /**
- * The background: it counts the pages that opened, and answers its permissions and its storage.
+ * The background: it counts the pages that opened and the changes of its host access, and answers
+ * its permissions and its storage.
  * Its badge reads `all` on every tab, and `?badge=<text>` on a tab whose address it can read.
  */
 const BACKGROUND = `
 const api = globalThis.browser ?? globalThis.chrome;
 globalThis.opened = [];
+globalThis.access = [];
+globalThis.activated = 0;
 api.runtime.onMessage.addListener((message) => { if (message.opened) globalThis.opened.push(message.opened); });
+// The changes of host access, in the order the extension received them.
+api.permissions.onAdded.addListener((p) => globalThis.access.push('added ' + (p.origins ?? []).join(',')));
+api.permissions.onRemoved.addListener((p) => globalThis.access.push('removed ' + (p.origins ?? []).join(',')));
+// A tab brought to the front: an extension may change its badge then.
+api.tabs.onActivated.addListener(() => { globalThis.activated += 1; });
 globalThis.probe = async () => ({
   opened: globalThis.opened,
+  access: globalThis.access,
+  activated: globalThis.activated,
   permissions: await api.permissions.getAll(),
   storage: await api.storage.local.get(null),
   session: await api.storage.session.get(null),

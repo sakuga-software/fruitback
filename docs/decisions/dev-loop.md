@@ -371,9 +371,10 @@ world from `registerContentScripts`, so the `world` in the entrypoint does not r
   on a target of the extension** (its service worker, or one of its pages), never on the session of
   the browser.
 - **Host access changes during a spec through the API of `chrome://extensions`**
-  (`chrome.developerPrivate`), and only for a host that the copy of the manifest declares. Withhold
-  it for the refusal path, grant it again, and the extension receives `permissions.onRemoved` and
-  `onAdded`. Nothing answers the browser's prompt: grant first, then click.
+  (`chrome.developerPrivate`), and only for a host that the copy of the manifest declares:
+  `ext.grant()`, `ext.revoke()`, and the refusal mode `extRefuseHosts` (FRU-764). The extension
+  receives `permissions.onRemoved` and `onAdded`. Nothing answers the browser's prompt: grant first,
+  then click.
 - **Never `runtime.reload` an extension loaded with `--load-extension`.** It does not come back.
 - **Firefox is measured, not promised.** Safari stays outside the automation: a smoke test of its
   Xcode build and a checklist a person plays stand in for it (FRU-767,
@@ -579,6 +580,37 @@ The move costs no time. The two files of the side panel, 15 tests, on one worker
 twice each: 158.4 and 161.0 s before, 157.8 and 158.0 s after. On CI, `side-panel.spec.ts` took
 126.7 to 150.1 s and `side-panel-search.spec.ts` 57.1 to 65.8 s over five runs before the move
 (`main` and the pull request of step 2).
+
+### Step 4: host access during a spec, and the refusal (FRU-764)
+
+`ext.grant(hosts)` and `ext.revoke(hosts)` give and withhold a host as « Site access » of
+`chrome://extensions` does; `extRefuseHosts: true` (`refuseHosts` in `launch()` and in
+`e2e/extension.ts`) withholds every host of the copy at launch, as « On click » does. Each call
+waits until `permissions.contains` says the change happened.
+
+- **Only a host the copy declares, written as in `host_permissions`.** Measured on Chromium 156:
+  `addHostPermission` of a host the copy does not declare answers with no error and grants nothing;
+  `removeHostPermission` of one fires `permissions.onRemoved` all the same; a narrower pattern than
+  the declared one throws `Invalid host`. So the tool checks the host first, and its error names it.
+- **`removeHostPermission` works from the start**, with every host granted: the host goes, the
+  others stay. The spike had measured it only after `hostAccess: 'ON_CLICK'`.
+- **The page of `chrome://extensions` opens behind the active tab** (`tabs.create` with
+  `active: false`, from the service worker) and closes after the call: no `tabs.onActivated`
+  fires. A tab opened by `context.newPage()` would come to the front, and the popup and the side
+  panel act on the active tab.
+- **« Screen 4 » of `popup-layout.spec.ts` runs on the refusal mode.** It faked a removed access
+  with `127.0.0.1`, a host the copy did not declare; it now withholds `localhost:8788`, which the
+  copy declares, and a new test gives it back, then clicks « Allow access again »: the request
+  answers at once, with no prompt.
+
+Each test of the package was run against a mutant of `access.ts`, and each mutant failed it:
+
+| Mutant of the tool                                    | Failed on                                                 |
+| ----------------------------------------------------- | --------------------------------------------------------- |
+| any host accepted, declared or not                    | the undeclared host: no error that names it               |
+| the refusal mode withholds nothing                    | the refusal: the extension still holds the hosts          |
+| `revoke` that calls `addHostPermission`               | the withdrawal: the extension still holds the host        |
+| the page of `chrome://extensions` opened in the front | the withdrawal: `tabs.onActivated` fired during the grant |
 
 ## The public demonstration (FRU-79)
 

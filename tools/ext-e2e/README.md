@@ -33,6 +33,7 @@ new copy of the extension (in the output folder of the test).
 | `extAlongside`       | more unpacked extensions, loaded as they are                                               |
 | `extWelcomePage`     | the page the extension opens at its install (`welcome.html`): waited for, then closed      |
 | `extKeepWelcomePage` | that page stays open                                                                       |
+| `extRefuseHosts`     | the refusal: every host of the copy withheld at launch, as « Site access: On click » does  |
 | `extArgs`            | more flags for Chromium                                                                    |
 
 `baseURL`, `locale`, `viewport` and `headless` come from the `use` of the Playwright configuration.
@@ -44,11 +45,12 @@ new copy of the extension (in the output folder of the test).
 | `sidePanel({ on, open? })`                                    | the real side panel of the window of `on`, as a `Page`. With no `open`, the panel the spec opened through the extension, waited for: the tool opens nothing. `open: true` opens it by the click on the icon (`setPanelBehavior`, `triggerAction`, then the behavior of before put back)                                                                                     |
 | `options()`                                                   | the options page of the manifest, as a `Page`                                                                                                                                                                                                                                                                                                                               |
 | `storage.local`, `storage.session`                            | `get(keys?)`, `set(values)`, `clear()`, through `Extensions.*StorageItems` on a target of the extension                                                                                                                                                                                                                                                                     |
+| `grant(hosts)`, `revoke(hosts)`                               | gives or withholds hosts as « Site access » of `chrome://extensions` does, and waits until `permissions.contains` says so. Each host must be written as in the copy's `host_permissions`: any other throws, with its name                                                                                                                                                   |
 | `badge({ on })`                                               | the text of the badge on the tab of `on`; the copy must hold the host of that tab                                                                                                                                                                                                                                                                                           |
 
 Without the runner, `launch(options)` answers the same `Ext`, and `ext.close()` closes it. Its
 options: `from` and `to` (the build and the folder of its copy), `hosts`, `permissions`,
-`alongside`, `welcomePage`, `keepWelcomePage`, `args`, `headless`, `context` (the options of the
+`alongside`, `welcomePage`, `keepWelcomePage`, `refuseHosts`, `args`, `headless`, `context` (the options of the
 persistent context), and `profileParent`, the folder that holds the profile (the temporary folder of
 the system by default). A launch that fails removes its profile.
 `copyExtension`, `extensionIdOf` and `popupInTab` are exported for a harness of its own, such as
@@ -67,6 +69,9 @@ the system by default). A launch that fails removes its profile.
   in a tab on the same tab still reads its address (measured).
 - **The badge is read by the address of the tab.** The tool does not fall back on the active tab:
   bringing a tab to the front fires `tabs.onActivated`, and the extension may change its badge then.
+- **`grant`, `revoke` and the refusal open a tab of `chrome://extensions` behind the active tab**,
+  call `chrome.developerPrivate` there, and close it: no tab comes to the front. They never answer
+  the browser's prompt: give the access first, then click what asks for it.
 - **Every launch opens a DevTools port on `127.0.0.1`** (`--remote-debugging-port=0`), for the second
   connection.
 
