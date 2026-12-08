@@ -148,6 +148,42 @@ export type Ext = {
   close(): Promise<void>;
 };
 
+/** How long the service worker of the copy may take to be activated, once it is listed. */
+const STARTS_WITHIN = 10_000;
+
+/**
+ * Waits until the service worker is `activated`: its script ran, and its `install` and `activate`
+ * events are done.
+ *
+ * Playwright lists a worker when its target exists, before Chromium runs its script. Measured
+ * (FRU-778): the script started up to 119 ms after the worker was listed. Until the script runs,
+ * the extension has no listener, and the browser drops the events of the first steps of a spec, for
+ * example the `tabs.onUpdated` of its first page. The listeners the script adds later are only for
+ * the events after them.
+ */
+async function activated(worker: Worker, id: string): Promise<void> {
+  const state = await worker.evaluate(
+    (within) =>
+      new Promise<string>((resolve) => {
+        const own = (
+          globalThis as unknown as {
+            serviceWorker: { state: string; addEventListener(type: 'statechange', listener: () => void): void };
+          }
+        ).serviceWorker;
+        const settle = () => {
+          if (own.state === 'activated' || own.state === 'redundant') resolve(own.state);
+        };
+        own.addEventListener('statechange', settle);
+        settle();
+        setTimeout(() => resolve(own.state), within);
+      }),
+    STARTS_WITHIN,
+  );
+  if (state !== 'activated') {
+    throw new Error(`the service worker of ${id} is ${state} after ${STARTS_WITHIN} ms, not activated`);
+  }
+}
+
 /** Loads a copy of `options.from` into a new Chromium, with a new profile. */
 export async function launch(options: LaunchOptions): Promise<Ext> {
   const directory = copyExtension(options);
@@ -201,6 +237,7 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
         throw new Error(`no service worker of ${id} in 10 s; the workers: ${seen.join(', ') || 'none'}`);
       });
     const worker = workerOf() as Worker;
+    await activated(worker, id);
     if (options.welcomePage !== undefined) {
       const welcome = `${prefix}${options.welcomePage}`;
       await expect.poll(() => context.pages().some((page) => page.url() === welcome), { timeout: 10_000 }).toBe(true);

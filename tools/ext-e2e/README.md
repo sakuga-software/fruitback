@@ -69,6 +69,9 @@ the system by default). A launch that fails removes its profile.
   bringing a tab to the front fires `tabs.onActivated`, and the extension may change its badge then.
 - **Every launch opens a DevTools port on `127.0.0.1`** (`--remote-debugging-port=0`), for the second
   connection.
+- **`ext` comes once the service worker is `activated`**: its script ran, so the listeners it adds
+  at the top of its script hear the first steps of the spec. A listener added after an `await` may
+  still miss them.
 
 ## The tests
 

@@ -188,6 +188,27 @@ test.describe('the badge', () => {
     await unread.goto(origin.replace('localhost', '127.0.0.1'));
     await expect(ext.badge({ on: unread })).rejects.toThrow('the copy must hold the host of the site');
   });
+
+  test.describe('of an extension slow to start', () => {
+    // FRU-778: its script keeps the worker busy before it adds its listeners. A worker handed over
+    // before its script ran misses the events of the first page, and the badge stays `all`.
+    test.use({
+      extPath: async ({ probe }, use, testInfo) => {
+        const copy = testInfo.outputPath('slow-probe');
+        fs.cpSync(probe, copy, { recursive: true });
+        const script = path.join(copy, 'background.js');
+        const busy = 'const busyUntil = Date.now() + 500; while (Date.now() < busyUntil);\n';
+        fs.writeFileSync(script, busy + fs.readFileSync(script, 'utf8'));
+        await use(copy);
+      },
+    });
+
+    test('is set on the first page of the spec: the worker comes once its script ran', async ({ ext, site }) => {
+      const marked = await site('/?badge=7');
+
+      await expect.poll(() => ext.badge({ on: marked })).toBe('7');
+    });
+  });
 });
 
 test.describe('the launch', () => {
