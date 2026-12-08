@@ -1,0 +1,52 @@
+---
+layout: null
+permalink: /demo/
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- A shop that does not exist: it is not a page to find in a search engine. -->
+    <meta name="robots" content="noindex" />
+    <title>Acme roasters · a demo of Fruitback</title>
+    <link rel="icon" href="{{ '/assets/favicon.svg' | relative_url }}" type="image/svg+xml" />
+    <link rel="stylesheet" href="{{ '/assets/landing.css' | relative_url }}" />
+    <!--
+      The demo of the hero of the landing (FRU-645). The widget with notes kept in this browser
+      (`Fruitback.localNotes`, FRU-646): a visitor leaves a note and sees its pin, and nothing leaves the
+      browser. No `data-fruitback-endpoint` and no `data-fruitback-client` on the script, so it mounts
+      nothing by itself: the script after the shop mounts it. « Clear my notes » under the frame of the
+      hero empties the same key.
+    -->
+  </head>
+  <body class="demo-page">
+    <main class="browser-page">
+      <p class="demo-head"><b>Acme roasters</b><span>Blends Subscriptions</span></p>
+      <h1 class="demo-title">Our blends</h1>
+      <div class="demo-cards">
+        <div class="demo-card">
+          <b>Espresso</b><strong>9 €</strong><small>Dark, short, a little bitter.</small
+          ><button class="demo-add" type="button">Add</button>
+        </div>
+        <div class="demo-card">
+          <b>Latte</b><strong>19 €</strong><small>Round and milky.</small
+          ><button class="demo-add demo-faint" type="button">Add</button>
+        </div>
+        <div class="demo-card">
+          <b>Mocha</b><strong>29 €</strong><small>Chocolate notes, for the afternoon.</small
+          ><button class="demo-add" type="button">Add</button>
+        </div>
+      </div>
+    </main>
+    <script src="{{ site.demo.script }}"></script>
+    <script>
+      // A widget that did not load, or one of before FRU-646 with no `localNotes`: the shop stays a plain
+      // page, with no error (Kentō #149b64).
+      if (window.Fruitback?.localNotes) {
+        Fruitback.init({ notes: Fruitback.localNotes({ key: 'fruitback:landing-demo' }) });
+      }
+    </script>
+  </body>
+</html>
