@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type Browser, type BrowserContext, type Page, type Worker, chromium, expect } from '@playwright/test';
+import { grant, refuseAll, revoke } from './access.ts';
 import {
   type Popup,
   type StorageArea,
@@ -102,6 +103,11 @@ export type LaunchOptions = CopyOptions & {
   welcomePage?: string;
   /** The welcome page stays open, for a spec that reads it. */
   keepWelcomePage?: boolean;
+  /**
+   * The refusal: every host of `host_permissions` withheld at launch, as a person who sets « On
+   * click » in « Site access ». The hosts stay declared, so `grant()` gives one back.
+   */
+  refuseHosts?: boolean;
   /** More flags for Chromium. */
   args?: string[];
   headless?: boolean;
@@ -144,6 +150,14 @@ export type Ext = {
   storage: { local: StorageArea; session: StorageArea };
   /** The text of the badge on the tab of `on`. The copy must hold the host of that tab. */
   badge(options: { on: Page }): Promise<string>;
+  /**
+   * Gives the extension these hosts, as « Site access » of `chrome://extensions` does, and waits
+   * until `permissions.contains` says so. Each one must be a pattern of the copy's
+   * `host_permissions`, as written there: any other throws, with its name.
+   */
+  grant(hosts: string[]): Promise<void>;
+  /** Withholds these hosts, the same way, and waits until `permissions.contains` says so. */
+  revoke(hosts: string[]): Promise<void>;
   /** Closes the browser and removes the profile. The copy stays, for the report of the run. */
   close(): Promise<void>;
 };
@@ -209,6 +223,7 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
       }
     }
     const loadedExtension = { context, worker, id, profile, manifest, connections };
+    if (options.refuseHosts ?? false) await refuseAll(loadedExtension);
 
     return {
       context,
@@ -222,6 +237,8 @@ export async function launch(options: LaunchOptions): Promise<Ext> {
       options: () => openOptions(loadedExtension),
       storage: { local: storageArea(loadedExtension, 'local'), session: storageArea(loadedExtension, 'session') },
       badge: ({ on }) => badgeOf(loadedExtension, on),
+      grant: (hosts) => grant(loadedExtension, hosts),
+      revoke: (hosts) => revoke(loadedExtension, hosts),
       close,
     };
   } catch (error) {

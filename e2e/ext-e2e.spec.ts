@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Page, Worker } from '@playwright/test';
 import { serveSite, writeProbe } from '../tools/ext-e2e/spikes/probe.ts';
 import { test as base, expect, launch } from '../tools/ext-e2e/src/index.ts';
 
@@ -18,7 +18,15 @@ import { test as base, expect, launch } from '../tools/ext-e2e/src/index.ts';
 /** What `probe()` answers in a page of the probe. */
 type Seen = { page: string; activeTabUrl: string | null; asked: string | null };
 /** What `probe()` answers in its service worker. */
-type Background = { opened: string[]; storage: Record<string, unknown>; session: Record<string, unknown> };
+type Background = {
+  opened: string[];
+  /** The changes of host access the worker received: `added <origins>`, `removed <origins>`. */
+  access: string[];
+  /** How many times a tab came to the front. */
+  activated: number;
+  storage: Record<string, unknown>;
+  session: Record<string, unknown>;
+};
 
 const test = base.extend<{ site: (address?: string) => Promise<Page> }, { probe: string; origin: string }>({
   probe: [
@@ -187,6 +195,98 @@ test.describe('the badge', () => {
     const unread = await ext.context.newPage();
     await unread.goto(origin.replace('localhost', '127.0.0.1'));
     await expect(ext.badge({ on: unread })).rejects.toThrow('the copy must hold the host of the site');
+  });
+});
+
+test.describe('the access to a site', () => {
+  /** The site of the tests, on any port, and a second host the copy declares. */
+  const SITE = 'http://localhost/*';
+  const OTHER = 'http://127.0.0.1/*';
+  test.use({ extHosts: [SITE, OTHER] });
+
+  /** What the worker holds now, host by host, through the browser's own answer. */
+  const held = (ext: { worker: Worker }) =>
+    ext.worker.evaluate(
+      async (hosts) => {
+        const { contains } = (
+          globalThis as unknown as { chrome: { permissions: { contains(p: object): Promise<boolean> } } }
+        ).chrome.permissions;
+
+        return Object.fromEntries(
+          await Promise.all(hosts.map(async (host) => [host, await contains({ origins: [host] })])),
+        );
+      },
+      [SITE, OTHER],
+    );
+  /** Whether the worker reads the address of the tab of `page`: only a host it holds shows it. */
+  const reads = (ext: { worker: Worker }, page: Page) =>
+    ext.worker.evaluate(async (url) => {
+      const { tabs } = (
+        globalThis as unknown as { chrome: { tabs: { query(f: object): Promise<{ url?: string }[]> } } }
+      ).chrome;
+
+      return (await tabs.query({})).some((tab) => tab.url === url);
+    }, page.url());
+  /** The address of the active tab, as the worker reads it. */
+  const activeTab = (ext: { worker: Worker }) =>
+    ext.worker.evaluate(async () => {
+      const { tabs } = (
+        globalThis as unknown as { chrome: { tabs: { query(f: object): Promise<{ url?: string }[]> } } }
+      ).chrome;
+
+      return (await tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url;
+    });
+
+  test('withdrawn, then given back: the extension loses the site, receives each change, and gets it again', async ({
+    ext,
+    site,
+  }) => {
+    const page = await site('/?withdrawn');
+    const activated = (await background(ext.worker)).activated;
+    // The control: the copy holds the site, so the worker reads its tab.
+    expect(await held(ext)).toEqual({ [SITE]: true, [OTHER]: true });
+    expect(await reads(ext, page)).toBe(true);
+
+    await ext.revoke([SITE]);
+    expect(await held(ext)).toEqual({ [SITE]: false, [OTHER]: true });
+    // Withdrawn for real: the worker no longer reads the address of the tab.
+    expect(await reads(ext, page)).toBe(false);
+
+    await ext.grant([SITE]);
+    expect(await held(ext)).toEqual({ [SITE]: true, [OTHER]: true });
+    expect(await reads(ext, page)).toBe(true);
+    expect((await background(ext.worker)).access).toEqual([`removed ${SITE}`, `added ${SITE}`]);
+    // The page of `chrome://extensions` opened behind the site, and is gone: no tab came to the front.
+    expect((await background(ext.worker)).activated).toBe(activated);
+    expect(await activeTab(ext)).toBe(page.url());
+    expect(ext.context.pages().map((each) => each.url())).not.toContainEqual(expect.stringMatching(/^chrome:/));
+  });
+
+  test.describe('refused at launch', () => {
+    test.use({ extRefuseHosts: true });
+
+    test('every host is withheld, and a grant gives back the one it names', async ({ ext, site }) => {
+      const page = await site();
+      expect(await held(ext)).toEqual({ [SITE]: false, [OTHER]: false });
+      expect((await background(ext.worker)).access).toHaveLength(1);
+      expect((await background(ext.worker)).access[0]?.split(' ')[0]).toBe('removed');
+
+      await ext.grant([SITE]);
+      expect(await held(ext)).toEqual({ [SITE]: true, [OTHER]: false });
+      expect((await background(ext.worker)).access.at(-1)).toBe(`added ${SITE}`);
+      expect(await activeTab(ext)).toBe(page.url());
+    });
+  });
+
+  test('a host the copy does not declare is refused by name, and nothing changes', async ({ ext }) => {
+    await expect(ext.grant(['http://example.com/*'])).rejects.toThrow(
+      'grant http://example.com/*: the copy does not declare it in host_permissions',
+    );
+    await expect(ext.revoke([SITE, 'https://localhost/*'])).rejects.toThrow(
+      'revoke https://localhost/*: the copy does not declare it',
+    );
+    expect(await held(ext)).toEqual({ [SITE]: true, [OTHER]: true });
+    expect((await background(ext.worker)).access).toEqual([]);
   });
 });
 

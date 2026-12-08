@@ -37,6 +37,8 @@ export type ExtOptions = {
   extWelcomePage: string | undefined;
   /** The welcome page stays open. */
   extKeepWelcomePage: boolean;
+  /** The refusal: every host of the copy withheld at launch; `ext.grant()` gives one back. */
+  extRefuseHosts: boolean;
   /** More flags for Chromium. */
   extArgs: string[];
 };
@@ -48,6 +50,7 @@ export const test = base.extend<{ ext: Ext } & ExtOptions>({
   extAlongside: [[], { option: true }],
   extWelcomePage: [undefined, { option: true }],
   extKeepWelcomePage: [false, { option: true }],
+  extRefuseHosts: [false, { option: true }],
   extArgs: [[], { option: true }],
   ext: async (
     {
@@ -57,6 +60,7 @@ export const test = base.extend<{ ext: Ext } & ExtOptions>({
       extAlongside,
       extWelcomePage,
       extKeepWelcomePage,
+      extRefuseHosts,
       extArgs,
       baseURL,
       locale,
@@ -75,6 +79,7 @@ export const test = base.extend<{ ext: Ext } & ExtOptions>({
       alongside: extAlongside,
       welcomePage: extWelcomePage,
       keepWelcomePage: extKeepWelcomePage,
+      refuseHosts: extRefuseHosts,
       args: extArgs,
       headless,
       context: { baseURL, locale, viewport },
