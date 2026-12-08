@@ -24,7 +24,11 @@ const ADDON_ID = 'probe@ext-e2e.test';
 const UUID = '6f1e3c2a-5b4d-4e8f-9a1b-2c3d4e5f6a7b';
 fs.mkdirSync(out, { recursive: true });
 
-type Variant = { name: string; systemAccess: boolean; noPrompt: boolean };
+/**
+ * `systemAccess`: the flag `-remote-allow-system-access` (Firefox 157) or the variable
+ * `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` (Firefox 159 asks for it: the flag alone is refused there).
+ */
+type Variant = { name: string; systemAccess: 'none' | 'flag' | 'variable'; noPrompt: boolean };
 
 class Bidi {
   private next = 1;
@@ -88,9 +92,12 @@ async function start(variant: Variant, root: string): Promise<{ child: ChildProc
     profile,
     '--remote-debugging-port',
     String(BIDI_PORT),
-    ...(variant.systemAccess ? ['-remote-allow-system-access'] : []),
+    ...(variant.systemAccess === 'flag' ? ['-remote-allow-system-access'] : []),
   ];
-  const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(binary, args, {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, ...(variant.systemAccess === 'variable' ? { MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' } : {}) },
+  });
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Firefox printed no BiDi address in 30 s')), 30_000);
     child.stderr?.on('data', (chunk: Buffer) => {
@@ -151,9 +158,14 @@ try {
     facts: { binary: path.relative(os.homedir(), binary), platform: `${os.platform()} ${os.arch()}` },
   });
   for (const variant of [
-    { name: 'default', systemAccess: false, noPrompt: false },
-    { name: '-remote-allow-system-access', systemAccess: true, noPrompt: false },
-    { name: '-remote-allow-system-access, webextOptionalPermissionPrompts=false', systemAccess: true, noPrompt: true },
+    { name: 'default', systemAccess: 'none', noPrompt: false },
+    { name: '-remote-allow-system-access', systemAccess: 'flag', noPrompt: false },
+    { name: 'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1', systemAccess: 'variable', noPrompt: false },
+    {
+      name: 'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1, webextOptionalPermissionPrompts=false',
+      systemAccess: 'variable',
+      noPrompt: true,
+    },
   ] satisfies Variant[]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ext-e2e-firefox-'));
     let child: ChildProcess | undefined;
@@ -171,7 +183,18 @@ try {
           (answer) => ({ answer, ms: Math.round(performance.now() - t0) }),
           (error: Error) => ({ error: error.message }),
         );
-      // The tab Firefox opened at start. `browsingContext.create` gets no answer from this build.
+      // Firefox 157 and 159 give no answer to it in headless mode; with `background: true`, 159 does.
+      facts['browsingContext.create'] = await bidi.send('browsingContext.create', { type: 'tab' }).then(
+        () => 'created',
+        (error: Error) => error.message,
+      );
+      facts['browsingContext.create, background'] = await bidi
+        .send('browsingContext.create', { type: 'tab', background: true })
+        .then(
+          () => 'created',
+          (error: Error) => error.message,
+        );
+      // The tab Firefox opened at start.
       const tree = await bidi.send<{ contexts: { context: string; url: string }[] }>('browsingContext.getTree', {});
       facts.topLevelContexts = tree.contexts.map((each) => each.url);
       const context = (tree.contexts[0] as { context: string }).context;
@@ -186,6 +209,8 @@ try {
         (error: Error) => `error: ${error.message}`,
       );
       if (facts['evaluate in the popup'] === 'function') {
+        // The button asks for the host of `data-origin`: the site of this run.
+        await evaluate(bidi, context, `document.body.dataset.origin = ${JSON.stringify(HOST)}`);
         facts.withoutGesture = await evaluate<string>(bidi, context, `ask([${JSON.stringify(HOST)}])`).catch(
           (error: Error) => `error: ${error.message}`,
         );

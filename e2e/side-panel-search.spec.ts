@@ -1,21 +1,13 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect } from '@playwright/test';
 import { OPEN_SIDEBAR, openBareSite, openPopup, test } from './extension.ts';
 import { AUTHENTICATED_WORKER_ORIGIN } from './worker-sessions.ts';
-import {
-  paired,
-  inPanel,
-  plantOn,
-  panelRows,
-  axeSource,
-  searchRows,
-  search,
-  clickPanel,
-  clickShowOnPage,
-} from './side-panel.ts';
+import { paired, plantOn, panelRows, searchRows, search, clickShowOnPage } from './side-panel.ts';
 
 /**
  * The side panel, its search and its rows of the whole site (FRU-307, FRU-434). The first half of the
- * specs of the panel is in `side-panel.spec.ts`; `side-panel.ts` holds what both use.
+ * specs of the panel is in `side-panel.spec.ts`; `side-panel.ts` holds what both use. The panel is the
+ * real one, as a `Page` of the e2e tool of the extensions (FRU-763).
  */
 
 test('« Search and options »: the search, « Whole site » over three pages, the chips, a note of another page, the pins (FRU-307)', async ({
@@ -48,22 +40,20 @@ test('« Search and options »: the search, « Whole site » over three pages, t
 
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
-  await expect.poll(async () => (await panelRows(page).catch(() => ({ tabs: [], rows: [] }))).rows.length).toBe(2);
+  const panel = await extension.sidePanel({ on: page });
+  await expect.poll(async () => (await panelRows(panel)).rows.length).toBe(2);
 
   // The magnifier opens the options; the search filters the notes of the page.
-  expect(await clickPanel(page, 'button.panel-search')).toBe(true);
-  await expect
-    .poll(() =>
-      inPanel<string | null>(page, `document.querySelector('button.panel-search')?.getAttribute('aria-expanded')`),
-    )
-    .toBe('true');
-  await search(page, tag);
-  await expect.poll(async () => (await searchRows(page)).map((row) => row.note)).toEqual([`Search ${tag} espresso`]);
+  const magnifier = panel.locator('button.panel-search').first();
+  await magnifier.click();
+  await expect(magnifier).toHaveAttribute('aria-expanded', 'true');
+  await search(panel, tag);
+  await expect.poll(async () => (await searchRows(panel)).map((row) => row.note)).toEqual([`Search ${tag} espresso`]);
 
   // « Whole site »: the notes of the three pages, from the worker, the other pages hollow.
-  expect(await clickPanel(page, '.search-scope [role="tab"][data-tab="site"]')).toBe(true);
-  await expect.poll(async () => (await searchRows(page)).length, { timeout: 15_000 }).toBe(3);
-  const site = await searchRows(page);
+  await panel.locator('.search-scope [role="tab"][data-tab="site"]').first().click();
+  await expect.poll(async () => (await searchRows(panel)).length, { timeout: 15_000 }).toBe(3);
+  const site = await searchRows(panel);
   expect(site.map((row) => row.note).sort()).toEqual(
     [`Search ${tag} espresso`, `Search ${tag} latte`, `Search ${tag} mocha`].sort(),
   );
@@ -73,47 +63,47 @@ test('« Search and options »: the search, « Whole site » over three pages, t
       .map((row) => row.note)
       .sort(),
   ).toEqual([`Search ${tag} latte`, `Search ${tag} mocha`].sort());
-  expect(
-    await inPanel<string | null>(page, `document.querySelector('.search-scope [data-tab="site"]')?.textContent`),
-  ).toMatch(/ · 3$/);
+  expect(await panel.locator('.search-scope [data-tab="site"]').first().textContent()).toMatch(/ · 3$/);
 
   // A chip filters, and its count follows the search.
   const chips = () =>
-    inPanel<string[]>(
-      page,
-      `[...document.querySelectorAll('.search-chip')].map((chip) => chip.dataset.stage + ' ' + chip.querySelector('.search-chip-count').textContent)`,
-    );
+    panel
+      .locator('.search-chip')
+      .evaluateAll((all) =>
+        all.map(
+          (chip) =>
+            `${(chip as HTMLElement).dataset.stage} ${chip.querySelector('.search-chip-count')?.textContent ?? ''}`,
+        ),
+      );
   // The five stages, Closed too (FRU-606).
   expect(await chips()).toEqual(['all 3', 'new 3', 'todo 0', 'progress 0', 'done 0', 'closed 0']);
-  expect(await clickPanel(page, '.search-chip[data-stage="progress"]')).toBe(true);
-  await expect.poll(async () => (await searchRows(page)).length).toBe(0);
-  expect(await clickPanel(page, '.search-chip[data-stage="new"]')).toBe(true);
-  await expect.poll(async () => (await searchRows(page)).length).toBe(3);
-  await search(page, `${tag} mocha`);
+  await panel.locator('.search-chip[data-stage="progress"]').first().click();
+  await expect.poll(async () => (await searchRows(panel)).length).toBe(0);
+  await panel.locator('.search-chip[data-stage="new"]').first().click();
+  await expect.poll(async () => (await searchRows(panel)).length).toBe(3);
+  await search(panel, `${tag} mocha`);
   await expect
     .poll(chips, { timeout: 15_000 })
     .toEqual(['all 1', 'new 1', 'todo 0', 'progress 0', 'done 0', 'closed 0']);
 
-  // axe, in the panel, with the options open.
-  const violations = await inPanel<{ id: string; nodes: number }[]>(
-    page,
-    `(async () => {
-      ${axeSource()}
-      const result = await axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } });
-      return result.violations.map((violation) => ({ id: violation.id, nodes: violation.nodes.length }));
-    })()`,
-  );
-  expect(violations).toEqual([]);
+  // axe, in the panel, with the options open. The legacy mode runs axe in the page alone: the other
+  // mode opens a blank tab, which the panel would follow.
+  const axe = await new AxeBuilder({ page: panel })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
+    .setLegacyMode()
+    .analyze();
+  expect(axe.violations.map((violation) => ({ id: violation.id, nodes: violation.nodes.length }))).toEqual([]);
 
   // « Show pins on the page »: off hides the pins of the tab, on shows them again.
-  expect(await clickPanel(page, '.search-pins [role="switch"]')).toBe(true);
+  const pinsSwitch = panel.locator('.search-pins [role="switch"]').first();
+  await pinsSwitch.click();
   await expect(page.locator('[data-fruitback-pin]').first()).toBeHidden();
-  expect(await clickPanel(page, '.search-pins [role="switch"]')).toBe(true);
+  await pinsSwitch.click();
   await expect(page.locator('[data-fruitback-pin]').first()).toBeVisible();
 
   // A note of another page: its page opens in a new tab, and the widget there opens its thread.
   const opened = extension.context.waitForEvent('page');
-  expect(await clickPanel(page, '.site-row .panel-row-head', /mocha/)).toBe(true);
+  await panel.locator('.site-row .panel-row-head', { hasText: /mocha/ }).first().click();
   const tab = await opened;
   await expect(tab).toHaveURL(/side-panel-search-c/);
   await expect(tab.getByRole('dialog', { name: /^(Note|Feedback) / })).toContainText(`Search ${tag} mocha`, {
@@ -121,13 +111,9 @@ test('« Search and options »: the search, « Whole site » over three pages, t
   });
   // The panel follows the new tab, with the row of the note open.
   await expect
-    .poll(
-      async () =>
-        (await panelRows(tab).catch(() => ({ rows: [] }))).rows.filter((row) => row.open).map((row) => row.note),
-      {
-        timeout: 15_000,
-      },
-    )
+    .poll(async () => (await panelRows(panel)).rows.filter((row) => row.open).map((row) => row.note), {
+      timeout: 15_000,
+    })
     .toEqual([`Search ${tag} mocha`]);
   // The pins hidden from the panel come back when the panel closes (review of #419): the background
   // shows them again once the port of the panel goes, whatever closed it.
@@ -135,11 +121,13 @@ test('« Search and options »: the search, « Whole site » over three pages, t
   // page (FRU-308).
   await tab.keyboard.press('Escape');
   await expect(tab.getByRole('dialog', { name: /^(Note|Feedback) / })).toBeHidden();
-  expect(await clickPanel(tab, 'button.panel-search')).toBe(true);
-  await expect.poll(() => clickPanel(tab, '.search-pins [role="switch"]')).toBe(true);
+  await magnifier.click();
+  await pinsSwitch.click();
   await expect(tab.locator('[data-fruitback-pin]').first()).toBeHidden();
-  expect(await clickPanel(tab, 'button.panel-close')).toBe(true);
+  const closed = panel.waitForEvent('close');
+  await panel.locator('button.panel-close').first().click();
   await expect(tab.locator('[data-fruitback-pin]').first()).toBeVisible({ timeout: 10_000 });
+  await closed;
 });
 
 test('« Show on the page » of a row of the whole site: another page opens in a new tab on the note, the page of the tab scrolls to it (FRU-434)', async ({
@@ -163,15 +151,18 @@ test('« Show on the page » of a row of the whole site: another page opens in a
 
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
-  await expect.poll(async () => (await panelRows(page).catch(() => ({ rows: [] }))).rows.length).toBeGreaterThan(0);
-  expect(await clickPanel(page, 'button.panel-search')).toBe(true);
-  expect(await clickPanel(page, '.search-scope [role="tab"][data-tab="site"]')).toBe(true);
-  await search(page, tag);
-  await expect.poll(async () => (await searchRows(page)).length, { timeout: 15_000 }).toBe(2);
+  const panel = await extension.sidePanel({ on: page });
+  await expect.poll(async () => (await panelRows(panel)).rows.length).toBeGreaterThan(0);
+  const magnifier = panel.locator('button.panel-search').first();
+  const wholeSite = panel.locator('.search-scope [role="tab"][data-tab="site"]').first();
+  await magnifier.click();
+  await wholeSite.click();
+  await search(panel, tag);
+  await expect.poll(async () => (await searchRows(panel)).length, { timeout: 15_000 }).toBe(2);
 
   // The page of the tab: a button, and the thread of the note opens there, with no new tab.
   const pages = extension.context.pages().length;
-  const here = await clickShowOnPage(page, / here$/);
+  const here = await clickShowOnPage(panel, / here$/);
   expect(here).toEqual({ tag: 'BUTTON', href: null });
   await expect(page.getByRole('dialog', { name: /^(Note|Feedback) / })).toContainText(`Link ${tag} here`, {
     timeout: 10_000,
@@ -179,19 +170,15 @@ test('« Show on the page » of a row of the whole site: another page opens in a
   expect(extension.context.pages().length).toBe(pages);
   await page.keyboard.press('Escape');
   // The row of the page of the tab closes the options and opens its own row, as before (FRU-307).
-  await expect
-    .poll(() =>
-      inPanel<string | null>(page, `document.querySelector('button.panel-search')?.getAttribute('aria-expanded')`),
-    )
-    .toBe('false');
-  expect(await clickPanel(page, 'button.panel-search')).toBe(true);
-  expect(await clickPanel(page, '.search-scope [role="tab"][data-tab="site"]')).toBe(true);
-  await search(page, tag);
-  await expect.poll(async () => (await searchRows(page)).length, { timeout: 15_000 }).toBe(2);
+  await expect(magnifier).toHaveAttribute('aria-expanded', 'false');
+  await magnifier.click();
+  await wholeSite.click();
+  await search(panel, tag);
+  await expect.poll(async () => (await searchRows(panel)).length, { timeout: 15_000 }).toBe(2);
 
   // Another page: a link to it, on the note, in a new tab; the tab of the reader stays where it is.
   const opened = extension.context.waitForEvent('page');
-  const elsewhere = await clickShowOnPage(page, /elsewhere/);
+  const elsewhere = await clickShowOnPage(panel, /elsewhere/);
   expect(elsewhere?.tag).toBe('A');
   expect(elsewhere?.href).toMatch(/side-panel-link-b.*#fruitback-note=/);
   const tab = await opened;
@@ -214,68 +201,75 @@ test('a new search during « Show more » draws no page of the words of before (
   await expect(page.locator('[data-fruitback-host-launch]')).toBeVisible();
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
-  await expect
-    .poll(() => inPanel<boolean>(page, `document.querySelector('button.panel-search') !== null`).catch(() => false))
-    .toBe(true);
+  const panel = await extension.sidePanel({ on: page });
+  await expect(panel.locator('button.panel-search')).not.toHaveCount(0);
 
   // The answers of the worker, held by the panel's `fetch`: a first page with a next one, the next
   // page at once, and the read of the new words late, so that the moment between the two is seen.
-  await inPanel(
-    page,
-    `(() => {
-      const real = window.fetch.bind(window);
-      window.__asked = [];
-      const note = (note, excerpt) => ({
-        note,
-        excerpt,
-        page: { url: 'http://localhost:5177/?case=elsewhere', path: '/?case=elsewhere' },
-        stage: 'new',
-        author: { kind: 'anonymous' },
-        createdAt: new Date().toISOString(),
-      });
-      const answer = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-      window.fetch = async (input, init) => {
-        const url = new URL(typeof input === 'string' ? input : input.url);
-        if (!url.pathname.endsWith('/session/notes')) return real(input, init);
-        const q = url.searchParams.get('q') ?? '';
-        const cursor = url.searchParams.get('cursor');
-        window.__asked.push({ q, cursor });
-        if (cursor !== null) return answer({ notes: [note('more-1', 'A next page of the words of before')], total: 4 });
-        if (q === '') return answer({ notes: [note('old-1', 'Old one'), note('old-2', 'Old two'), note('old-3', 'Old three')], total: 4, next: 'c1' });
-        await new Promise((resolve) => setTimeout(resolve, 2500));
-        return answer({ notes: [note('new-1', 'The note of the new words')], total: 1 });
-      };
-    })()`,
-  );
-  expect(await clickPanel(page, 'button.panel-search')).toBe(true);
-  expect(await clickPanel(page, '.search-scope [role="tab"][data-tab="site"]')).toBe(true);
-  await expect.poll(async () => (await searchRows(page)).length).toBe(3);
-  expect(await inPanel<boolean>(page, `document.querySelector('.site-more button.panel-link') !== null`)).toBe(true);
+  await panel.evaluate(() => {
+    type Asked = { q: string; cursor: string | null };
+    const scope = window as unknown as { __asked: Asked[] };
+    const real = window.fetch.bind(window);
+    scope.__asked = [];
+    const note = (id: string, excerpt: string) => ({
+      note: id,
+      excerpt,
+      page: { url: 'http://localhost:5177/?case=elsewhere', path: '/?case=elsewhere' },
+      stage: 'new',
+      author: { kind: 'anonymous' },
+      createdAt: new Date().toISOString(),
+    });
+    const answer = (body: unknown) =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (!url.pathname.endsWith('/session/notes')) return real(input, init);
+      const q = url.searchParams.get('q') ?? '';
+      const cursor = url.searchParams.get('cursor');
+      scope.__asked.push({ q, cursor });
+      if (cursor !== null) return answer({ notes: [note('more-1', 'A next page of the words of before')], total: 4 });
+      if (q === '') {
+        return answer({
+          notes: [note('old-1', 'Old one'), note('old-2', 'Old two'), note('old-3', 'Old three')],
+          total: 4,
+          next: 'c1',
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2500));
 
-  // New words, and « Show more » in the same moment, before the read of the new words leaves.
-  const pressed = await inPanel<boolean>(
-    page,
-    `(() => {
-      const field = document.querySelector('.search-input');
-      field.value = 'mocha';
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      const more = document.querySelector('.site-more button.panel-link');
-      more?.click();
-      return more !== null;
-    })()`,
+      return answer({ notes: [note('new-1', 'The note of the new words')], total: 1 });
+    };
+  });
+  await panel.locator('button.panel-search').first().click();
+  await panel.locator('.search-scope [role="tab"][data-tab="site"]').first().click();
+  await expect.poll(async () => (await searchRows(panel)).length).toBe(3);
+  await expect(panel.locator('.site-more button.panel-link')).not.toHaveCount(0);
+
+  // New words, and « Show more » in the same moment, before the read of the new words leaves: in one
+  // task of the page, as two events in a row.
+  const pressed = await panel.evaluate(() => {
+    const field = document.querySelector<HTMLInputElement>('.search-input') as HTMLInputElement;
+    field.value = 'mocha';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    const more = document.querySelector<HTMLButtonElement>('.site-more button.panel-link');
+    more?.click();
+
+    return more !== null;
+  });
+  await panel.waitForTimeout(1200);
+  const asked = await panel.evaluate(
+    () => (window as unknown as { __asked: { q: string; cursor: string | null }[] }).__asked,
   );
-  await page.waitForTimeout(1200);
-  const asked = await inPanel<{ q: string; cursor: string | null }[]>(page, 'window.__asked');
   expect(
     asked.filter((each) => each.cursor !== null),
     'no next page asked with other words',
   ).toEqual([]);
   expect(pressed, '« Show more » is not offered for the list of the words of before').toBe(false);
-  expect((await searchRows(page)).map((row) => row.note)).not.toContain('A next page of the words of before');
+  expect((await searchRows(panel)).map((row) => row.note)).not.toContain('A next page of the words of before');
 
   // Then the list of the new words, alone.
   await expect
-    .poll(async () => (await searchRows(page)).map((row) => row.note), { timeout: 10_000 })
+    .poll(async () => (await searchRows(panel)).map((row) => row.note), { timeout: 10_000 })
     .toEqual(['The note of the new words']);
 });
 
@@ -328,22 +322,22 @@ test('with seven statuses, the filter keeps its five stages, and the search find
 
   const again = await openPopup(extension, page);
   await again.getByRole('button', { name: OPEN_SIDEBAR }).click();
-  await expect
-    .poll(async () => (await panelRows(page).catch(() => ({ tabs: [], rows: [] }))).rows.length)
-    .toBeGreaterThan(0);
-  expect(await clickPanel(page, 'button.panel-search')).toBe(true);
+  const panel = await extension.sidePanel({ on: page });
+  await expect.poll(async () => (await panelRows(panel)).rows.length).toBeGreaterThan(0);
+  await panel.locator('button.panel-search').first().click();
 
   const read = () =>
-    inPanel<{ chips: string[]; listbox: boolean; rows: string[]; stages: string[]; rings: string[] }>(
-      page,
-      `({
-        chips: [...document.querySelectorAll('button.search-chip')].map((chip) => chip.dataset.stage),
-        listbox: document.querySelector('[role="listbox"]') !== null,
-        rows: [...document.querySelectorAll('.panel-notes li[data-note] .panel-row-note')].map((row) => row.textContent),
-        stages: [...document.querySelectorAll('.panel-notes li[data-note] .panel-row-stage')].map((row) => row.textContent),
-        rings: [...document.querySelectorAll('.panel-notes li[data-note] .kit-stage-ring')].map((ring) => ring.dataset.stage),
-      })`,
-    );
+    panel.evaluate(() => ({
+      chips: [...document.querySelectorAll<HTMLElement>('button.search-chip')].map((chip) => chip.dataset.stage),
+      listbox: document.querySelector('[role="listbox"]') !== null,
+      rows: [...document.querySelectorAll('.panel-notes li[data-note] .panel-row-note')].map((row) => row.textContent),
+      stages: [...document.querySelectorAll('.panel-notes li[data-note] .panel-row-stage')].map(
+        (row) => row.textContent,
+      ),
+      rings: [...document.querySelectorAll<HTMLElement>('.panel-notes li[data-note] .kit-stage-ring')].map(
+        (ring) => ring.dataset.stage,
+      ),
+    }));
 
   // Seven statuses, and the same chips as with none: All and the five stages. No list of statuses.
   await expect.poll(async () => (await read()).rows.length).toBe(7);
@@ -357,10 +351,7 @@ test('with seven statuses, the filter keeps its five stages, and the search find
   expect(seven.rings).toEqual(['new', 'todo', 'todo', 'progress', 'progress', 'done', 'closed']);
 
   // The state of the tracker is found by the search.
-  await inPanel(
-    page,
-    `(() => { const field = document.querySelector('input.search-input'); field.value = 'in review'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`,
-  );
+  await panel.locator('input.search-input').first().fill('in review');
   await expect.poll(async () => (await read()).rows).toEqual(['Status In Review']);
   expect((await read()).chips).toHaveLength(6);
 });

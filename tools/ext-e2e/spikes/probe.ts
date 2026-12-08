@@ -62,27 +62,53 @@ api.runtime.sendMessage({ opened: location.pathname }).catch(() => undefined);
 `;
 
 /**
- * The background: it counts the pages that opened, and answers its permissions and its storage.
- * Its badge reads `all` on every tab, and `?badge=<text>` on a tab whose address it can read.
+ * The background: it counts the pages that opened, the changes of its host access and the alarms it
+ * fired, and answers its permissions and its storage. `instance` names each run of its script.
+ * Its badge reads `all` on every tab, and `mark(url, text)` sets the text of the tab of `url`.
  */
 const BACKGROUND = `
 const api = globalThis.browser ?? globalThis.chrome;
+// A name of this run of the script: a worker that wakes again runs it from the top, with another.
+globalThis.instance = Math.random().toString(36).slice(2);
 globalThis.opened = [];
+globalThis.access = [];
+globalThis.activated = 0;
 api.runtime.onMessage.addListener((message) => { if (message.opened) globalThis.opened.push(message.opened); });
+// The changes of host access, in the order the extension received them.
+api.permissions.onAdded.addListener((p) => globalThis.access.push('added ' + (p.origins ?? []).join(',')));
+api.permissions.onRemoved.addListener((p) => globalThis.access.push('removed ' + (p.origins ?? []).join(',')));
+// A tab brought to the front: an extension may change its badge then.
+api.tabs.onActivated.addListener(() => { globalThis.activated += 1; });
+// The alarms it fired, kept in the storage: the worker that fired one may be stopped since.
+api.alarms.onAlarm.addListener(async (alarm) => {
+  const { fired = [] } = await api.storage.session.get('fired');
+  await api.storage.session.set({ fired: [...fired, { name: alarm.name, by: globalThis.instance }] });
+});
 globalThis.probe = async () => ({
+  instance: globalThis.instance,
   opened: globalThis.opened,
+  access: globalThis.access,
+  activated: globalThis.activated,
   permissions: await api.permissions.getAll(),
   storage: await api.storage.local.get(null),
   session: await api.storage.session.get(null),
 });
-api.runtime.onInstalled.addListener(() => api.storage.local.set({ installedAt: 'install' }));
+api.runtime.onInstalled.addListener(() => {
+  api.storage.local.set({ installedAt: 'install' });
+  // One alarm each hour, and one alarm in a day, once: neither fires during a test by itself.
+  api.alarms.create('hourly', { periodInMinutes: 60 });
+  api.alarms.create('tomorrow', { delayInMinutes: 24 * 60 });
+});
 api.storage.session.set({ startedAt: 'start' });
 api.action.setBadgeText({ text: 'all' });
-// At each update of the tab, not only at « complete »: a navigation clears the text of its tab.
-api.tabs.onUpdated.addListener((tabId, _change, tab) => {
-  const text = tab.url === undefined ? null : new URL(tab.url).searchParams.get('badge');
-  if (text !== null) api.action.setBadgeText({ tabId, text });
-});
+// The text of the tab that shows \`url\`, set when a test asks, once the tab has loaded. Set from
+// \`tabs.onUpdated\`, it was lost now and then: a navigation clears the text of its tab, and on CI
+// that came after the last update twice (runs 48048889889 and 48055138392).
+globalThis.mark = async (url, text) => {
+  const tabs = (await api.tabs.query({})).filter((tab) => tab.url === url);
+  if (tabs.length !== 1) throw new Error(tabs.length + ' tabs show ' + url);
+  await api.action.setBadgeText({ tabId: tabs[0].id, text });
+};
 `;
 
 /** Writes the probe for `options.browser` into `directory`, and answers the directory. */
@@ -95,7 +121,7 @@ export function writeProbe(directory: string, options: ProbeOptions): string {
     version: '1.0.0',
     action: { default_popup: 'popup.html', default_title: 'ext-e2e probe' },
     options_ui: { page: options.optionsPage ?? 'options.html', open_in_tab: true },
-    permissions: ['activeTab', 'storage', ...(firefox ? [] : ['sidePanel'])],
+    permissions: ['activeTab', 'storage', 'alarms', ...(firefox ? [] : ['sidePanel'])],
     host_permissions: options.hosts ?? [],
     optional_host_permissions: options.optionalHosts ?? [],
     // Firefox runs an event page; it has no service worker in MV3.
