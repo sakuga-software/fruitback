@@ -1113,7 +1113,11 @@ test.describe('the states of the setup, against the mockup (FRU-239)', () => {
     await page.keyboard.press('Shift+Tab');
     const focused = page.getByRole('button', { name: 'Continue with GitHub' });
     await expect(focused).toBeFocused();
-    expect(await focused.evaluate((element) => getComputedStyle(element).outline)).toBe('rgb(221, 44, 39) solid 2px');
+    // Each part of the ring on its own: Chromium 159 writes the shorthand `2px solid rgb(…)`, 156 wrote
+    // `rgb(…) solid 2px` (FRU-766).
+    await expect(focused).toHaveCSS('outline-color', 'rgb(221, 44, 39)');
+    await expect(focused).toHaveCSS('outline-style', 'solid');
+    await expect(focused).toHaveCSS('outline-width', '2px');
   });
 
   test('a new site asks no question of access: the members see its notes and leave them (FRU-610)', async ({
