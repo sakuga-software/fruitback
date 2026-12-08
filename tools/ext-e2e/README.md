@@ -77,6 +77,9 @@ the system by default). A launch that fails removes its profile.
 - **The life of the worker goes through `ServiceWorker.stopWorker` and `startWorker`**, from a
   `manifest.json` page of the extension opened in the background and closed after the call. Its
   load alone wakes a stopped worker. Never `runtime.reload`: the copy does not come back.
+- **Read `ext.worker` at each use.** It follows the wakes; a `const { worker } = ext` keeps the
+  object of that moment. Playwright gave the same `Worker` after a wake on Chromium 156, but the
+  tool takes a new one if it ever comes.
 - **Every launch opens a DevTools port on `127.0.0.1`** (`--remote-debugging-port=0`), for the second
   connection.
 

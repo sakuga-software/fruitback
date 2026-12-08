@@ -123,7 +123,10 @@ export type LaunchOptions = CopyOptions & {
 
 export type Ext = {
   context: BrowserContext;
-  /** The service worker of the copy: after `wakeWorker()`, it answers from the new worker. */
+  /**
+   * The service worker of the copy: after `wakeWorker()`, it answers from the new worker. Read
+   * `ext.worker` at each use: a `worker` taken out of `ext` keeps the object of that moment.
+   */
   readonly worker: Worker;
   id: string;
   /** The folder of the copy, and its manifest. */
