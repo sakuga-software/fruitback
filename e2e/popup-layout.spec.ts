@@ -242,14 +242,15 @@ const PROBLEM_BOXES = {
 } as const;
 
 /**
- * 4 · A problem, with its fix (FRU-297), for real: a rule that is on, for an origin the browser does
- * not grant. The copy of the extension holds access to `localhost` only, so the worker read on
- * `127.0.0.1` is a site whose access is gone. « Allow access again » asks the browser, and automation
- * cannot answer that prompt: the spec turns the site off instead, which keeps the rule.
+ * 4 · A problem, with its fix (FRU-297), for real: a rule that is on, for an origin whose access the
+ * browser withholds. The copy declares the worker's host, and the refusal mode of the e2e tool
+ * (FRU-764) withholds every host at launch, as « Site access: On click » does: the worker read on
+ * `localhost` is a site whose access is gone. Nothing answers the browser's prompt, so « Allow access
+ * again » is tested after the access is given back first: the request then answers at once.
  */
 test.describe('screen 4 (FRU-297)', () => {
   // The click on the toolbar gives the popup the address of the tab (`activeTab`): `tabs` stands for it.
-  test.use({ extraPermissions: ['tabs'] });
+  test.use({ extraPermissions: ['tabs'], refuseHosts: true });
   for (const language of ['en', 'fr'] as const) {
     test(`screen 4: a site whose access was removed, at 380 px, in both schemes, in ${language}`, async ({
       extension,
@@ -259,7 +260,7 @@ test.describe('screen 4 (FRU-297)', () => {
           Object.defineProperty(navigator, 'language', { get: () => 'fr-FR' });
         });
       }
-      const origin = WORKER_ORIGIN.replace('localhost', '127.0.0.1');
+      const origin = WORKER_ORIGIN;
       await extension.worker.evaluate(
         async ({ pattern, endpoint }) => {
           await chrome.storage.local.set({
@@ -280,7 +281,7 @@ test.describe('screen 4 (FRU-297)', () => {
         language === 'en' ? "Fruitback can't open this page" : 'Fruitback ne peut pas ouvrir cette page',
       );
       await expect(popup.locator('.kit-site-state')).toHaveText(language === 'en' ? 'Paused' : 'En pause');
-      await expect(popup.locator('.kit-site-host')).toHaveText('127.0.0.1:8788');
+      await expect(popup.locator('.kit-site-host')).toHaveText('localhost:8788');
       await expectLaidOut(popup, 'a problem', 3);
       await expectNothingCut(popup, 'a problem', language);
       // Where the font is the mock-up's: the CI draws Linux's, a pixel or two off (see popup-sign-in).
@@ -314,6 +315,28 @@ test.describe('screen 4 (FRU-297)', () => {
       ).toBe(false);
     });
   }
+
+  test('screen 4: with the access given back, « Allow access again » turns the site on with no prompt (FRU-764)', async ({
+    extension,
+  }) => {
+    await extension.worker.evaluate(async (pattern) => {
+      await chrome.storage.local.set({
+        sites: { [pattern]: { endpoint: pattern, enabled: true, mode: 'private', clientId: 'playground' } },
+      });
+    }, WORKER_ORIGIN);
+    const site = await extension.context.newPage();
+    await site.goto(`${WORKER_ORIGIN}/health`);
+    const popup = await openPopup(extension, site);
+    const allow = popup.getByRole('button', { name: /^(Allow access again|Autoriser à nouveau)$/ });
+    // The control: the access is withheld, so the popup offers to ask for it.
+    await expect(allow).toBeVisible();
+
+    // A person gives the access in « Site access »; then the click asks, and the browser answers at once.
+    await extension.grant([`${WORKER_ORIGIN}/*`]);
+    await allow.click();
+    await expect(allow).toHaveCount(0);
+    await expect(popup.getByText(/^(On|Activé) · playground$/)).toBeVisible();
+  });
 });
 
 /** The accent of the extension in each scheme: the red of the console and of the widget (FRU-372). */
