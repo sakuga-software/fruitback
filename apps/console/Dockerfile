@@ -39,7 +39,7 @@ RUN node apps/console/csp.mjs apps/console/nginx.conf.template apps/console/buil
 
 # `alpine-slim`: nginx and nothing beside it. The full image carries the image filter, XSLT, GeoIP
 # and njs with their libraries, the console uses none, and the release gate scans every one of them.
-FROM nginx:1.29-alpine-slim AS runtime
+FROM nginx:1.31.10-alpine-slim AS runtime
 
 # The packages of the base as they are today: a fix that Alpine has shipped since the base was built
 # is a finding of the release gate, and a release that fails publishes nothing.
