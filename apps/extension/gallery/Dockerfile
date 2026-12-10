@@ -26,7 +26,7 @@ COPY apps/extension apps/extension
 # clone has none, and Vite stops on the missing file.
 RUN pnpm --filter @fruitback/extension exec wxt prepare && pnpm --filter @fruitback/extension gallery:build
 
-FROM nginx:1.29-alpine-slim AS runtime
+FROM nginx:1.31.10-alpine-slim AS runtime
 
 RUN apk upgrade --no-cache
 
