@@ -1,5 +1,13 @@
 # @fruitback/playground
 
+## 0.9.1
+
+### Patch Changes
+
+- Updated dependencies [12e90a0]
+  - @fruitback/shared@0.9.1
+  - @fruitback/widget@0.9.1
+
 ## 0.9.0
 
 ### Patch Changes
