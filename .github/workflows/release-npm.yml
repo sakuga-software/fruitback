@@ -45,7 +45,7 @@ jobs:
       # **Nothing is restored from a cache here**, as in `release-extension.yml`: what this job builds
       # goes to npm, and a cache is writable by any run of this repository.
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -107,7 +107,7 @@ jobs:
       # No checkout and no install: this job publishes the tarballs that `package` built, with the npm
       # of the Node of the runner. Trusted publishing needs npm 11.5.1 or later.
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           package-manager-cache: false
