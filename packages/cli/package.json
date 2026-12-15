@@ -1,6 +1,6 @@
 {
   "name": "@fruitback/cli",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "The Fruitback command line: read the notes of your sites, reply to them and change their status from a terminal.",
   "homepage": "https://github.com/sakuga-software/fruitback#readme",
   "bugs": "https://github.com/sakuga-software/fruitback/issues",

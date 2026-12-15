@@ -1,5 +1,18 @@
 # @fruitback/console
 
+## 0.10.0
+
+### Minor Changes
+
+- e469a36: An agent key can hold the right « Manage sites » (FRU-780), a box of « New key » and of the consent page of OAuth (the scope `sites`). With it, and only while the member who made the key is an owner or an admin, `/mcp` gives `list_sites`, `get_site`, `create_site` and `update_site`: the agent lists and reads the sites of the workspace, creates a site that its members see (over https, 10 an hour for its member, added to the key up to 20 sites), and changes the visibility, the first destination and the statuses of a site of the key, each checked as the console checks it. No tool deletes a site. A key made before has the right off. Each site created or changed is in the log of the key.
+
+### Patch Changes
+
+- 5ea6e2d: The Activity of a note shows each reply as a person reads it (FRU-775): the name of who wrote it, with what the worker knows of them (« member of Acme », « not verified »), then what they typed, without the `**`, the `>` and the links in Markdown that the worker and the trackers write. An edit, a withdrawal, a move and a verdict read in the words of the console. The text stays text: no markup is built from a reply.
+- 12e90a0: The worker of Fruitback Cloud no longer names a person in the funnel on an answer to the cookie banner older than 180 days (FRU-772): past them the console asks again, and the worker now counts the answer as none too, so a step carries a random id and no account or workspace id until the person answers again. An answer with no date names nobody either. `@fruitback/shared` exports the lifetime, `CONSENT_DAYS`, and `consentHolds(at, now)`, which the console and the worker both read.
+- Updated dependencies [12e90a0]
+  - @fruitback/shared@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes
