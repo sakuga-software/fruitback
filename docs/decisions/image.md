@@ -442,7 +442,7 @@ no `production` branch.
 ### The rules, in short
 
 1. **Everything moves together.** `.changeset/config.json` holds the extension, the worker, the
-   console, the playground and the five packages in one `fixed` group: one bump moves the ten
+   console, the playground and the six packages in one `fixed` group: one bump moves the eleven
    `package.json`, the root included by hand.
 2. **The extension asks for no changeset, so its features are in no changelog until the release
    adds them.** List them with `git log <last tag>..origin/main --oneline -- apps/extension`. If

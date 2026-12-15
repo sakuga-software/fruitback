@@ -23,8 +23,9 @@ Please do not open a public issue for a vulnerability once the repository is pub
 
 ## What is supported
 
-Since `0.3.0`, the five packages of `packages/*` (`fruitback`, `@fruitback/shared`, `@fruitback/widget`,
-`@fruitback/element`, `@fruitback/react`) are on npm, beside the worker image on GHCR. `release-npm.yml`
+Since `0.3.0`, the five packages of the widget in `packages/*` (`fruitback`, `@fruitback/shared`,
+`@fruitback/widget`, `@fruitback/element`, `@fruitback/react`) are on npm, and the command line
+`@fruitback/cli` from the release that adds it, beside the worker image on GHCR. `release-npm.yml`
 publishes them from a release published on GitHub (its tag `v*`), after `ci.yml` passed on that commit and a person approved the run. Each
 tarball carries a provenance attestation that names the commit and the run that built it: `npm audit
 signatures` checks it. A version on npm is never replaced: a fix is a new version. **Only the latest
@@ -305,7 +306,7 @@ the store. So:
 
 ### Who can publish the packages on npm
 
-`release-npm.yml` publishes the five packages of `packages/*`. A version on npm reaches every
+`release-npm.yml` publishes the six packages of `packages/*`. A version on npm reaches every
 site that installs the widget from it. **No npm token exists**: npm trusts the OIDC token of a run,
 and only for these conditions, which each package names as its trusted publisher:
 
@@ -3547,6 +3548,21 @@ session, the `Origin` of the console for a write, `404` for a workspace somebody
   only. A key is found by its digest, on a unique index. Somebody who reads the database does not
   get a key from it.
   test:`lets the owner and an admin make a key, shown once, and lists it with no key and no digest`.
+- The command line `@fruitback/cli` takes a key from the standard input, or typed with no
+  echo, and never as an argument, which the history of the shell and `ps` would show. It checks the
+  key with the worker before it keeps it, then keeps it in `~/.config/fruitback/config.json`, mode
+  0600, which it sets again on a file that was there with a wider mode. It prints no key. Anybody who
+  reads that file as its owner gets the key: revoke it in the console. The key of the file goes only
+  to the worker of the file: another address, from `--url` or `FRUITBACK_URL`, needs its own key in
+  `FRUITBACK_KEY`. A key goes over plain http only to this machine (`localhost`, `127.0.0.0/8`, `[::1]`).
+  test:`sends the key of the file to the worker of the file only`,
+  test:`sends a key over plain http to this machine only`.
+  test:`reads the key from the standard input, checks it, and keeps it in a file of mode 0600`,
+  test:`closes a file that was there before with a wider mode`, test:`takes no key as an argument`.
+- The command line prints the text of a note after it takes out the control characters and the
+  marks that change the direction of the text: a note cannot move the cursor of a terminal or hide
+  the lines before it. `--json` gives the answer as the worker wrote it, with its notice.
+  test:`loses the escape sequences and the marks of direction before a terminal prints it`.
 - A key reaches one workspace, and only the sites it names, 20 at most, each a site of that
   workspace (`400 unknown-site` otherwise). A site that goes leaves the keys that name it, and a key
   with no site left reaches nothing.

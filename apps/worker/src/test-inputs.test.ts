@@ -70,6 +70,8 @@ const DYNAMIC_READS: Record<string, string[]> = {
   "packages/widget/src/package.test.ts: join(root, '..', '..', 'README.md')": ['README.md'],
   // The workspace a package is packed from: the root LICENSE pnpm copies, and the front-door package.
   "packages/widget/src/package.test.ts: join(root, '..', '..')": ['LICENSE', 'packages/fruitback/'],
+  // The workspace, where `pnpm --filter ./packages/cli pack` runs: it packs this package only.
+  "packages/cli/src/package.test.ts: join(root, '..', '..')": ['packages/cli/'],
   "packages/widget/src/package.test.ts: join(root, '..', name, 'dist')": [],
   // The icons the manifest declares, rendered by `build-icons.ts` and committed (FRU-78).
   'apps/extension/src/icons.test.ts: ../public/${iconPath(size)}': ['apps/extension/public/icon/*.png'],

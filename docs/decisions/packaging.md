@@ -1,14 +1,14 @@
 # The published packages, and their licences
 
-Five packages, one front door, and the guard that packs all five before it believes any of them.
-How they reach npm from a tag. Plus the licence split and the two measurements that decided how it
+Five packages of the widget, one front door, and the guard that packs all five before it believes
+any of them. The command line, a sixth package apart. How they reach npm from a tag. Plus the licence split and the two measurements that decided how it
 is asserted.
 
 ## The published package
 
 ### The rules, in short
 
-- **Five packages, and only one of them is the front door.** `fruitback` re-exports the two scoped
+- **Five packages of the widget, and only one of them is the front door.** `fruitback` re-exports the two scoped
   ones and **defines nothing** — anything declared there rather than forwarded is a third place for
   the contract to drift. It is not bundled either, so there is one copy of the widget on disk.
 - **`init` reads the pins again when the tab is visible again** (FRU-87), if the last read is older
@@ -17,7 +17,7 @@ is asserted.
   closes the thread and somebody who comes back to a thread is reading it. The listener is on the
   page's own `document`, and `destroy` removes it.
 - **The `workspace` fields point at source; `publishConfig` swaps in `dist` when pnpm packs. All
-  five packages need `prepack`.** Miss either and the tarball ships `src` while `publishConfig`
+  six packages need `prepack`.** Miss either and the tarball ships `src` while `publishConfig`
   points at a `dist` that is not there — a failure that lands in a consumer's build and nowhere here.
 - **The guard that matters is `package.test.ts`'s test:`type-checks an import with no special tsconfig`.**
   It deletes every `dist`, packs all three, asserts each tarball contains one, installs them into a
@@ -90,13 +90,33 @@ is asserted.
   reaches a consumer through `packages/widget/THIRD-PARTY-NOTICES.md` or not at all. `packages/shared`
   is compiled by `tsc` rather than bundled, keeps `zod` as an ordinary dependency, and owes nothing.
 
+## The command line (FRU-779)
+
+### The rules, in short
+
+- **`@fruitback/cli` is a package apart, not a part of the front door.** `fruitback` defines nothing
+  and runs in a browser; a command line runs on Node and imports no package of the widget. Its `bin`
+  is `fruitback`: `npx @fruitback/cli`, or `fruitback` after `npm i -g @fruitback/cli`.
+- **No dependency.** `fetch` and `node:util` (`parseArgs`) of Node 22 do everything. `build.ts`
+  bundles `src/bin.ts` into one file, `dist/fruitback.js`, and checks that its first line runs it
+  with `node`.
+- **`bin` names the sources in the workspace and `dist` in the tarball** (`publishConfig.bin`), as
+  `main` does in the packages of the widget. Its guard is `packages/cli/src/package.test.ts`: it packs
+  the package, installs the tarball with npm, and runs the command by its name. The guard of the
+  widget does not pack the CLI: it type-checks imports, and the CLI exports none.
+- **It calls `/mcp` and nothing else**, with an agent key, as an agent does. A command is one tool
+  of the server, so the CLI adds no route and no right. `apps/worker/src/cli-contract.test.ts` runs
+  its commands against `handleRequest`.
+- **`release-npm.yml` publishes it last**, after `fruitback`: it depends on no package, and a
+  refusal of npm for it stops no package of the widget.
+
 ## Publishing to npm (FRU-28)
 
 ### The rules, in short
 
-- **A release published on GitHub, with a tag `v*`, publishes the five packages**, from
+- **A release published on GitHub, with a tag `v*`, publishes the six packages**, from
   `release-npm.yml`. The trigger has no filter of the tag: each job that publishes checks
-  `refs/tags/v`. The job `ci` calls `ci.yml` on the tagged commit, `package` packs the five with pnpm, and `publish` sends the tarballs to npm in the
+  `refs/tags/v`. The job `ci` calls `ci.yml` on the tagged commit, `package` packs the six with pnpm, and `publish` sends the tarballs to npm in the
   order of their dependencies, in the environment `npm`, after a person approves. The same tag starts
   the release of the extension and of the image: one version for everything.
 - **pnpm packs, npm publishes.** `pnpm pack` writes the version of each `workspace:*` dependency into
@@ -115,7 +135,7 @@ is asserted.
   (`tools/ci/changeset.ts`) fails a pull request that changes a file of `packages/*`, other than a
   test, and adds no file to `.changeset/`. `pnpm changeset --empty` is the answer for a change that a
   consumer cannot see.
-- **One version for the five packages and the four apps** (`fixed` in `.changeset/config.json`,
+- **One version for the six packages and the four apps** (`fixed` in `.changeset/config.json`,
   private packages versioned and never tagged). The tag of a release is the version of the extension,
   and the stores and npm compare it with their manifests. **`version.yml` writes the pull request and
   the release** (FRU-728):
@@ -160,7 +180,8 @@ The trusted publisher must publish within 2 days, or npm forgets it: publish the
   release `v0.3.0` on GitHub lists its pull requests; the first changelog is the one of the next
   version.
 - **A run that stops in the middle leaves some packages on npm.** The order puts `fruitback`, the
-  front door, last, so a consumer never installs it before what it depends on. Run the workflow
+  front door, after the packages it depends on, so a consumer never installs it before them. Only
+  `@fruitback/cli`, which depends on none, comes after it. Run the workflow
   again: it skips what npm has.
 
 ## Licences

@@ -32,7 +32,7 @@ layout: landing
 ## The code
 
 The source is on [GitHub](https://github.com/sakuga-software/fruitback), under the MIT licence for
-the five published packages and AGPL-3.0-only for the worker, the console and the browser extension. The
+the six published packages and AGPL-3.0-only for the worker, the console and the browser extension. The
 [decisions](https://github.com/sakuga-software/fruitback/tree/main/docs/decisions) folder holds the
 per-ticket histories: the measurements, the first versions that failed, and the reviews that caught
 them.

@@ -9,6 +9,7 @@
       "@fruitback/widget",
       "@fruitback/element",
       "@fruitback/react",
+      "@fruitback/cli",
       "@fruitback/extension",
       "@fruitback/worker",
       "@fruitback/console",
