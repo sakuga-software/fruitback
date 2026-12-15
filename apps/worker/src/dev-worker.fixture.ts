@@ -45,7 +45,7 @@ import { setMemoryNoteStage } from './linear-memory.ts';
  *   for the workspace. The `pair` command is another process: it cannot reach a database that lives
  *   in this one. The session is the owner's, or with `person` (an address `@fruitback.test`) the one
  *   of a member of that address, made at its first call (FRU-734).
- * - **`POST /__dev/agent-key`** `{ write?, verifiedOnly? }` (FRU-463): an agent key of the owner on the
+ * - **`POST /__dev/agent-key`** `{ write?, verifiedOnly?, manageSites? }` (FRU-463): an agent key of the owner on the
  *   site, which it answers once, for `claude mcp add` and the specs of `/mcp`.
  * - **`POST /__dev/writers`** `{ writers, notifyDone? }` (FRU-330), who may leave a note on the site: `members`,
  *   the default of a new site, or `anyone`. A spec about one of the two says it, rather than
@@ -414,7 +414,7 @@ async function setWriters(
 }
 
 /**
- * `POST /__dev/agent-key` `{ write?, verifiedOnly? }` (FRU-463): an agent key of the owner on the site of
+ * `POST /__dev/agent-key` `{ write?, verifiedOnly?, manageSites? }` (FRU-463): an agent key of the owner on the site of
  * the playground, as the console makes one. It answers the key, for `claude mcp add` and the specs of `/mcp`.
  */
 async function makeAgentKey(
@@ -430,6 +430,7 @@ async function makeAgentKey(
     name: 'Dev agent',
     sites: [DEV_SITE],
     write: asked.write === true,
+    manageSites: asked.manageSites === true,
     verifiedOnly: asked.verifiedOnly !== false,
     createdBy: seeded.owner,
     keyHash: await digest(secret),

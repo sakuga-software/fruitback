@@ -37,7 +37,7 @@ import { sessionStillValid } from './session-check.ts';
 import { ATTACHMENTS_PATH } from './attachments.ts';
 import { handleAttachment } from './attachment-routes.ts';
 import { handleConsole } from './console-routes.ts';
-import { handlePairing, handleSessionRoutes } from './session-routes.ts';
+import { handlePairing, handleSessionRoutes, trackerOf } from './session-routes.ts';
 import { CHECK_PATH, REPLY_PATH, STATUS_PATH, postCheck, postReply, postStatus, writeReply } from './reply-routes.ts';
 import { REPLY_LENGTH } from './reply-text.ts';
 import { EDIT_PATH, PLACE_PATH, WITHDRAW_PATH, postEdit, postMove, postWithdraw, putTextBack } from './edit-routes.ts';
@@ -47,6 +47,7 @@ import { KEY_PREFIX, resolveAgentKey, resolveRunKey } from './agent-keys.ts';
 import { RUN_KEY_PREFIX } from './cursor-agent.ts';
 import { handleOAuth, isOAuthRoute, issuerOf, resolveAccessToken, resourceMetadataUrl } from './oauth.ts';
 import { agentTools } from './agent-tools.ts';
+import { siteTools } from './agent-site-tools.ts';
 import type { SessionIdentity } from './session.ts';
 import { type RequestContext, type Served, type Verified, withSites } from './request-context.ts';
 import { placedAt, routingFailure, targetsOf } from './note-helpers.ts';
@@ -705,8 +706,8 @@ async function routed(
           );
         });
       },
-      tools: (grant) =>
-        agentTools({
+      tools: (grant) => [
+        ...agentTools({
           grant,
           // As the routes of the page: each call through a connector is noted on it (FRU-464).
           store: watchedStore(storeOfRequest(), accounts),
@@ -723,6 +724,15 @@ async function routed(
               throw error instanceof SiteUnread ? error.unread : error;
             }),
         }),
+        // FRU-780: the sites of the workspace, for a key with the right `manageSites`.
+        ...siteTools({
+          grant,
+          accounts,
+          kv,
+          noteIndex,
+          tracker: { accounts, ...trackerOf(served, githubAppOf(context, served).githubApp) },
+        }),
+      ],
     });
   }
 

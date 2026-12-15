@@ -1635,6 +1635,8 @@ export type AgentKey = {
   name: string;
   sites: SharedSite[];
   rights: 'read' | 'write';
+  /** FRU-780: the key lists, reads, creates and changes the sites. Absent from a worker of before. */
+  manageSites?: boolean;
   verifiedOnly: boolean;
   createdBy: string;
   createdAt: string;
@@ -1651,6 +1653,7 @@ type NewAgentKey = {
   rights: 'read' | 'write';
   days: number;
   verifiedOnly: boolean;
+  manageSites: boolean;
 };
 
 /** The bounds of the worker (FRU-461): keys of a workspace, sites of a key, days of a key. */
@@ -1663,8 +1666,11 @@ export const DEFAULT_AGENT_KEY_DAYS = 90;
 export type AgentWrite = {
   site: string;
   note: string;
-  /** FRU-659: `task`, the fields of a task that `update_task` changed; `create`, a task that `create_task` wrote. */
-  action: 'reply' | 'status' | 'task' | 'create';
+  /**
+   * FRU-659: `task`, the fields of a task that `update_task` changed; `create`, a task that `create_task` wrote.
+   * FRU-780: `site-create` and `site-update`, a site that `create_site` made or `update_site` changed, with no note.
+   */
+  action: 'reply' | 'status' | 'task' | 'create' | 'site-create' | 'site-update';
   status?: string;
   at: string;
 };
@@ -1692,7 +1698,7 @@ export type AuthorizeRequest = {
   request: string;
   client: { name: string; host: string };
   redirectUri: string;
-  scopes: ('read' | 'write')[];
+  scopes: ('read' | 'write' | 'sites')[];
   expiresAt: string;
   account: { id: string; email: string; name?: string };
   workspaces: {
@@ -1711,6 +1717,7 @@ type AuthorizeChoice = {
   rights: 'read' | 'write';
   days: number;
   verifiedOnly: boolean;
+  manageSites: boolean;
 };
 
 /** The request of the address. Quiet: nobody signed in is a state of the page. 404: unknown, ended or answered. */

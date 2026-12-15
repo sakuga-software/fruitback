@@ -295,6 +295,7 @@ describe('what an agent key reaches, read at each request (FRU-461)', () => {
       role: 'owner',
       sites: [shop],
       write: true,
+      manageSites: false,
       verifiedOnly: true,
     });
     for (const presented of [newAgentKey(), key.secret.slice(0, -1), `${key.secret}x`, '', key.secret.toUpperCase()]) {
@@ -384,6 +385,7 @@ describe('the grant of a key, from what the store answers (FRU-461)', () => {
       { id: 'site_b', origin: 'https://b.acme.dev' },
     ],
     write: true,
+    manageSites: false,
     verifiedOnly: false,
     createdBy: 'acc_alice',
     createdAt: 0,

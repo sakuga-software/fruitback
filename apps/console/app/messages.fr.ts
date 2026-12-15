@@ -2074,7 +2074,7 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'Its replies are signed with it, beside « Agent ».': 'Ses réponses sont signées de ce nom, à côté de « Agent ».',
   'Everyone reads its notes': 'Tout le monde lit ses notes',
   'Members read its notes': 'Les membres lisent ses notes',
-  'The key reads nothing of another site. 20 at most.': 'La clé ne lit rien d’un autre site. 20 au plus.',
+  'The key reads no note of another site. 20 at most.': 'La clé ne lit aucune note d’un autre site. 20 au plus.',
   'What the agent can do': 'Ce que l’agent peut faire',
   'Read the notes': 'Lire les notes',
   'Their text, page, element, component, file and line, picture, replies and status.':
@@ -2131,6 +2131,17 @@ export const FRENCH: Readonly<Record<string, string>> = {
   'Replied to a note': 'A répondu à une note',
   'Changed the fields of a task': 'A changé les champs d’une tâche',
   'Wrote a task': 'A écrit une tâche',
+  // FRU-780: the right « sites » of an agent key, in « New key », the consent of OAuth and the log.
+  'Created a site': 'A créé un site',
+  'Changed a site': 'A modifié un site',
+  'Sites of the workspace': 'Sites de l’espace de travail',
+  'Manage sites': 'Gérer les sites',
+  'List, read, create and change the sites. Never delete one.':
+    'Lister, lire, créer et modifier les sites. Jamais en supprimer un.',
+  'Only while you are an owner or an admin. A site the agent creates is added to this key, 20 sites at most.':
+    'Seulement tant que vous êtes propriétaire ou administrateur. Un site que l’agent crée s’ajoute à cette clé, 20 sites au plus.',
+  'Only while you are an owner or an admin. A site the agent creates is added to this connection, 20 sites at most.':
+    'Seulement tant que vous êtes propriétaire ou administrateur. Un site que l’agent crée s’ajoute à cette connexion, 20 sites au plus.',
   'Set the status to « {status} »': 'A passé le statut à « {status} »',
   'Writes of {name}': 'Écritures de {name}',
   'What this key wrote': 'Ce que cette clé a écrit',

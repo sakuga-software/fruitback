@@ -38,7 +38,7 @@ import { shownName } from './person-name.ts';
  * The read tools of `/mcp` (FRU-463): the notes of the sites of an agent key, with their whole
  * content. `docs/decisions/agents.md` says why each one exists.
  *
- * - **A key reads the sites of its grant, and no other.** A site out of the grant answers as a site
+ * - **A key reads the notes of the sites of its grant, and no other.** A site out of the grant answers as a site
  *   that does not exist, and so does a note of such a site.
  * - **The notes come from the index of the notes, and their content from the read of their page**
  *   (`readPage`, the read of `GET /feedback` and its cache). A note that the index lists and that
@@ -94,7 +94,7 @@ export const PAGE_READS_AT_ONCE = 4;
 
 const NO_SITE = 'No site of this key has this id.';
 const NO_NOTE = 'No note of the sites of this key has this id.';
-const UNAVAILABLE = 'The store of the notes did not answer. Try again later.';
+export const UNAVAILABLE = 'The store of the notes did not answer. Try again later.';
 
 /** The words of `notes_as_text`: the English of the widget (FRU-109). */
 const WORDS: FeedbackWords = {
@@ -713,8 +713,17 @@ async function writableNote(
  * said in the log of the worker and never answered to the agent, which would write a second time.
  */
 async function logged(context: AgentToolsContext, workspace: string, write: AgentWrite): Promise<void> {
+  await logAgentWrite(context.accounts, workspace, write);
+}
+
+/** `logged`, for the tools of the sites (FRU-780), which have no context of the notes. */
+export async function logAgentWrite(
+  accounts: Pick<AccountStore, 'recordAgentWrite'>,
+  workspace: string,
+  write: AgentWrite,
+): Promise<void> {
   try {
-    await context.accounts.recordAgentWrite(workspace, write);
+    await accounts.recordAgentWrite(workspace, write);
   } catch (error) {
     console.error(
       `[fruitback] the write of an agent key was not logged: ${error instanceof Error ? error.message : String(error)}`,
@@ -724,13 +733,18 @@ async function logged(context: AgentToolsContext, workspace: string, write: Agen
 
 /** Counts one write of the key. `false`: the key wrote `AGENT_WRITE_LIMIT` times in this minute. */
 function chargeKey(context: AgentToolsContext): Promise<boolean> {
-  return chargeRateLimit(context.kv, context.grant.key, 1, {
+  return chargeAgentKey(context.kv, context.grant.key);
+}
+
+/** `chargeKey`, for the tools of the sites (FRU-780): the same limit and the same counter. */
+export function chargeAgentKey(kv: Kv, key: string): Promise<boolean> {
+  return chargeRateLimit(kv, key, 1, {
     limit: AGENT_WRITE_LIMIT,
     counter: (key, window) => `fruitback:rate:agent:${JSON.stringify([key, window])}`,
   });
 }
 
-const LIMITED = `This key wrote ${AGENT_WRITE_LIMIT} times in the last minute. Try again later.`;
+export const LIMITED = `This key wrote ${AGENT_WRITE_LIMIT} times in the last minute. Try again later.`;
 
 function replyToNote(context: AgentToolsContext, args: Record<string, unknown>): Promise<ToolAnswer> {
   return guarded(async () => {

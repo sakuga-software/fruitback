@@ -87,7 +87,7 @@ import { LinearKeyForbidden, LinearKeyRefused, listLinearStates, listLinearTeams
 import { rememberTrackerStates } from './tracker-states.ts';
 import type { Kv } from './kv.ts';
 import { type LinearOAuth, revokeLinear } from './linear-oauth.ts';
-import { OWN_SOURCE, isBuiltIn, originOf, readSiteStatus } from './site-statuses.ts';
+import { OWN_SOURCE, type SiteStatus, isBuiltIn, originOf, readSiteStatus } from './site-statuses.ts';
 import { invalidatePages } from './note-helpers.ts';
 import { DEFAULT_NOTE_STAGE, MAX_STATUSES, NOTE_STAGES, type NoteStage } from '@fruitback/shared';
 import { StoreError } from './store.ts';
@@ -238,7 +238,48 @@ function statusIdsOf(asked: readonly unknown[]): { source: string; key: string }
   return order;
 }
 
-function visibilityOf(value: unknown): Visibility | undefined {
+/**
+ * A status added or changed, as `POST …/sites/<id>/statuses` reads its body (FRU-366). The body
+ * never sets `origin`: the worker writes it from the source and the key.
+ */
+export function readStatusBody(
+  body: Record<string, unknown> | undefined,
+): { ok: true; status: SiteStatus } | { ok: false; refusal: string } {
+  const read = readSiteStatus(body === undefined ? undefined : { ...body, origin: 'tracker' });
+  if (!read.ok) return read;
+  const status = { ...read.status, origin: originOf(read.status.source, read.status.key) };
+  // A built-in status is the status of its stage: the notes with no status of their own are in it.
+  if (isBuiltIn(status.source, status.key) && status.stage !== status.key)
+    return { ok: false, refusal: 'built-in-stage' };
+
+  return { ok: true, status };
+}
+
+/**
+ * Whether a site can hold this status. A status comes from the worker's store or from a connector
+ * this site sends to: a state of another tracker is a state that no note of this site can be in.
+ */
+export function statusSourceOf(site: Pick<Site, 'destinations'>, status: Pick<SiteStatus, 'source'>): boolean {
+  return status.source === OWN_SOURCE || site.destinations.some((place) => place.connector === status.source);
+}
+
+/** Writes a status that `readStatusBody` read, then reads again the pages of the notes it moved. */
+export async function saveSiteStatus(
+  accounts: Pick<AccountStore, 'putSiteStatus'>,
+  kv: Kv | undefined,
+  workspace: string,
+  site: string,
+  status: SiteStatus,
+): Promise<'saved' | 'not-found' | 'too-many'> {
+  const saved = await accounts.putSiteStatus(workspace, site, status);
+  if (!saved.saved) return saved.reason;
+  // The notes it moved changed stage: their pages read again (balanced review of #487).
+  if (kv !== undefined) await invalidatePages(kv, saved.pages);
+
+  return 'saved';
+}
+
+export function visibilityOf(value: unknown): Visibility | undefined {
   return isOneOf(value, VISIBILITIES) ? value : undefined;
 }
 
@@ -1456,26 +1497,17 @@ export async function handleConsoleApi(
         return json(200, { statuses: listed, notes }, headers);
       }
       if (request.method !== 'POST') return json(405, { error: 'method-not-allowed' }, headers);
-      const body = await readJsonObject(request);
-      const read = readSiteStatus(body === undefined ? undefined : { ...body, origin: 'tracker' });
+      const read = readStatusBody(await readJsonObject(request));
       if (!read.ok) return json(400, { error: 'invalid-status', refusal: read.refusal }, headers);
-      const status = { ...read.status, origin: originOf(read.status.source, read.status.key) };
-      // A built-in status is the status of its stage: the notes with no status of their own are in it.
-      if (isBuiltIn(status.source, status.key) && status.stage !== status.key) {
-        return json(400, { error: 'invalid-status', refusal: 'built-in-stage' }, headers);
-      }
-      // A status comes from the worker's store or from a connector this site sends to: a state of
-      // another tracker is a state that no note of this site can be in.
+      const { status } = read;
       const current = await context.accounts.site(workspaceId as string, site);
       if (current === undefined) return notFound();
-      if (status.source !== OWN_SOURCE && !current.destinations.some((place) => place.connector === status.source)) {
+      if (!statusSourceOf(current, status)) {
         return json(400, { error: 'invalid-status', refusal: 'unknown-source' }, headers);
       }
-      const saved = await context.accounts.putSiteStatus(workspaceId as string, site, status);
-      if (!saved.saved && saved.reason === 'not-found') return notFound();
-      if (!saved.saved) return json(409, { error: 'too-many-statuses', max: MAX_STATUSES }, headers);
-      // The notes it moved changed stage: their pages read again (balanced review of #487).
-      if (context.kv !== undefined) await invalidatePages(context.kv, saved.pages);
+      const saved = await saveSiteStatus(context.accounts, context.kv, workspaceId as string, site, status);
+      if (saved === 'not-found') return notFound();
+      if (saved === 'too-many') return json(409, { error: 'too-many-statuses', max: MAX_STATUSES }, headers);
 
       return json(200, { status }, headers);
     }

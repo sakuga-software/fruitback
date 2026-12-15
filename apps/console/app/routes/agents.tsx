@@ -213,6 +213,9 @@ const MAKE_PROBLEMS: Readonly<Record<string, string>> = {
 };
 const KEY_NOT_MADE = msg('The key was not created. Try again.');
 
+/** The one box of « Sites of the workspace »: the right `manageSites` of a key (FRU-780). */
+const MANAGE_SITES = 'manage';
+
 function KeyForm({
   sites,
   onCancel,
@@ -229,6 +232,7 @@ function KeyForm({
   const [rights, setRights] = useState<'read' | 'write'>('read');
   const [days, setDays] = useState(String(DEFAULT_AGENT_KEY_DAYS));
   const [verifiedOnly, setVerifiedOnly] = useState(true);
+  const [manageSites, setManageSites] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; sites?: string; days?: string }>({});
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -262,6 +266,7 @@ function KeyForm({
       rights,
       days: lives,
       verifiedOnly,
+      manageSites,
     });
     setBusy(false);
     if (!answer.ok) return setProblem(problemOf(answer, MAKE_PROBLEMS, writeProblemOf(answer, KEY_NOT_MADE)));
@@ -303,7 +308,7 @@ function KeyForm({
             // Past 20 sites, a box not ticked takes no press: the worker refuses a 21st.
             disabled: full && !chosen.includes(site.id),
           }))}
-          hint={t('The key reads nothing of another site. 20 at most.')}
+          hint={t('The key reads no note of another site. 20 at most.')}
           {...(errors.sites === undefined ? {} : { error: errors.sites })}
         />
         <Pick
@@ -322,6 +327,21 @@ function KeyForm({
               detail: t('A reply says it is from an agent. A status is set only on a note that Fruitback keeps.'),
             },
           ]}
+        />
+        <Checks
+          label={t('Sites of the workspace')}
+          value={manageSites ? [MANAGE_SITES] : []}
+          onChange={(value) => setManageSites(value.includes(MANAGE_SITES))}
+          options={[
+            {
+              value: MANAGE_SITES,
+              label: t('Manage sites'),
+              detail: t('List, read, create and change the sites. Never delete one.'),
+            },
+          ]}
+          hint={t(
+            'Only while you are an owner or an admin. A site the agent creates is added to this key, 20 sites at most.',
+          )}
         />
         <div className="max-w-[240px]">
           <Field
@@ -543,6 +563,7 @@ function KeyRow({ agentKey: key, now, onRevoked }: { agentKey: AgentKey; now: nu
             <dt className={label}>{t('Can')}</dt>
             <dd>
               {key.rights === 'write' ? t('Read, reply and change the tasks') : t('Read the notes')}
+              {key.manageSites === true ? <span className="block">{t('Manage sites')}</span> : null}
               <span className="block text-hint text-muted">
                 {key.verifiedOnly ? t('Notes of known people only') : t('Every note, a visitor’s too')}
               </span>
@@ -630,6 +651,8 @@ function Writes({ id, agentKey: key }: { id: string; agentKey: AgentKey }) {
     if (write.action === 'reply') return t('Replied to a note');
     if (write.action === 'task') return t('Changed the fields of a task');
     if (write.action === 'create') return t('Wrote a task');
+    if (write.action === 'site-create') return t('Created a site');
+    if (write.action === 'site-update') return t('Changed a site');
     const status = statusKey(write.status);
 
     return t('Set the status to « {status} »', {

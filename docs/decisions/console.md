@@ -756,8 +756,8 @@ The console of the Cloud, `apps/console`: its words, its kit, and what it shows 
   in a card above the list, held in the state of the screen and in no storage of the browser, with
   the line that connects Claude Code (`claudeLine` of `agent-keys.ts`, the line of `docs/agents.md`
   with the address of this worker and the key) and a button to copy each; « I kept it » takes it off
-  the screen. **The list** says, for each key, its sites, its rights and whether it reads only the
-  notes of known people, its last use (`lastUsedAt` of the worker, to the minute, with `ago()`), and
+  the screen. **The list** says, for each key, its sites, its rights (« Manage sites » too, FRU-780)
+  and whether it reads only the notes of known people, its last use (`lastUsedAt` of the worker, to the minute, with `ago()`), and
   its end; 7 days or less before it, « Ends in N days » in the strong accent and one line above the
   list that says what to do (`keyEnd`); an ended key stays until it is revoked. « Writes » unfolds
   what the key wrote under its row (`aria-expanded`), read when it opens; the note is named by its

@@ -109,6 +109,7 @@ export function accountStoreOn(database: Database): AccountStore {
     createAgentKey: true,
     agentKeys: true,
     revokeAgentKey: true,
+    addAgentKeySite: true,
     agentKeyOf: true,
     agentKeyById: true,
     registerOAuthClient: true,
