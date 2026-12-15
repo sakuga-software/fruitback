@@ -110,7 +110,8 @@ describe('the requests', () => {
   it('sends a key over plain http to this machine only', () => {
     assert.equal(mcpUrl('http://localhost:8788'), 'http://localhost:8788/mcp');
     assert.equal(mcpUrl('http://127.0.0.1:8788'), 'http://127.0.0.1:8788/mcp');
-    assert.equal(mcpUrl('http://worker.localhost'), 'http://worker.localhost/mcp');
+    assert.equal(mcpUrl('http://[::1]:8788'), 'http://[::1]:8788/mcp');
+    assert.throws(() => mcpUrl('http://worker.localhost'), /not https/u);
     assert.throws(() => mcpUrl('http://api.acme.dev'), /not https/u);
     assert.throws(() => mcpUrl('http://127.0.0.1.evil.dev'), /not https/u);
   });
