@@ -190,7 +190,7 @@ describe('discovery (RFC 9728, RFC 8414)', () => {
       assert.deepEqual(await read.json(), {
         resource: RESOURCE,
         authorization_servers: [WORKER],
-        scopes_supported: ['read', 'write'],
+        scopes_supported: ['read', 'write', 'sites'],
         bearer_methods_supported: ['header'],
         resource_name: 'Fruitback',
       });
@@ -366,6 +366,14 @@ describe('the consent of a person (FRU-467)', () => {
       (await approve(world, alice.token, alice.id, request, { workspace, sites: [shop.id], rights: 'write' })).status,
       400,
     );
+    // FRU-780: nor the right sites, which it did not ask either.
+    const sites = await approve(world, alice.token, alice.id, request, {
+      workspace,
+      sites: [shop.id],
+      manageSites: true,
+    });
+    assert.equal(sites.status, 400);
+    assert.deepEqual(await sites.json(), { error: 'invalid-manage-sites' });
     // Signed out, from another origin, for another account: refused, and the request still waits.
     assert.equal((await callOn(world, 'GET', `/console/oauth/requests/${request}`, {})).status, 401);
     assert.equal(
@@ -507,6 +515,30 @@ describe('the tokens', () => {
     const late = await exchange(world, client.client_id, codes[4] as string).finally(() => vi.restoreAllMocks());
     assert.equal(late.status, 400);
     assert.equal(((await late.json()) as any).error, 'invalid_grant');
+  });
+
+  it('gives the right sites to a connection whose client asked the scope sites, and the tools of the sites (FRU-780)', async () => {
+    const { world, alice, workspace, shop } = await acme();
+    const client = await claude(world);
+    const request = await authorize(world, client.client_id, { scope: 'read sites' });
+    const shown = (await (
+      await callOn(world, 'GET', `/console/oauth/requests/${request}`, { token: alice.token })
+    ).json()) as any;
+    assert.deepEqual(shown.scopes, ['read', 'sites']);
+    const approved = await approve(world, alice.token, alice.id, request, {
+      workspace,
+      sites: [shop.id],
+      manageSites: true,
+    });
+    assert.equal(approved.status, 200, await approved.clone().text());
+    const exchanged = await exchange(world, client.client_id, codeOf(((await approved.json()) as any).redirect));
+    const tokens = (await exchanged.json()) as any;
+    assert.equal(tokens.scope, 'read sites');
+
+    const listed = await mcp(world, tokens.access_token, 'tools/list');
+    const names = listed.body.result.tools.map((tool: { name: string }) => tool.name);
+    assert.ok(names.includes('create_site'));
+    assert.ok(!names.includes('reply_to_note'));
   });
 
   it('revokes the connection when its code is used twice', async () => {

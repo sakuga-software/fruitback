@@ -96,7 +96,7 @@ export async function siteChoicesPage(
 
 /** One site that this reach reads, or `undefined`: a site of another workspace, gone, or not shared with a guest. */
 export async function readableSite(
-  accounts: AccountStore,
+  accounts: Pick<AccountStore, 'site'>,
   workspace: string,
   reach: Reach,
   site: string,

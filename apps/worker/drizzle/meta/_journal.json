@@ -498,6 +498,13 @@
       "when": 1796144402315,
       "tag": "0070_note_versions_status_after",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797331640972,
+      "tag": "0071_agent_keys_manage_sites",
+      "breakpoints": true
     }
   ]
 }

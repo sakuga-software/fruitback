@@ -17,7 +17,8 @@ import { digest } from './session.ts';
  *
  * - **The worker keeps the SHA-256 digest of a key, never the key.** The console shows the key once,
  *   at its creation. A lookup is by digest, on a unique index: nothing compares the bytes of a key.
- * - **A key reaches one workspace, and only the sites it names.**
+ * - **A key reaches one workspace, and only the notes of the sites it names.** With `manageSites`
+ *   it also reads and changes sites (`agent-site-tools.ts`), never a note of another site.
  * - **A key never does more than the member who made it, read again at each request.** That member
  *   removed, suspended or made a guest, the key reaches what the member reaches now, or nothing.
  * - **A key ends.** It lives `DEFAULT_KEY_DAYS` days unless its creator chooses a number of days,
@@ -62,6 +63,11 @@ export type AgentGrant = {
   role: Role;
   sites: string[];
   write: boolean;
+  /**
+   * FRU-780: the tools of the sites of the workspace, when the key says so and its member may manage
+   * the sites now.
+   */
+  manageSites: boolean;
   /** On a site that everyone reads, only the notes of a known person. */
   verifiedOnly: boolean;
   /**
@@ -117,6 +123,7 @@ export async function resolveRunKey(
     role: reach.role,
     sites: [key.site],
     write: key.reply && can(reach.role, 'manage-sites'),
+    manageSites: false,
     verifiedOnly: false,
     notes: key.notes,
   };
@@ -134,6 +141,7 @@ export function grantOf(key: AgentKey, reach: Reach): AgentGrant | undefined {
     role: reach.role,
     sites,
     write: key.write && can(reach.role, 'manage-sites'),
+    manageSites: key.manageSites && can(reach.role, 'manage-sites'),
     verifiedOnly: key.verifiedOnly,
   };
 }
@@ -145,6 +153,7 @@ function keyView(key: AgentKey): Record<string, unknown> {
     name: key.name,
     sites: key.sites,
     rights: key.write ? 'write' : 'read',
+    manageSites: key.manageSites,
     verifiedOnly: key.verifiedOnly,
     createdBy: key.createdBy,
     createdAt: new Date(key.createdAt).toISOString(),
@@ -174,6 +183,13 @@ export function daysOf(value: unknown): number | undefined {
     : undefined;
 }
 
+/** The right `sites` of a request (FRU-780): absent is `false`, else a boolean, or `undefined`. */
+export function manageSitesOf(value: unknown): boolean | undefined {
+  if (value === undefined) return false;
+
+  return typeof value === 'boolean' ? value : undefined;
+}
+
 export type AgentKeysContext = {
   accounts: AccountStore;
   workspace: string;
@@ -191,8 +207,9 @@ export type AgentKeysContext = {
  * `/agent-keys` of a workspace, which `handleConsoleApi` sends here, or `undefined` for another path.
  *
  * - `GET /agent-keys`: the keys of the workspace.
- * - `POST /agent-keys` `{ name, sites, rights: 'read' | 'write', days?, verifiedOnly? }`: `201` with the
- *   key in `secret`, the one time the worker answers it. `verifiedOnly` is `true` when absent.
+ * - `POST /agent-keys` `{ name, sites, rights: 'read' | 'write', days?, verifiedOnly?, manageSites? }`:
+ *   `201` with the key in `secret`, the one time the worker answers it. `verifiedOnly` is `true` when
+ *   absent, and `manageSites` is `false` (FRU-780).
  * - `DELETE /agent-keys/<id>`: `204`, or `404` for a key that is not of this workspace.
  * - `GET /agent-keys/<id>/writes`: what the key wrote through `/mcp` (FRU-464), the newest first. The
  *   log of a revoked key stays, until its workspace goes.
@@ -237,12 +254,15 @@ export async function handleAgentKeys(
   if (days === undefined) return json(400, { error: 'invalid-days', max: MAX_KEY_DAYS }, headers);
   const verifiedOnly = body.verifiedOnly === undefined ? true : body.verifiedOnly;
   if (typeof verifiedOnly !== 'boolean') return json(400, { error: 'invalid-verified-only' }, headers);
+  const manageSites = manageSitesOf(body.manageSites);
+  if (manageSites === undefined) return json(400, { error: 'invalid-manage-sites' }, headers);
 
   const secret = newAgentKey();
   const made = await accounts.createAgentKey(workspace, {
     name,
     sites,
     write: body.rights === 'write',
+    manageSites,
     verifiedOnly,
     createdBy: context.account,
     keyHash: await digest(secret),

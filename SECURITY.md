@@ -3564,7 +3564,8 @@ session, the `Origin` of the console for a write, `404` for a workspace somebody
   the lines before it. `--json` gives the answer as the worker wrote it, with its notice.
   test:`loses the escape sequences and the marks of direction before a terminal prints it`.
 - A key reaches one workspace, and only the sites it names, 20 at most, each a site of that
-  workspace (`400 unknown-site` otherwise). A site that goes leaves the keys that name it, and a key
+  workspace (`400 unknown-site` otherwise). A key with the right `sites` reads the list of the sites
+  of its workspace, never their notes (_The right « sites » of an agent key_). A site that goes leaves the keys that name it, and a key
   with no site left reaches nothing.
   test:`never reaches a site it does not name, nor one of another workspace, and nothing once its sites are gone`.
 - A key never does more than the member who made it, read again at each request. That member
@@ -3743,7 +3744,8 @@ where the worker keeps tasks.
 - No browser. A request with an `Origin` is refused (`403`): a page cannot call `/mcp` with a key
   it read somewhere, and the transport asks a server to refuse the origins it does not expect.
   `GET` answers `405`: the server opens no stream and keeps no session.
-- A key reads the sites it names, and no other. A site out of the key, of another workspace or that
+- A key reads the notes of the sites it names, and of no other. (With the right `sites`, it also
+  reads the list of the sites of its workspace, but no note of them: below.) A site out of the key, of another workspace or that
   does not exist answers as one that does not exist; so does the id of a note of such a site.
   test:`never answers a note of a site the key does not name, nor of another workspace`.
 - On a site that everyone reads, a key reads only the notes of a known person unless the team
@@ -3812,6 +3814,53 @@ where the worker keeps tasks.
   test:`stops a key after 30 writes in a minute, and keeps the log of a revoked key`,
   test:`counts in the limit of the writes of its key, with update_task`.
 
+### The right « sites » of an agent key (FRU-780)
+
+A key, or a connection of OAuth, can hold the right `sites` (`manageSites`, the box « Manage sites »,
+the scope `sites`). With it, `/mcp` gives four more tools: `list_sites`, `get_site`, `create_site`
+and `update_site`. No tool deletes a site.
+
+- The right is off unless the person who makes the key ticks it: a key made before this right has
+  it off. A connection gets it only when its client asked the scope `sites`, and the person ticked it
+  (`400 invalid-manage-sites` otherwise).
+  test:`refuses a right sites that is not a boolean, and says the right of each key`,
+  test:`gives the right sites to a connection whose client asked the scope sites, and the tools of the sites (FRU-780)`.
+- The right holds only while the member who made the key may manage the sites (`manage-sites`, the
+  owner and the admins), read again at each request. That member made a member or a guest, the key
+  is not given the tools, and `tools/call` refuses them (`-32602`). A key of one run of a Cursor agent
+  never holds it.
+  test:`gives no tool of the sites to a key made without it, and refuses a call of one`,
+  test:`takes the tools back from a key whose member is now a plain member, and gives them again to an admin`.
+- `list_sites` and `get_site` read every site of the workspace that the member reads: the address,
+  the visibility, the destinations, the notes by stage and the statuses. They never read a note, nor
+  the key that signs the visitors of a site. A site of another workspace answers as one that does not
+  exist. test:`lists every site of the workspace, says which ones the key reads, and never the key of a site`,
+  test:`gives no site of another workspace`.
+- `create_site` takes what `POST /session/sites` takes from the extension: an origin over `https`,
+  or over `http` on the loopback, with the visibility `members`. The member of the key adds 10 sites
+  an hour at most, counted before anything is written, on the counter that the extension uses. A
+  site of that origin that exists is given back as it is, and is not added to the key: naming an
+  origin gains a key no site. A new site is added to the sites of the key, in one transaction, up to
+  20; past it the site is made, and the answer says that the key does not read it.
+  test:`refuses an origin that is not over https, but takes localhost`,
+  test:`creates 10 sites an hour for the member of the key, and writes nothing after`,
+  test:`gives back a site of the workspace that exists, as it is, and never adds it to the key`,
+  test:`creates the site of a key that names 20 sites, and says that the key does not read it`,
+  test:`adds a site to an agent key up to its limit, and never a site or a key of another workspace (FRU-780)`.
+- `update_site` changes only a site that the key names: its visibility, its first destination and
+  its statuses, each checked as the popup and the console check it, before anything is written. A
+  destination is a connector of the workspace and a place its key reaches (`placeOf`); a destination
+  of another workspace is refused, and nothing is written. A status comes from the store of the
+  worker or from a connector of the site.
+  test:`refuses a destination of another workspace, and then changes nothing`,
+  test:`refuses a site that the key does not name, a status of another source and a bad visibility`.
+- Each site created or changed is one write of the limit of the key, and is in its log
+  (`site-create`, `site-update`). test:`creates a site that its members see, adds it to the key, and logs it`,
+  test:`changes the visibility, the destination and the statuses of a site of the key, and logs it`.
+- What the right does not protect: a key with it can make the notes of its sites visible to every
+  visitor, and send them to another tracker of the workspace. The team gives it to an agent that
+  needs it, knowing that.
+
 ### OAuth for `/mcp`, for a connector of claude.ai (FRU-467)
 
 A client that connects from a page (a connector of claude.ai, an MCP client) gets a token for `/mcp`
@@ -3862,7 +3911,8 @@ The threats, and what stands against each:
   those where the person is an owner or an admin (`manage-workspace`, as for a key; a member or a
   guest cannot approve: `403`; a suspended workspace is not offered, and refuses an approval with
   `409 workspace-suspended`, as every write of the console), only the sites ticked, and only `read` unless the person chose
-  `write` and the client asked the scope `write`. `verifiedOnly` is on by default, as for a key.
+  `write` and the client asked the scope `write`, and never the right `sites` unless the person
+  ticked it and the client asked the scope `sites`. `verifiedOnly` is on by default, as for a key.
   The token says the scope granted. A token is for `/mcp` of this worker only: a `resource` (RFC 8707)
   that names another answers `invalid_target`.
   test:`gives an access token that reads only the sites the person chose, with the rights chosen`,

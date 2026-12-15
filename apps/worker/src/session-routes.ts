@@ -311,7 +311,7 @@ export async function createPairingCommand(
 }
 
 /** What reads a tracker for the popup (FRU-453): the keys of this worker, as the console has them. */
-function trackerOf(served: Served, githubApp: GithubApp | undefined): Omit<TrackerContext, 'accounts'> {
+export function trackerOf(served: Served, githubApp: GithubApp | undefined): Omit<TrackerContext, 'accounts'> {
   return {
     ...(served.secretsKey === undefined ? {} : { secretsKey: served.secretsKey }),
     ...(served.linearOAuth === undefined ? {} : { linearOAuth: served.linearOAuth }),

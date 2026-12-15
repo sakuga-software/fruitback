@@ -43,6 +43,14 @@ export type SiteAddContext = {
 
 type Answer = { status: number; body: unknown };
 
+/**
+ * Counts one site added by `account`. `false`: the account added `ADDS_PER_ACCOUNT` sites in this
+ * window. FRU-780: an agent key counts its sites under the account of its member, on this counter.
+ */
+export async function chargeSiteAdd(kv: Kv, account: string): Promise<boolean> {
+  return (await kv.incr(`fruitback:add-site:${account}`, ADD_WINDOW_MS)) <= ADDS_PER_ACCOUNT;
+}
+
 export async function addSessionSite(request: Request, context: SiteAddContext): Promise<Answer> {
   const origin = request.headers.get('Origin');
   if (origin !== null && !isExtensionOrigin(origin)) return { status: 403, body: { error: 'origin-not-allowed' } };
@@ -51,8 +59,7 @@ export async function addSessionSite(request: Request, context: SiteAddContext):
   if (body === undefined) return { status: 400, body: { error: 'invalid-body' } };
 
   // Counted before anything is read or written, as the connect routes count.
-  const added = await context.kv.incr(`fruitback:add-site:${context.account}`, ADD_WINDOW_MS);
-  if (added > ADDS_PER_ACCOUNT) return { status: 429, body: { error: 'rate-limited' } };
+  if (!(await chargeSiteAdd(context.kv, context.account))) return { status: 429, body: { error: 'rate-limited' } };
 
   const workspace = typeof body.workspace === 'string' && body.workspace.length <= 100 ? body.workspace : undefined;
   if (workspace === undefined || workspace === '') return { status: 400, body: { error: 'invalid-body' } };

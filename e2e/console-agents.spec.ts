@@ -23,6 +23,7 @@ type Key = {
   name: string;
   sites: { id: string; origin: string }[];
   rights: 'read' | 'write';
+  manageSites?: boolean;
   verifiedOnly: boolean;
   createdBy: string;
   createdAt: string;
@@ -106,6 +107,7 @@ async function workerWith(
           rights: 'read' | 'write';
           days: number;
           verifiedOnly: boolean;
+          manageSites: boolean;
         };
         worker.made.push(body);
         if (worker.refuses !== undefined)
@@ -115,6 +117,7 @@ async function workerWith(
           name: body.name,
           sites: SITES.filter((site) => body.sites.includes(site.id)).map(({ id, origin }) => ({ id, origin })),
           rights: body.rights,
+          manageSites: body.manageSites,
           verifiedOnly: body.verifiedOnly,
           createdBy: 'a1',
           createdAt: iso(0),
@@ -240,6 +243,11 @@ test('a key is made, shown once with the line for Claude Code, copied, then gone
   await expect(docs).toBeChecked();
   await form.getByText('Read, reply and change the tasks', { exact: true }).click();
   await expect(form.getByRole('radio', { name: 'Read, reply and change the tasks' })).toBeChecked();
+  // FRU-780: off by default, and ticked here.
+  const manage = form.getByRole('checkbox', { name: /Manage sites/ });
+  await expect(manage).not.toBeChecked();
+  await form.getByText('Manage sites', { exact: true }).click();
+  await expect(manage).toBeChecked();
   await form.getByRole('textbox', { name: 'Expires after (days)' }).fill('30');
   await expect(form).toContainText('Expires on');
   // On by default, and turned off here, knowing it.
@@ -250,13 +258,14 @@ test('a key is made, shown once with the line for Claude Code, copied, then gone
   await form.getByRole('button', { name: 'Create the key' }).click();
 
   expect(worker.made).toEqual([
-    { name: 'Claude on my laptop', sites: ['s2'], rights: 'write', days: 30, verifiedOnly: false },
+    { name: 'Claude on my laptop', sites: ['s2'], rights: 'write', days: 30, verifiedOnly: false, manageSites: true },
   ]);
   const once = page.getByRole('region', { name: '« Claude on my laptop » is created' });
   await expect(once.locator('[data-secret]')).toHaveText(SECRET);
   const line = `claude mcp add --transport http fruitback ${WORKER_ORIGIN}/mcp \\\n  --header "Authorization: Bearer ${SECRET}"`;
   await expect(once.getByRole('region', { name: 'The line that connects Claude Code' })).toHaveText(line);
   await expect(row(page, 'Claude on my laptop')).toContainText('Never used');
+  await expect(row(page, 'Claude on my laptop')).toContainText('Manage sites');
   await expectNoViolation(page);
 
   await once.getByRole('button', { name: 'Copy the key' }).click();
@@ -426,6 +435,7 @@ test('with no key, the screen says what a key is for; at 390 px in French nothin
   await expect(wide).toBeAttached();
   expect(await sideScroll(page)).toBe(0);
   const field = await box(page.locator('.kit-checks .kit-checkbox').filter({ hasText: 'a-very-long-client-name' }));
-  const list = await box(page.locator('.kit-checks'));
+  // FRU-780: « Manage sites » is a second group of boxes; the list of the sites is the one with the site.
+  const list = await box(page.locator('.kit-checks').filter({ hasText: 'a-very-long-client-name' }));
   expect(field.x + field.width).toBeLessThanOrEqual(list.x + list.width + 0.5);
 });

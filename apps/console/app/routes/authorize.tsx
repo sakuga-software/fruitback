@@ -161,6 +161,9 @@ type AskProps = {
   onSignedOut: () => void;
 };
 
+/** The one box of « Sites of the workspace »: the scope `sites` of a connection (FRU-780). */
+const MANAGE_SITES = 'manage';
+
 /** The question: who asks, the workspace, its sites, the rights, the days, and « Allow » or « Deny ». */
 function Ask({ request, asked, onLeaving, onGone, onSignedOut }: AskProps) {
   useLocale();
@@ -171,6 +174,7 @@ function Ask({ request, asked, onLeaving, onGone, onSignedOut }: AskProps) {
   const [rights, setRights] = useState<'read' | 'write'>('read');
   const [days, setDays] = useState(String(asked.defaultDays));
   const [verifiedOnly, setVerifiedOnly] = useState(true);
+  const [manageSites, setManageSites] = useState(false);
   const [errors, setErrors] = useState<{ sites?: string; days?: string }>({});
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -178,6 +182,7 @@ function Ask({ request, asked, onLeaving, onGone, onSignedOut }: AskProps) {
   const daysRef = useRef<HTMLInputElement>(null);
   const sites = asked.workspaces.find((each) => each.id === workspace)?.sites ?? [];
   const writes = asked.scopes.includes('write');
+  const managesSites = asked.scopes.includes('sites');
   const lives = daysOf(days);
   const full = chosen.length >= MAX_AGENT_KEY_SITES;
 
@@ -216,7 +221,14 @@ function Ask({ request, asked, onLeaving, onGone, onSignedOut }: AskProps) {
     setErrors(found);
     if (found.sites !== undefined) return sitesRef.current?.querySelector('input')?.focus();
     if (lives === undefined) return daysRef.current?.focus();
-    void answer({ workspace, sites: chosen, rights: writes ? rights : 'read', days: lives, verifiedOnly });
+    void answer({
+      workspace,
+      sites: chosen,
+      rights: writes ? rights : 'read',
+      days: lives,
+      verifiedOnly,
+      manageSites: managesSites && manageSites,
+    });
   }
 
   async function another() {
@@ -314,6 +326,23 @@ function Ask({ request, asked, onLeaving, onGone, onSignedOut }: AskProps) {
               {t('{host} asked to read only: the notes, their replies and their status.', { host })}
             </p>
           )}
+          {managesSites ? (
+            <Checks
+              label={t('Sites of the workspace')}
+              value={manageSites ? [MANAGE_SITES] : []}
+              onChange={(value) => setManageSites(value.includes(MANAGE_SITES))}
+              options={[
+                {
+                  value: MANAGE_SITES,
+                  label: t('Manage sites'),
+                  detail: t('List, read, create and change the sites. Never delete one.'),
+                },
+              ]}
+              hint={t(
+                'Only while you are an owner or an admin. A site the agent creates is added to this connection, 20 sites at most.',
+              )}
+            />
+          ) : null}
           <div className="max-w-[240px]">
             <Field
               label={t('Ends after, in days')}

@@ -11,8 +11,10 @@ pages of your sites, and Fruitback calls no model: the agent is yours, with its 
 
 The owner and the admins of a workspace make its keys. A key names:
 
-- its sites, 20 at most: it reads nothing of another site, and nothing of another workspace;
+- its sites, 20 at most: it reads no note of another site, and nothing of another workspace;
 - its rights: `read`, or `write` to reply, set a status and change a task too;
+- « Manage sites », off by default: the key lists, reads, creates and changes the sites of the
+  workspace, and deletes none (_Manage the sites_, below);
 - how long it lives: 90 days unless you choose from 1 to 365. No key lives with no end;
 - `verifiedOnly`, on by default: on a site that everyone reads, the key reads only the notes of a
   known person, a member or a reviewer that your site identified. Turn it off only knowing that
@@ -22,7 +24,8 @@ The key is given once, in the answer that makes it. Fruitback keeps only its dig
 lose cannot be shown again, so make another and revoke the first.
 
 In the console, open « Workspace settings », then « Agents » and « New key ». Name the key, tick
-its sites, choose what the agent can do and how long the key lives, then « Create the key ». The
+its sites, choose what the agent can do, tick « Manage sites » if it creates sites, choose how long
+the key lives, then « Create the key ». The
 console shows the key once, with the line that connects Claude Code, both ready to copy.
 
 The same screen lists the keys, with when an agent last used each one (to the minute) and when it
@@ -56,6 +59,30 @@ on the pricing page. » It has these tools:
 | `create_task({ site, title, text?, status?, assignee?, priority?, dueOn?, labels? })`    | write | A task with no page and no pin, as « New task » of the console writes it, with its fields.                                                                                                                             |
 
 A key writes 30 times a minute at most.
+
+### Manage the sites
+
+A key with « Manage sites » has four more tools. They are listed only while the person who made the
+key is an owner or an admin of the workspace: Fruitback reads that role again at each request, and a
+key whose maker is now a member, or a guest, loses them at its next request.
+
+| Tool                                                        | What it does                                                                                                                                                            |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_sites({ q?, cursor? })`                               | Every site of the workspace, 50 at a time: its address, its visibility, its destinations, its notes by stage, and `inKey`, whether this key reads its notes.            |
+| `get_site({ id })`                                          | One site of the workspace, and its statuses with the notes of Fruitback in each.                                                                                        |
+| `create_site({ origin })`                                   | A new site that only the members see, over `https` (or `http` on `localhost`). A site of that origin that exists is given back as it is, and the key does not gain it.  |
+| `update_site({ id, visibility?, destination?, statuses? })` | Who sees the notes of a site of the key, where they go (`null`: they stay in Fruitback), and statuses to add or change. Each value is checked as the console checks it. |
+
+- A site that `create_site` makes is added to the sites of the key, up to 20. A key that names 20
+  sites already still creates it, and the answer says that the key does not read it (`inKey: false`,
+  with a `warning`): add it to a key in the console.
+- The person who made the key creates 10 sites an hour at most, with the extension and every key
+  together.
+- `update_site` changes only the sites that the key names. A site with two destinations or more keeps
+  them: change them in the console. A status is removed in the console only.
+- No tool deletes a site.
+- Each site created or changed is in the log of the key, with « Created a site » or « Changed a
+  site ».
 
 ### The tasks that Fruitback keeps
 
@@ -135,8 +162,8 @@ in the console, and gets tokens that it renews itself.
 3. Read who asks: the host in large is where the answer goes, `claude.ai`. The name under it is
    the one the app gave itself; anybody can choose any name, so trust the host.
 4. Choose the workspace (one where you are an owner or an admin), the sites, « Read » or
-   « Read and write » (never more than the app asked), the days it lives, and Only the notes of
-   known people, as for a key. Then Allow claude.ai. You go back to claude.ai, connected.
+   « Read and write » (never more than the app asked), « Manage sites » when the app asked the
+   scope `sites`, the days it lives, and Only the notes of known people, as for a key. Then Allow claude.ai. You go back to claude.ai, connected.
 
 The connection is a row of « Agents », with the chip « OAuth · claude.ai », its last use, its end and
 its writes. « Revoke » ends it at once: its tokens stop, and claude.ai must ask you again. claude.ai
@@ -497,6 +524,8 @@ public site unless you chose otherwise. What the agent then does is yours to bou
   request, never push.
 - A key `write` on a site that everyone reads is a choice made knowing it: anybody can leave a
   note there, and the agent replies on the page where every visitor reads it.
+- A key with « Manage sites » can make the notes of its sites visible to every visitor, and send
+  them to another tracker of the workspace. Give it only to an agent that needs it.
 - Give a key the sites it needs and the shortest life that works, and revoke it when the job ends.
 - Read the log of its writes in the console.
 

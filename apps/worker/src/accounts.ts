@@ -239,6 +239,11 @@ export type AgentKey = {
   sites: SharedSite[];
   write: boolean;
   /**
+   * FRU-780: the key lists, reads, creates and changes the sites of its workspace. It is of no use
+   * when its member cannot `manage-sites`: `grantOf` reads the role at each request.
+   */
+  manageSites: boolean;
+  /**
    * On a site that everyone reads, the key reads only the notes of a known person: decision 7 of
    * `agents.md`. The team turns it off at the creation of the key, knowing it.
    */
@@ -284,13 +289,19 @@ export type OAuthToken = {
 export const AGENT_KEY_USE_STEP_MS = 60_000;
 
 /** One write of an agent key (FRU-464). `status`: the status it set, for `action: 'status'`. */
+/** What an agent key writes, as its log names it: `AgentWrite`. */
+export const AGENT_WRITE_ACTIONS = ['reply', 'status', 'task', 'create', 'site-create', 'site-update'] as const;
+
 export type AgentWrite = {
   key: string;
   keyName: string;
   site: string;
   note: string;
-  /** FRU-659: `task`, the fields of a task (`update_task`); `create`, a task written (`create_task`), with its status. */
-  action: 'reply' | 'status' | 'task' | 'create';
+  /**
+   * FRU-659: `task`, the fields of a task (`update_task`); `create`, a task written (`create_task`), with its status.
+   * FRU-780: `site-create` and `site-update`, a site made or changed. `note` is then empty.
+   */
+  action: (typeof AGENT_WRITE_ACTIONS)[number];
   status?: string;
   at: number;
 };
@@ -908,6 +919,20 @@ export type AccountStore = {
   agentKeys(workspace: string): Promise<AgentKey[]>;
   /** Deletes an agent key. `false` when it is not a key of this workspace. */
   revokeAgentKey(workspace: string, key: string): Promise<boolean>;
+  /**
+   * FRU-780: adds a site of `workspace` to the sites of one of its agent keys.
+   *
+   * - `added`: the key names the site now;
+   * - `present`: the key named it already;
+   * - `full`: the key names `max` sites, and nothing is written;
+   * - `not-found`: the key or the site is not of this workspace.
+   */
+  addAgentKeySite(
+    workspace: string,
+    key: string,
+    site: string,
+    max: number,
+  ): Promise<'added' | 'present' | 'full' | 'not-found'>;
   /**
    * The agent key of this digest and the reach of the member who made it, read now in one
    * statement. `undefined`: no key has this digest, or its member left, was removed or is suspended.

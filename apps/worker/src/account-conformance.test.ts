@@ -143,6 +143,37 @@ const VIOLATIONS: Violation<AccountStore>[] = [
     },
   },
   {
+    breaks: 'keeps the right sites of a key, off for a key that does not ask it (FRU-780)',
+    by: 'writes no right sites',
+    replace: { from: 'can_manage_sites: key.manageSites,', to: 'can_manage_sites: false,' },
+  },
+  {
+    breaks: 'keeps the right sites of a key, off for a key that does not ask it (FRU-780)',
+    by: 'reads every key with the right sites',
+    replace: { from: 'manageSites: row.can_manage_sites,', to: 'manageSites: true,' },
+  },
+  {
+    breaks: 'adds a site to an agent key up to its limit, and never a site or a key of another workspace (FRU-780)',
+    by: 'adds a site past the limit of a key',
+    replace: { from: "if (named.length >= max) return 'full';", to: '' },
+  },
+  {
+    breaks: 'adds a site to an agent key up to its limit, and never a site or a key of another workspace (FRU-780)',
+    by: 'adds a site of any workspace',
+    replace: {
+      from: '.where(and(eq(sites.workspace_id, workspace), eq(sites.id, site)))\n          .limit(1);',
+      to: '.where(eq(sites.id, site))\n          .limit(1);',
+    },
+  },
+  {
+    breaks: 'adds a site to an agent key up to its limit, and never a site or a key of another workspace (FRU-780)',
+    by: 'adds a site to a key of any workspace',
+    replace: {
+      from: '.where(and(eq(agent_keys.workspace_id, workspace), eq(agent_keys.id, key)))',
+      to: '.where(eq(agent_keys.id, key))',
+    },
+  },
+  {
     breaks: 'notes the last use of an agent key, at most once a step, and of that key only (FRU-462)',
     by: 'writes the last use at each request',
     replace: {

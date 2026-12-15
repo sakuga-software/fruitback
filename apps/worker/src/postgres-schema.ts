@@ -559,6 +559,8 @@ export const agent_keys = pgTable(
     name: text('name').notNull(),
     key_hash: text('key_hash'),
     can_write: boolean('can_write').notNull(),
+    /** FRU-780: the key lists, reads, creates and changes the sites of its workspace. */
+    can_manage_sites: boolean('can_manage_sites').notNull().default(false),
     verified_only: boolean('verified_only').notNull(),
     created_by: text('created_by').notNull(),
     created_at: instant('created_at').notNull(),

@@ -29,7 +29,9 @@ Mathieu answered three questions on 2026-10-26, and took the four recommendation
   MCP asks, for a client that connects from a page (a connector of claude.ai).
 - **A key reaches one workspace, never more, and only the sites it names.** Its rights are never more
   than the role of the member who made it, read again at each request. That member removed or
-  demoted, the key reaches what the member reaches now, or nothing.
+  demoted, the key reaches what the member reaches now, or nothing. Since FRU-780 a key with the
+  right `sites` also reads the address, the visibility and the counts of every site of its
+  workspace, but never a note of a site it does not name (_The sites of a workspace_).
 - **The agent reads the whole note**: text, page, selector, component, file and line, screenshot,
   replies, status, and `reporter.verified`. File and line are what make a note usable by an agent of
   code.
@@ -61,16 +63,18 @@ Read on `main` on 2026-10-26.
 
 ### The tools of the server
 
-| Tool                                                                             | Right | What it does                                                                                                                                                                  |
-| -------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_notes({ site, stage?, status?, since?, q?, cursor?, …filters of a task })` | read  | The notes of a site and its tasks written by hand (FRU-708), newest first, each whole, with its `kind`. `since` is a date; the filters of a task are the console's (FRU-659). |
-| `get_note({ id })`                                                               | read  | One note, its replies and its status.                                                                                                                                         |
-| `notes_as_text({ site, page? })`                                                 | read  | The text of FRU-109, for a site or one page. A whole site ends with its tasks written by hand (FRU-658), under « Tasks with no page ».                                        |
-| `reply_to_note({ id, body })`                                                    | write | A reply in the thread, said to be from an agent.                                                                                                                              |
-| `set_note_status({ id, status })`                                                | write | A status of the site, for a note that the worker keeps.                                                                                                                       |
-| `task_choices({})`                                                               | read  | The labels of the workspace and its members who are not guests (FRU-659).                                                                                                     |
-| `update_task({ id, status?, assignee?, priority?, dueOn?, labels? })`            | write | The status and the fields of a task that the worker keeps (FRU-659).                                                                                                          |
-| `create_task({ site, title, text?, status?, …fields })`                          | write | A task with no page and no pin, as « New task » of the console (FRU-657, FRU-659).                                                                                            |
+| Tool                                                                                   | Right | What it does                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_notes({ site, stage?, status?, since?, q?, cursor?, …filters of a task })`       | read  | The notes of a site and its tasks written by hand (FRU-708), newest first, each whole, with its `kind`. `since` is a date; the filters of a task are the console's (FRU-659). |
+| `get_note({ id })`                                                                     | read  | One note, its replies and its status.                                                                                                                                         |
+| `notes_as_text({ site, page? })`                                                       | read  | The text of FRU-109, for a site or one page. A whole site ends with its tasks written by hand (FRU-658), under « Tasks with no page ».                                        |
+| `reply_to_note({ id, body })`                                                          | write | A reply in the thread, said to be from an agent.                                                                                                                              |
+| `set_note_status({ id, status })`                                                      | write | A status of the site, for a note that the worker keeps.                                                                                                                       |
+| `task_choices({})`                                                                     | read  | The labels of the workspace and its members who are not guests (FRU-659).                                                                                                     |
+| `update_task({ id, status?, assignee?, priority?, dueOn?, labels? })`                  | write | The status and the fields of a task that the worker keeps (FRU-659).                                                                                                          |
+| `create_task({ site, title, text?, status?, …fields })`                                | write | A task with no page and no pin, as « New task » of the console (FRU-657, FRU-659).                                                                                            |
+| `list_sites({ q?, cursor? })`, `get_site({ id })`                                      | sites | The sites of the workspace: address, visibility, destinations, notes by stage, statuses (FRU-780).                                                                            |
+| `create_site({ origin })`, `update_site({ id, visibility?, destination?, statuses? })` | sites | A site made, added to the key; a site of the key changed (FRU-780).                                                                                                           |
 
 A key with the right `read` only gets the read tools: a write tool is not listed to it, and is
 refused if called. On a worker that keeps no task (`FRUITBACK_TASKS=off`, FRU-651), no key gets
@@ -207,7 +211,7 @@ with no key, nothing leaves.
   the way for an agent with no browser, and keeps working beside it.
 - **A connection is an agent key with no secret**, tied to its client (`agent_keys.client_id`). The
   person chooses on the consent page what a key names: one workspace, its sites, `read` or `write`,
-  the days (90 by default, 365 at most), `verifiedOnly` on by default. The same member read again at
+  `sites` when the client asked that scope (FRU-780), the days (90 by default, 365 at most), `verifiedOnly` on by default. The same member read again at
   each request, the same log of writes, the same limit of 20, the same « Revoke » in « Agents ». There
   is one model of rights, not two.
 - **Our own server, in `oauth.ts`, and no plugin of better-auth.**
@@ -382,6 +386,52 @@ critical, and Mathieu merges it.
   drop the note.
 - A read of the sessions that fails is said in the log, and the notes come with no line.
 - The `404` of `/fire` is FRU-627: `routine-gone`, above.
+
+## The sites of a workspace (FRU-780)
+
+### The rules, in short
+
+- **A key can hold the right `sites`**, the box « Manage sites » of « New key » and of the consent
+  page, the scope `sites` of OAuth. In the API and the store it is `manageSites`
+  (`agent_keys.can_manage_sites`): `sites` is the list of the sites of a key. A key made before is
+  `false`, and gains nothing.
+- **It holds only while the member who made the key may `manage-sites`** (owner, admin), read again
+  at each request by `grantOf`, as `write`. A key of one run of a Cursor agent never holds it.
+- **Four tools, and no deletion**: `list_sites`, `get_site`, `create_site`, `update_site`
+  (`agent-site-tools.ts`). A site is deleted in the console only.
+- **Each rule is the rule of the route that does the same for a person, called and not copied**:
+  - the reads are those of the Sites screen, `readSitePage` and `readableSite` of `console-sites.ts`;
+  - `create_site` is `POST /session/sites` of the extension: `addableOrigin` (https, or the
+    loopback), `members`, an existing site given back as it is, and `chargeSiteAdd`, the hourly
+    counter of the member;
+  - `update_site` is the popup and the console: `visibilityOf`, `placesWith` (that is, `placeOf`) for
+    the destination, `readStatusBody` and `statusSourceOf` for a status. Nothing is written before
+    every value is read.
+- **A site that the key creates is added to the key, up to `MAX_KEY_SITES`**, in one transaction that
+  holds the row of the key. Past it the site is made all the same, and the answer says that the key
+  does not read it. A site that exists is never added: a key gains no site because it names an origin.
+- **`update_site` changes the sites of the key only.** `list_sites` and `get_site` read every site
+  of the workspace, which the member reads already.
+- **Each write counts in the limit of the key and is in its log**: `site-create`, `site-update`, with
+  no note. A site that `create_site` gives back writes nothing, and counts in the limit of the key
+  for nothing; it counts in the ten sites an hour of the member, as in the extension.
+
+### What was chosen by default (2026-12-15), and Mathieu can change
+
+1. **No `name`.** The ticket gives `create_site` and `update_site` a `name`, but a site has no name:
+   the console shows its address. A name is a column, a migration and a field of the console; it waits
+   for its own ticket. Both tools refuse `name` as an argument they do not take.
+2. **`update_site` on the sites of the key**, not on every site of the workspace: a key that reads no
+   note of a site changes nothing on it, as « never more than asked ».
+3. **The hourly counter of the member, shared with the extension**: 10 sites an hour for one person,
+   whatever the way. A counter per key would let one member make 200 sites an hour with 20 keys.
+4. **`statuses` adds or changes**, as `POST …/statuses` of the console, one status at a time; a status
+   the site cannot hold more of is answered in `refused`. Removal moves notes, and stays in the console.
+5. **`destination` is the first place**, as the popup sets it; a site with two places or more keeps
+   them (`site-has-destinations`), as the popup and `/destination` of the console refuse it.
+6. **A key with the right `sites` still names one site at least.** `grantOf` gives no grant to a key
+   that reaches no site, so a key cannot create the first site of a workspace: that is made in the
+   console, or with the extension.
 
 ## The decisions
 

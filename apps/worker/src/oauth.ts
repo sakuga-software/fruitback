@@ -1,7 +1,7 @@
 import { isOneOf } from './one-of.ts';
 import { json } from './http.ts';
 import { type AccountStore, MAX_AGENT_KEYS, type OAuthClient, can } from './accounts.ts';
-import { type AgentGrant, DEFAULT_KEY_DAYS, daysOf, grantOf, sitesOf } from './agent-keys.ts';
+import { type AgentGrant, DEFAULT_KEY_DAYS, daysOf, grantOf, manageSitesOf, sitesOf } from './agent-keys.ts';
 import { MAX_BODY_BYTES, parseJsonObject, readBoundedText } from './bounded-body.ts';
 import type { Kv } from './kv.ts';
 import { MCP_PATH } from './mcp.ts';
@@ -44,9 +44,14 @@ const REGISTRATION_WINDOW_MS = 60 * 60 * 1000;
 export const UNAPPROVED_CLIENT_MS = 24 * 60 * 60 * 1000;
 export const MAX_REDIRECT_URIS = 5;
 export const MAX_CLIENT_NAME = 60;
-/** The rights of a key, as scopes. */
-export const SCOPES = ['read', 'write'] as const;
+/** The rights of a key, as scopes. FRU-780: `sites` is the right `manageSites`. */
+export const SCOPES = ['read', 'write', 'sites'] as const;
 type Scope = (typeof SCOPES)[number];
+
+/** The scopes of a connection, as its tokens name them. */
+function scopeOf(key: { write: boolean; manageSites: boolean }): string {
+  return ['read', ...(key.write ? ['write'] : []), ...(key.manageSites ? ['sites'] : [])].join(' ');
+}
 
 const DAY_MS = 86_400_000;
 const ACCESS_PREFIX = 'fba_';
@@ -181,7 +186,7 @@ const answeredKey = (hash: string) => `fruitback:oauth-answered:${hash}`;
 const codeKey = (hash: string) => `fruitback:oauth-code:${hash}`;
 const codeSpentKey = (hash: string) => `fruitback:oauth-code-spent:${hash}`;
 
-/** The scopes of a request: absent is both, a list of known ones, or `undefined` for an unknown one. */
+/** The scopes of a request: absent is all of them, a list of known ones, or `undefined` for an unknown one. */
 function scopesOf(value: string | null): Scope[] | undefined {
   if (value === null || value.trim() === '') return [...SCOPES];
   const asked = value.trim().split(/\s+/);
@@ -373,7 +378,7 @@ async function authorize(params: URLSearchParams, context: OAuthContext, now: nu
     return refuse('invalid_request', 'PKCE with S256 is required.');
   }
   const scopes = scopesOf(params.get('scope'));
-  if (scopes === undefined) return refuse('invalid_scope', `The scopes are ${SCOPES.join(' and ')}.`);
+  if (scopes === undefined) return refuse('invalid_scope', `The scopes are ${SCOPES.join(', ')}.`);
   const resource = params.get('resource');
   if (resource !== null && resource !== `${context.issuer}${MCP_PATH}`) {
     return refuse('invalid_target', 'This server gives tokens for its /mcp only.');
@@ -547,7 +552,7 @@ async function issue(
       token_type: 'Bearer',
       expires_in: Math.max(1, Math.floor((accessEnds - now) / 1000)),
       refresh_token: refreshToken,
-      scope: found.key.write ? 'read write' : 'read',
+      scope: scopeOf(found.key),
     },
     headers,
   );
@@ -721,6 +726,10 @@ export async function handleConsoleOAuth(
   if (body.rights !== 'read' && body.rights !== 'write') return say(400, { error: 'invalid-rights' });
   // Never more than the client asked.
   if (body.rights === 'write' && !pending.scopes.includes('write')) return say(400, { error: 'invalid-rights' });
+  const manageSites = manageSitesOf(body.manageSites);
+  if (manageSites === undefined || (manageSites && !pending.scopes.includes('sites'))) {
+    return say(400, { error: 'invalid-manage-sites' });
+  }
   const days = daysOf(body.days);
   if (days === undefined) return say(400, { error: 'invalid-days' });
   const verifiedOnly = body.verifiedOnly === undefined ? true : body.verifiedOnly;
@@ -736,6 +745,7 @@ export async function handleConsoleOAuth(
     name: client.name,
     sites,
     write: body.rights === 'write',
+    manageSites,
     verifiedOnly,
     createdBy: account.id,
     clientId: client.id,

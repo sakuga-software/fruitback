@@ -3,6 +3,7 @@ import {
   type AccountStore,
   type Destination,
   MAX_DESTINATIONS,
+  type Site,
   VISIBILITIES,
   type Visibility,
   can,
@@ -67,6 +68,62 @@ function idOf(value: unknown): string | undefined | null {
   return typeof value === 'string' && value !== '' && value.length <= 200 ? value : null;
 }
 
+/** A place that a body names: a connector, and a team and a project at its tracker. */
+export type AskedPlace = { connector: string; teamId?: string; projectId?: string };
+
+/**
+ * The place of a body: `null` is « Fruitback », no place; `undefined` is no change; `invalid` is
+ * anything else than an object of short ids.
+ */
+export function readPlace(value: unknown): AskedPlace | null | undefined | 'invalid' {
+  if (value === null || value === undefined) return value;
+  if (typeof value !== 'object' || Array.isArray(value)) return 'invalid';
+  const fields = value as Record<string, unknown>;
+  const [connector, teamId, projectId] = [idOf(fields.connector), idOf(fields.teamId), idOf(fields.projectId)];
+  if (connector === undefined || connector === null || teamId === null || projectId === null) return 'invalid';
+
+  return {
+    connector,
+    ...(teamId === undefined ? {} : { teamId }),
+    ...(projectId === undefined ? {} : { projectId }),
+  };
+}
+
+/**
+ * The places of a site after a change of its default place, checked by `placeOf` and not yet
+ * written. The chosen place replaces the first; the other places stay after it. `null` empties the
+ * list, but never the list of a site with two places or more.
+ */
+export async function placesWith(
+  tracker: TrackerContext,
+  workspace: string,
+  site: Pick<Site, 'destinations'>,
+  asked: AskedPlace | null,
+): Promise<
+  | { ok: true; places: Destination[] }
+  | { ok: false; error: 'site-has-destinations' | 'invalid-place' | 'tracker-unavailable' }
+> {
+  if (asked === null) {
+    return site.destinations.length > 1 ? { ok: false, error: 'site-has-destinations' } : { ok: true, places: [] };
+  }
+  let chosen: Destination | undefined;
+  try {
+    chosen = await placeOf(tracker, workspace, asked);
+  } catch (error) {
+    if (error instanceof UnknownPlace) return { ok: false, error: 'invalid-place' };
+    if (error instanceof StoreError) return { ok: false, error: 'tracker-unavailable' };
+    throw error;
+  }
+  // A connector of another workspace answers like a place that does not exist.
+  if (chosen === undefined) return { ok: false, error: 'invalid-place' };
+  const picked = chosen;
+  // The default place is replaced, and the other places of the site stay after it: flipping the
+  // list in the popup does not pile places up.
+  const others = site.destinations.slice(1).filter((each) => keyOf(each) !== keyOf(picked));
+
+  return { ok: true, places: [picked, ...others].slice(0, MAX_DESTINATIONS) };
+}
+
 /** The workspace named by a request, with the role read now: `manage-sites`, or an answer. */
 async function managed(
   context: SiteSettingsContext,
@@ -124,22 +181,8 @@ export async function setSessionSite(request: Request, context: SiteSettingsCont
     return { status: 400, body: { error: 'invalid-visibility' } };
   }
   const visibility = askedVisibility as Visibility | undefined;
-  let asked: { connector: string; teamId?: string; projectId?: string } | null | undefined;
-  if (askedPlace === null) asked = null;
-  else if (askedPlace !== undefined) {
-    if (typeof askedPlace !== 'object' || Array.isArray(askedPlace))
-      return { status: 400, body: { error: 'invalid-place' } };
-    const fields = askedPlace as Record<string, unknown>;
-    const [connector, teamId, projectId] = [idOf(fields.connector), idOf(fields.teamId), idOf(fields.projectId)];
-    if (connector === undefined || connector === null || teamId === null || projectId === null) {
-      return { status: 400, body: { error: 'invalid-place' } };
-    }
-    asked = {
-      connector,
-      ...(teamId === undefined ? {} : { teamId }),
-      ...(projectId === undefined ? {} : { projectId }),
-    };
-  }
+  const asked = readPlace(askedPlace);
+  if (asked === 'invalid') return { status: 400, body: { error: 'invalid-place' } };
   if (visibility === undefined && asked === undefined) return { status: 400, body: { error: 'invalid-body' } };
 
   const allowed = await managed(context, body.workspace);
@@ -151,27 +194,13 @@ export async function setSessionSite(request: Request, context: SiteSettingsCont
 
   // Both are read before anything is written: a bad place changes no visibility.
   let places: Destination[] | undefined;
-  if (asked === null) {
-    if (site.destinations.length > 1) {
-      return { status: 409, body: { error: 'site-has-destinations', count: site.destinations.length } };
+  if (asked !== undefined) {
+    const placed = await placesWith(context.tracker, workspace, site, asked);
+    if (!placed.ok && placed.error === 'site-has-destinations') {
+      return { status: 409, body: { error: placed.error, count: site.destinations.length } };
     }
-    places = [];
-  } else if (asked !== undefined) {
-    let chosen: Destination | undefined;
-    try {
-      chosen = await placeOf(context.tracker, workspace, asked);
-    } catch (error) {
-      if (error instanceof UnknownPlace) return { status: 400, body: { error: 'invalid-place' } };
-      if (error instanceof StoreError) return { status: 502, body: { error: 'tracker-unavailable' } };
-      throw error;
-    }
-    // A connector of another workspace answers like a place that does not exist.
-    if (chosen === undefined) return { status: 400, body: { error: 'invalid-place' } };
-    const picked = chosen;
-    // The default place is replaced, and the other places of the site stay after it: flipping the
-    // list in the popup does not pile places up.
-    const others = site.destinations.slice(1).filter((each) => keyOf(each) !== keyOf(picked));
-    places = [picked, ...others].slice(0, MAX_DESTINATIONS);
+    if (!placed.ok) return { status: placed.error === 'invalid-place' ? 400 : 502, body: { error: placed.error } };
+    places = placed.places;
   }
 
   // FRU-554: the kinds the answer names, read before anything is written. Read after, a store that

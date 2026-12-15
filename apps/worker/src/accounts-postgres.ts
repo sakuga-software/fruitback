@@ -39,6 +39,7 @@ import {
   type AgentSession,
   AGENT_KEY_USE_STEP_MS,
   AGENT_WRITES_LISTED,
+  AGENT_WRITE_ACTIONS,
   type AgentKey,
   type AgentWrite,
   type Connector,
@@ -940,6 +941,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
         name: row.name,
         sites: named.filter((each) => each.key === row.id).map(({ id, origin }) => ({ id, origin })),
         write: row.can_write,
+        manageSites: row.can_manage_sites,
         verifiedOnly: row.verified_only,
         createdBy: row.created_by,
         createdAt: row.created_at,
@@ -1789,6 +1791,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
           key_hash: key.keyHash ?? null,
           client_id: key.clientId ?? null,
           can_write: key.write,
+          can_manage_sites: key.manageSites,
           verified_only: key.verifiedOnly,
           created_by: key.createdBy,
           created_at: key.createdAt,
@@ -1804,6 +1807,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
           name: key.name,
           sites: found,
           write: key.write,
+          manageSites: key.manageSites,
           verifiedOnly: key.verifiedOnly,
           createdBy: key.createdBy,
           createdAt: key.createdAt,
@@ -1833,6 +1837,33 @@ export function createPostgresAccountStore(database: Database): AccountStore {
       );
 
       return gone.length > 0;
+    },
+
+    async addAgentKeySite(workspace, key, site, max) {
+      return transaction(async (tx) => {
+        // The key row is held, so two sites added at once count each other.
+        const [held] = await tx
+          .select({ id: agent_keys.id })
+          .from(agent_keys)
+          .where(and(eq(agent_keys.workspace_id, workspace), eq(agent_keys.id, key)))
+          .for('update');
+        if (held === undefined) return 'not-found';
+        const [found] = await tx
+          .select({ id: sites.id })
+          .from(sites)
+          .where(and(eq(sites.workspace_id, workspace), eq(sites.id, site)))
+          .limit(1);
+        if (found === undefined) return 'not-found';
+        const named = await tx
+          .select({ site: agent_key_sites.site_id })
+          .from(agent_key_sites)
+          .where(eq(agent_key_sites.key_id, key));
+        if (named.some((each) => each.site === site)) return 'present';
+        if (named.length >= max) return 'full';
+        await tx.insert(agent_key_sites).values({ key_id: key, site_id: site });
+
+        return 'added';
+      });
     },
 
     async recordAgentWrite(workspace, write) {
@@ -1866,7 +1897,7 @@ export function createPostgresAccountStore(database: Database): AccountStore {
         keyName: row.key_name,
         site: row.site_id,
         note: row.note_id,
-        action: row.action === 'status' || row.action === 'task' || row.action === 'create' ? row.action : 'reply',
+        action: AGENT_WRITE_ACTIONS.find((action) => action === row.action) ?? 'reply',
         ...(row.status === null ? {} : { status: row.status }),
         at: row.at,
       }));

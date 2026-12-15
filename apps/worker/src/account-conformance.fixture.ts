@@ -1742,6 +1742,51 @@ export function accountCases(it: Declare<AccountStore>): void {
     assert.equal(await store.agentKeyOf('one-too-many'), undefined);
   });
 
+  it('keeps the right sites of a key, off for a key that does not ask it (FRU-780)', async (store) => {
+    const { alice, workspace } = await world(store);
+    const site = await store.addSite(workspace.id, { origin: 'https://acme.dev', visibility: 'members' });
+    const plain = await store.createAgentKey(workspace.id, agentKey(alice.id, [site.id]));
+    const manager = await store.createAgentKey(workspace.id, {
+      ...agentKey(alice.id, [site.id]),
+      manageSites: true,
+      keyHash: 'manager',
+    });
+    assert.ok(typeof plain === 'object' && typeof manager === 'object');
+
+    assert.equal(plain.manageSites, false);
+    assert.equal(manager.manageSites, true);
+    assert.equal((await store.agentKeyOf('digest-of-the-key'))?.key.manageSites, false);
+    assert.equal((await store.agentKeyOf('manager'))?.key.manageSites, true);
+  });
+
+  it('adds a site to an agent key up to its limit, and never a site or a key of another workspace (FRU-780)', async (store) => {
+    const { alice, workspace } = await world(store);
+    const { bob, workspace: other } = await otherWorld(store);
+    const first = await store.addSite(workspace.id, { origin: 'https://one.acme.dev', visibility: 'members' });
+    const second = await store.addSite(workspace.id, { origin: 'https://two.acme.dev', visibility: 'members' });
+    const third = await store.addSite(workspace.id, { origin: 'https://three.acme.dev', visibility: 'members' });
+    const theirSite = await store.addSite(other.id, { origin: 'https://globex.dev', visibility: 'members' });
+    const key = await store.createAgentKey(workspace.id, agentKey(alice.id, [first.id]));
+    const theirs = await store.createAgentKey(other.id, { ...agentKey(bob.id, [theirSite.id]), keyHash: 'theirs' });
+    assert.ok(typeof key === 'object' && typeof theirs === 'object');
+
+    assert.equal(await store.addAgentKeySite(workspace.id, key.id, first.id, 2), 'present');
+    assert.equal(await store.addAgentKeySite(workspace.id, key.id, second.id, 2), 'added');
+    assert.equal(await store.addAgentKeySite(workspace.id, key.id, third.id, 2), 'full');
+    assert.equal(await store.addAgentKeySite(workspace.id, key.id, theirSite.id, 5), 'not-found');
+    assert.equal(await store.addAgentKeySite(workspace.id, theirs.id, first.id, 5), 'not-found');
+    assert.equal(await store.addAgentKeySite(workspace.id, 'agk_none', first.id, 5), 'not-found');
+
+    assert.deepEqual(
+      (await store.agentKeyOf('digest-of-the-key'))?.key.sites.map((site) => site.id),
+      [first.id, second.id],
+    );
+    assert.deepEqual(
+      (await store.agentKeyOf('theirs'))?.key.sites.map((site) => site.id),
+      [theirSite.id],
+    );
+  });
+
   it('revokes an agent key of its workspace only', async (store) => {
     const { alice, workspace } = await world(store);
     const { bob, workspace: other } = await otherWorld(store);
@@ -1916,6 +1961,7 @@ function agentKey(account: string, sites: readonly string[]): NewAgentKey {
     name: 'Claude on CI',
     sites,
     write: true,
+    manageSites: false,
     verifiedOnly: true,
     createdBy: account,
     keyHash: 'digest-of-the-key',
