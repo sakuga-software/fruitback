@@ -21,6 +21,7 @@ export const PUBLISHED: readonly string[] = [
   'packages/element/',
   'packages/react/',
   'packages/fruitback/',
+  'packages/cli/',
 ];
 
 /** A file that a consumer of a published package can get: in its directory, and not a test. */

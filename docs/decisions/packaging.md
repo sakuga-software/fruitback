@@ -1,7 +1,7 @@
 # The published packages, and their licences
 
-Five packages, one front door, and the guard that packs all five before it believes any of them.
-How they reach npm from a tag. Plus the licence split and the two measurements that decided how it
+Five packages of the widget, one front door, and the guard that packs all five before it believes
+any of them. The command line, a sixth package apart. How they reach npm from a tag. Plus the licence split and the two measurements that decided how it
 is asserted.
 
 ## The published package
@@ -89,6 +89,26 @@ is asserted.
   esbuild preserves — four survive into the bundle — and **`zod` carries none**, so its notice
   reaches a consumer through `packages/widget/THIRD-PARTY-NOTICES.md` or not at all. `packages/shared`
   is compiled by `tsc` rather than bundled, keeps `zod` as an ordinary dependency, and owes nothing.
+
+## The command line (FRU-779)
+
+### The rules, in short
+
+- **`@fruitback/cli` is a package apart, not a part of the front door.** `fruitback` defines nothing
+  and runs in a browser; a command line runs on Node and imports no package of the widget. Its `bin`
+  is `fruitback`: `npx @fruitback/cli`, or `fruitback` after `npm i -g @fruitback/cli`.
+- **No dependency.** `fetch` and `node:util` (`parseArgs`) of Node 20 do everything. `build.ts`
+  bundles `src/bin.ts` into one file, `dist/fruitback.js`, and checks that its first line runs it
+  with `node`.
+- **`bin` names the sources in the workspace and `dist` in the tarball** (`publishConfig.bin`), as
+  `main` does in the packages of the widget. Its guard is `packages/cli/src/package.test.ts`: it packs
+  the package, installs the tarball with npm, and runs the command by its name. The guard of the
+  widget does not pack the CLI: it type-checks imports, and the CLI exports none.
+- **It calls `/mcp` and nothing else**, with an agent key, as an agent does. A command is one tool
+  of the server, so the CLI adds no route and no right. `apps/worker/src/cli-contract.test.ts` runs
+  its commands against `handleRequest`.
+- **`release-npm.yml` publishes it last**, after `fruitback`: it depends on no package, and a
+  refusal of npm for it stops no package of the widget.
 
 ## Publishing to npm (FRU-28)
 

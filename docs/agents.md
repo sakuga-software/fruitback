@@ -169,6 +169,42 @@ A server answers `401` to a key it does not take: revoked, expired, of a member 
 suspended workspace (`404` on a worker where OAuth is off). It answers `403` to a request that a
 browser sends: a page cannot call it.
 
+## Use the command line
+
+`@fruitback/cli` calls the same server from a terminal or a script, with an agent key. It needs
+Node 20 or later.
+
+```bash
+npm i -g @fruitback/cli
+fruitback login --url https://<your worker>
+```
+
+Paste the key when it asks: the terminal does not show it. The CLI takes no key as an argument.
+It checks the key with the worker, then keeps it in `~/.config/fruitback/config.json`, which only
+you can read. In CI, set `FRUITBACK_URL` and `FRUITBACK_KEY` in place of `login`.
+
+| Command                                        | Tool                                  |
+| ---------------------------------------------- | ------------------------------------- |
+| `fruitback notes list --site <id> [--all]`     | `list_notes`, every page with `--all` |
+| `fruitback notes show <id>`                    | `get_note`                            |
+| `fruitback notes text --site <id> [--page …]`  | `notes_as_text`                       |
+| `fruitback notes reply <id> [<text>\|-]`       | `reply_to_note`                       |
+| `fruitback notes status <id> <status>`         | `set_note_status`                     |
+| `fruitback tasks choices`                      | `task_choices`                        |
+| `fruitback tasks create --site <id> --title …` | `create_task`                         |
+| `fruitback tasks update <id> …`                | `update_task`                         |
+| `fruitback tools`                              | the tools that the key can use        |
+
+A status with no source is one that Fruitback keeps: `done` is `own:done`. In `tasks update`, `none`
+clears a field. `notes list` takes the filters of `list_notes` as options (`--stage`, `--status`,
+`--since`, `--q`, `--assignee`, `--priority`, `--label`, `--due`, `--archived`). `--json` gives the
+answer of the worker for a script or an agent, with its notice. Without `--json`, the CLI takes the
+control characters out of the text of a note before the terminal shows it.
+
+A command that the key cannot use, a refusal of the worker, or a key it does not take ends with the
+code 1 and its reason; a wrong command or option ends with the code 2. The CLI never sends a write
+again: if `tasks create` says that the task may have been written, look for it first.
+
 ## Start an agent on a note
 
 A site can call your agent when a note arrives, so that nobody has to ask it. It is off for every

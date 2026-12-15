@@ -1,0 +1,47 @@
+{
+  "name": "@fruitback/cli",
+  "version": "0.9.0",
+  "description": "The Fruitback command line: read the notes of your sites, reply to them and change their status from a terminal.",
+  "homepage": "https://github.com/sakuga-software/fruitback#readme",
+  "bugs": "https://github.com/sakuga-software/fruitback/issues",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sakuga-software/fruitback.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "fruitback": "./src/bin.ts"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "type": "module",
+  "publishConfig": {
+    "bin": {
+      "fruitback": "./dist/fruitback.js"
+    },
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node build.ts",
+    "format": "oxfmt --check .",
+    "format:fix": "oxfmt .",
+    "lint": "oxlint .",
+    "prepack": "pnpm build",
+    "test": "node --test ${FRUITBACK_TEST_CONCURRENCY:+--test-concurrency=$FRUITBACK_TEST_CONCURRENCY} 'src/**/*.test.ts'",
+    "test:watch": "node --test --watch 'src/**/*.test.ts'",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "esbuild": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

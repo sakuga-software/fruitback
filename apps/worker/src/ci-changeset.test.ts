@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, it } from 'vitest';
 import { PUBLISHED, isChangeset, withoutChangeset } from '../../../tools/ci/changeset.ts';
 
@@ -15,7 +15,11 @@ const ROOT = new URL('../../../', import.meta.url);
 
 describe('the changeset of a pull request', () => {
   it('watches every package that goes to npm, and only those', () => {
-    const packages = ['shared', 'widget', 'element', 'react', 'fruitback', 'element-x'].flatMap((directory) => {
+    // Every directory of `packages/`, so that a new package is read too.
+    const directories = readdirSync(new URL('packages/', ROOT), { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? [entry.name] : [],
+    );
+    const packages = directories.flatMap((directory) => {
       try {
         const manifest = JSON.parse(readFileSync(new URL(`packages/${directory}/package.json`, ROOT), 'utf8')) as {
           private?: boolean;

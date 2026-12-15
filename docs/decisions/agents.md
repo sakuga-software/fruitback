@@ -112,7 +112,10 @@ with no key, nothing leaves.
 - **Fruitback calling a model itself.** One more key to hold, a bill, and one more processor in the
   notice of every integrator.
 - **A local MCP package in stdio, on the connect flow.** It reuses the session of a person, but a
-  person approves each session with a word: no session can start elsewhere with nobody there.
+  person approves each session with a word: no session can start elsewhere with nobody there. The
+  command line of FRU-779 (`packages/cli`) is no MCP server: it calls `/mcp` with an agent key, one
+  tool for each command, for a person or a script with no client of MCP. `docs/agents.md` lists its
+  commands.
 - **Only the agent of the tracker.** It works today with Linear and GitHub, but a note that the worker
   keeps has no tracker, and a tracker does not give the note whole.
 

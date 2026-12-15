@@ -68,11 +68,13 @@ import { Fruitback } from '@fruitback/react';
 <Fruitback endpoint="https://feedback.acme.dev" clientId="acme" />;
 ```
 
-The five packages are on npm: [`fruitback`](https://www.npmjs.com/package/fruitback),
+The five packages of the widget are on npm: [`fruitback`](https://www.npmjs.com/package/fruitback),
 [`@fruitback/react`](https://www.npmjs.com/package/@fruitback/react),
 [`@fruitback/element`](https://www.npmjs.com/package/@fruitback/element),
 [`@fruitback/widget`](https://www.npmjs.com/package/@fruitback/widget) and
 [`@fruitback/shared`](https://www.npmjs.com/package/@fruitback/shared), and each has a README of its own.
+[`@fruitback/cli`](https://www.npmjs.com/package/@fruitback/cli) reads and answers the notes from a
+terminal.
 
 The instance is two files, five lines to fill, and one command, and none of them needs a clone of
 this repository:
