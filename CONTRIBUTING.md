@@ -187,6 +187,7 @@ and the GitHub connector changed in the interface, and why.
 | `packages/react`     | MIT                                               |
 | `packages/shared`    | MIT                                               |
 | `packages/widget`    | MIT                                               |
+| `packages/cli`       | MIT                                               |
 | `apps/worker`        | AGPL-3.0-only                                     |
 | `apps/extension`     | AGPL-3.0-only                                     |
 | `apps/console`       | AGPL-3.0-only                                     |

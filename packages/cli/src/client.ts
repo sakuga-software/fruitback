@@ -40,12 +40,25 @@ export function mcpUrl(worker: string): string {
     throw new CliError(`Not an address: ${worker}`, 2);
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new CliError(`Not an http address: ${worker}`, 2);
+  // Plain http sends the key in clear text: only to this machine.
+  if (url.protocol === 'http:' && !isLoopback(url.hostname)) {
+    throw new CliError(`${worker} is not https. Plain http is for a worker on this machine only.`, 2);
+  }
   const path = url.pathname.replace(/\/+$/u, '');
   url.pathname = path.endsWith('/mcp') ? path : `${path}/mcp`;
   url.search = '';
   url.hash = '';
 
   return url.toString();
+}
+
+function isLoopback(hostname: string): boolean {
+  return (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname === '[::1]' ||
+    /^127(?:\.\d{1,3}){3}$/u.test(hostname)
+  );
 }
 
 export function createClient(connection: Connection, fetcher: Fetch = fetch): Client {

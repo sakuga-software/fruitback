@@ -43,7 +43,9 @@ function record(value: unknown): Entry {
 }
 
 function statusOf(entry: Entry): string {
-  return clean(entry.stateName ?? entry.status ?? entry.stage ?? '');
+  const named = [entry.stateName, entry.status, entry.stage].find((value) => typeof value === 'string' && value !== '');
+
+  return clean(named ?? '');
 }
 
 /** A row of `notes list`: the id, the status, where, and the first words. */

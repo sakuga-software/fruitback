@@ -196,12 +196,13 @@ Work is tracked in Linear on the
 
 Two licences, split where the client/server boundary is.
 
-|                                                                                                  |               |
-| ------------------------------------------------------------------------------------------------ | ------------- |
-| `packages/widget`, `packages/shared`, `packages/fruitback`, `packages/element`, `packages/react` | **MIT**       |
-| `apps/worker`, `apps/console`, `apps/extension`                                                  | AGPL-3.0-only |
+|                                                                                                                  |               |
+| ---------------------------------------------------------------------------------------------------------------- | ------------- |
+| `packages/widget`, `packages/shared`, `packages/fruitback`, `packages/element`, `packages/react`, `packages/cli` | **MIT**       |
+| `apps/worker`, `apps/console`, `apps/extension`                                                                  | AGPL-3.0-only |
 
-The five client-side packages are MIT because they are compiled into someone else's site: a
+The command line is MIT, as the tools a client runs beside their code. The five client-side packages
+are MIT because they are compiled into someone else's site: a
 copyleft licence on code that ships inside a client's own bundle is one nobody can adopt, and the
 widget is worth nothing unadopted. The worker is AGPL-3.0-only: it is the server, the only place
 copyleft actually bites, so anyone who hosts a modified version publishes their modifications.

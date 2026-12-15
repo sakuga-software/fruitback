@@ -69,7 +69,7 @@ async function cli(world: World, key: string | undefined, args: string[], stdin 
   const out: string[] = [];
   const err: string[] = [];
   const io: Io = {
-    env: { FRUITBACK_URL: 'http://worker.test', ...(key === undefined ? {} : { FRUITBACK_KEY: key }) },
+    env: { FRUITBACK_URL: 'http://localhost', ...(key === undefined ? {} : { FRUITBACK_KEY: key }) },
     home,
     readStdin: async () => stdin,
     stdinIsTTY: false,
@@ -77,7 +77,7 @@ async function cli(world: World, key: string | undefined, args: string[], stdin 
     out: (text) => out.push(text),
     err: (text) => err.push(text),
     fetch: (url, init) =>
-      handleRequest(new Request(url.replace('http://worker.test', 'http://localhost'), init), world.env, {
+      handleRequest(new Request(url, init), world.env, {
         clientIp: '198.18.1.1',
         ...world.context,
       }),
@@ -150,6 +150,9 @@ describe('the CLI against the /mcp of the worker (FRU-779)', () => {
       shown.note.comments.some((comment: { body: string }) => comment.body.includes('Fixed in the next build.')),
       JSON.stringify(shown.note.comments),
     );
+    const human = await cli(world, write, ['notes', 'show', id]);
+    assert.match(human.out, /Reply from .+ \(agent\), /u);
+    assert.ok(human.out.includes('Fixed in the next build.'), human.out);
   });
 
   it('writes a task, then changes and clears its fields', async () => {
@@ -171,10 +174,19 @@ describe('the CLI against the /mcp of the worker (FRU-779)', () => {
     const task = JSON.parse(created.out) as { id: string; identifier: string; priority: string };
     assert.equal(task.priority, 'high');
 
+    const before = JSON.parse((await cli(world, write, ['notes', 'show', task.id, '--json'])).out);
+    assert.equal(before.task.fields.priority, 'high');
+    const human = await cli(world, write, ['notes', 'show', task.id]);
+    assert.ok(human.out.includes('Title: Check the footer'), human.out);
+    assert.match(human.out, /^Status: \S/mu);
+    assert.ok(human.out.includes('Priority: high'), human.out);
+
     const updated = await cli(world, write, ['tasks', 'update', task.id, '--priority', 'none', '--json']);
     assert.equal(updated.code, 0, updated.err);
     const shown = JSON.parse((await cli(world, write, ['notes', 'show', task.id, '--json'])).out);
-    assert.equal(shown.task.fields?.priority ?? null, null);
+    assert.equal(shown.task.kind, 'task');
+    assert.equal(shown.task.fields.priority, undefined);
+    assert.ok(!(await cli(world, write, ['notes', 'show', task.id])).out.includes('Priority:'));
   });
 
   it('says that a key `read` cannot write, and exits with an error', async () => {

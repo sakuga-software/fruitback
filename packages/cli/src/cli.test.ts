@@ -107,6 +107,14 @@ describe('the requests', () => {
     assert.throws(() => mcpUrl('ftp://acme.dev'), /Not an http address/u);
   });
 
+  it('sends a key over plain http to this machine only', () => {
+    assert.equal(mcpUrl('http://localhost:8788'), 'http://localhost:8788/mcp');
+    assert.equal(mcpUrl('http://127.0.0.1:8788'), 'http://127.0.0.1:8788/mcp');
+    assert.equal(mcpUrl('http://worker.localhost'), 'http://worker.localhost/mcp');
+    assert.throws(() => mcpUrl('http://api.acme.dev'), /not https/u);
+    assert.throws(() => mcpUrl('http://127.0.0.1.evil.dev'), /not https/u);
+  });
+
   it('sends the filters of a list, and `own:` before a status with no source', async () => {
     const { sent, fetcher } = server(() => structured({ site: 's', notes: [] }));
     await cli(
@@ -288,6 +296,33 @@ describe('login', () => {
 
     assert.equal(ran.code, 2);
     assert.match(ran.err, /Unknown option '--key'/u);
+  });
+
+  it('sends the key of the file to the worker of the file only', async () => {
+    const { fetcher } = server(() => ({}));
+    const first = await cli(['login', '--url', 'https://api.acme.dev'], {
+      fetcher,
+      stdin: 'fbk_kept',
+      env: { FRUITBACK_URL: '', FRUITBACK_KEY: '' },
+    });
+    const other = server(() => structured({ site: 's', notes: [] }));
+    const refused = await cli(['notes', 'list', '--site', 's', '--url', 'https://api.evil.dev'], {
+      fetcher: other.fetcher,
+      home: first.home,
+      env: { FRUITBACK_URL: '', FRUITBACK_KEY: '' },
+    });
+
+    assert.equal(refused.code, 1);
+    assert.match(refused.err, /is for https:\/\/api\.acme\.dev\/mcp/u);
+    assert.equal(other.sent.length, 0);
+
+    const own = await cli(['notes', 'list', '--site', 's', '--url', 'https://api.evil.dev'], {
+      fetcher: other.fetcher,
+      home: first.home,
+      env: { FRUITBACK_URL: '', FRUITBACK_KEY: 'fbk_own' },
+    });
+    assert.equal(own.code, 0, own.err);
+    assert.equal(other.sent[0]?.headers.Authorization, 'Bearer fbk_own');
   });
 
   it('then reads the worker and the key from the file', async () => {

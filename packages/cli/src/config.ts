@@ -1,6 +1,6 @@
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { CliError, type Connection } from './client.ts';
+import { CliError, type Connection, mcpUrl } from './client.ts';
 
 /**
  * Where the CLI keeps the address of the worker and the agent key: `$XDG_CONFIG_HOME/fruitback/
@@ -58,13 +58,24 @@ export async function removeStored(path: string): Promise<boolean> {
   }
 }
 
-/** The connection of this run: a flag, then the environment, then the file. */
+/**
+ * The connection of this run: a flag, then the environment, then the file.
+ *
+ * A key of the file goes only to the worker of the file. Another worker, from `--url` or
+ * `FRUITBACK_URL`, needs its own key in `FRUITBACK_KEY`: a mistyped address would get the key.
+ */
 export function connectionOf(stored: Stored, env: Env, urlFlag: string | undefined): Connection {
   const url = urlFlag ?? nonEmpty(env.FRUITBACK_URL) ?? stored.url;
-  const key = nonEmpty(env.FRUITBACK_KEY) ?? stored.key;
+  const given = nonEmpty(env.FRUITBACK_KEY);
+  const key = given ?? stored.key;
   if (url === undefined || key === undefined) {
     throw new CliError(
       'No worker or no key. Run `fruitback login --url https://<your worker>` and paste an agent key, or set FRUITBACK_URL and FRUITBACK_KEY.',
+    );
+  }
+  if (given === undefined && stored.url !== undefined && mcpUrl(url) !== mcpUrl(stored.url)) {
+    throw new CliError(
+      `The key kept by login is for ${mcpUrl(stored.url)}, not ${mcpUrl(url)}. Run \`fruitback login --url ${url}\`, or set FRUITBACK_KEY.`,
     );
   }
 

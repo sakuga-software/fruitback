@@ -172,7 +172,7 @@ browser sends: a page cannot call it.
 ## Use the command line
 
 `@fruitback/cli` calls the same server from a terminal or a script, with an agent key. It needs
-Node 20 or later.
+Node 22 or later.
 
 ```bash
 npm i -g @fruitback/cli

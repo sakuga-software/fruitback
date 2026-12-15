@@ -125,6 +125,8 @@ empty directory on every pull request, and the guide was replayed by hand on the
   nothing.
 - `packages/element` (`@fruitback/element`) and `packages/react` (`@fruitback/react`) — the widget as
   a custom element and as a React component. Each wraps `init` and `destroy`.
+- `packages/cli` (`@fruitback/cli`) — the command `fruitback`, on Node: it reads and answers the
+  notes through `/mcp` of the worker, with an agent key. No package of the widget, and no dependency.
 - `apps/playground` (`@fruitback/playground`) — the dev loop: a deliberately hostile fake client site
   with the widget mounted on it, built as a React Router 8 + Vite app with HeroUI because the
   widget's clients are React apps. Not shipped. It is deployed once, as the public demonstration

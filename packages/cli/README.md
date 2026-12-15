@@ -4,7 +4,7 @@ The command line of [Fruitback](https://fruitback.com): read the notes of your s
 set their status and change the tasks that Fruitback keeps, from a terminal or a script.
 
 It talks to the MCP server of your worker, `https://<your worker>/mcp`, with an agent key of your
-workspace. It has no dependency, and needs Node 20 or later.
+workspace. It has no dependency, and needs Node 22 or later.
 
 ## Install
 

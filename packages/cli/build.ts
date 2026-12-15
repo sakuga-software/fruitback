@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 
 /**
  * One file with no dependency, `dist/fruitback.js`, that `bin` names in the tarball. A consumer
- * runs it with Node 20 or later, which has `fetch` and `parseArgs`.
+ * runs it with Node 22 or later, which has `fetch` and `parseArgs`.
  */
 
 const OUT = 'dist/fruitback.js';
@@ -15,7 +15,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
-  target: 'node20',
+  target: 'node22',
   legalComments: 'none',
 });
 await chmod(OUT, 0o755);
