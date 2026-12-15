@@ -5,6 +5,7 @@ import { SITES_LISTED, SITE_TOOLS_NAMES } from './agent-site-tools.ts';
 import { type World, callOn, memberOf, signInTo, workspaceIn, worlds } from './console-world.fixture.ts';
 import { rowsOf } from './postgres.fixture.ts';
 import { ADDS_PER_ACCOUNT } from './session-site-add.ts';
+import { AGENT_WRITE_LIMIT } from './agent-tools.ts';
 
 /**
  * The tools of the sites of `/mcp` (FRU-780): a key with the right `manageSites` lists, reads,
@@ -257,6 +258,20 @@ describe('create_site (FRU-780)', () => {
       'No site of this key has this id.',
     );
     assert.deepEqual(await writesOf(made.id), []);
+  });
+
+  it('gives back a site that exists without a write of the key, so the last write of the minute stays', async () => {
+    const { world, shop, key } = await acme();
+    const made = await key({ manageSites: true });
+    for (let index = 1; index < AGENT_WRITE_LIMIT; index += 1) {
+      const changed = await answered(world, made.secret, 'update_site', { id: shop.id, visibility: 'members' });
+      assert.equal(changed.site.id, shop.id, `write ${index}`);
+    }
+
+    const given = await answered(world, made.secret, 'create_site', { origin: 'https://blog.acme.dev' });
+    assert.equal(given.created, false);
+    const last = await answered(world, made.secret, 'update_site', { id: shop.id, visibility: 'everyone' });
+    assert.equal(last.site.visibility, 'everyone');
   });
 
   it('refuses an origin that is not over https, but takes localhost', async () => {

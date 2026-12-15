@@ -413,7 +413,8 @@ critical, and Mathieu merges it.
 - **`update_site` changes the sites of the key only.** `list_sites` and `get_site` read every site
   of the workspace, which the member reads already.
 - **Each write counts in the limit of the key and is in its log**: `site-create`, `site-update`, with
-  no note.
+  no note. A site that `create_site` gives back writes nothing, and counts in the limit of the key
+  for nothing; it counts in the ten sites an hour of the member, as in the extension.
 
 ### What was chosen by default (2026-12-15), and Mathieu can change
 

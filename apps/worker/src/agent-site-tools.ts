@@ -320,12 +320,12 @@ function createSite(context: SiteToolsContext, args: Record<string, unknown>): P
     if (origin === undefined) {
       return { ok: false, error: 'Invalid origin: an address over https, or over http on localhost.' };
     }
-    if (!(await chargeAgentKey(context.kv, key))) return { ok: false, error: LIMITED };
-
     const existing = (await context.accounts.sites(workspace)).find((each) => each.origin === origin);
     if (existing !== undefined) {
       return { ok: true, content: { created: false, site: siteView(context, existing, undefined) } };
     }
+    // Only a site written counts in the writes of the key: a site given back writes nothing.
+    if (!(await chargeAgentKey(context.kv, key))) return { ok: false, error: LIMITED };
     const made = await context.accounts.addSite(workspace, { origin, visibility: 'members' });
     await logAgentWrite(context.accounts, workspace, {
       key,
