@@ -1,5 +1,19 @@
 # @fruitback/worker
 
+## 0.10.0
+
+### Minor Changes
+
+- e469a36: An agent key can hold the right « Manage sites » (FRU-780), a box of « New key » and of the consent page of OAuth (the scope `sites`). With it, and only while the member who made the key is an owner or an admin, `/mcp` gives `list_sites`, `get_site`, `create_site` and `update_site`: the agent lists and reads the sites of the workspace, creates a site that its members see (over https, 10 an hour for its member, added to the key up to 20 sites), and changes the visibility, the first destination and the statuses of a site of the key, each checked as the console checks it. No tool deletes a site. A key made before has the right off. Each site created or changed is in the log of the key.
+
+### Patch Changes
+
+- 12e90a0: The worker of Fruitback Cloud no longer names a person in the funnel on an answer to the cookie banner older than 180 days (FRU-772): past them the console asks again, and the worker now counts the answer as none too, so a step carries a random id and no account or workspace id until the person answers again. An answer with no date names nobody either. `@fruitback/shared` exports the lifetime, `CONSENT_DAYS`, and `consentHolds(at, now)`, which the console and the worker both read.
+- 0cce0ea: « Put this text back » keeps the text it replaces as a version on every site, whatever « Keep every version » says (FRU-773). On a site that keeps no version, a text put back over a newer edit of the author no longer erases that edit with no trace: the history of the note shows it, and a member puts it back in turn. Nothing changes on a site that keeps every version.
+- 3140598: A member whose account name is blank (empty, or only spaces) is named by their address in what the worker writes (FRU-776): the line of a reply, a move, an edit, a withdrawal and a verdict, in the tracker and in the store of the worker, the invitation e-mail, the members that `/mcp` offers for a task, and the name an extension or an app signs from a new connection: a blank name is left out, so a note falls back to the address too. Before, such a reply said « Visitor » for a member.
+- Updated dependencies [12e90a0]
+  - @fruitback/shared@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes

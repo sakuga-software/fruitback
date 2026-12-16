@@ -1,5 +1,12 @@
 # @fruitback/widget
 
+## 0.10.0
+
+### Patch Changes
+
+- Updated dependencies [12e90a0]
+  - @fruitback/shared@0.10.0
+
 ## 0.9.0
 
 ### Minor Changes
