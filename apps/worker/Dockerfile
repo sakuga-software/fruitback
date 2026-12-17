@@ -8,7 +8,8 @@
 # emulating `pnpm install` and esbuild costs minutes and buys nothing. Measured cold on the
 # arm64 → amd64 leg: 27 s with this pin, 1 min 32 s without it. Only the runtime stage below is
 # emulated, and all it does there is install one Alpine package.
-FROM --platform=$BUILDPLATFORM node:26-alpine AS build
+# The digest is Node 26.15.0. A floating tag can use an image that is less than 7 days old.
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 
 WORKDIR /repo
 # pnpm installed explicitly rather than through corepack, which is on its way out of the Node images.
@@ -24,7 +25,7 @@ COPY packages/shared packages/shared
 COPY apps/worker apps/worker
 RUN pnpm --filter @fruitback/worker build
 
-FROM node:26-alpine AS runtime
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS runtime
 
 # `org.opencontainers.image.source` is the one label with an effect rather than a description: GHCR
 # reads it to attach the package to this repository, which is what gives the package a README, a
