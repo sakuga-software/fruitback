@@ -11,7 +11,8 @@
 # no `FRUITBACK_API`, so the console of the Cloud is built and started as before.
 FROM --platform=$BUILDPLATFORM ghcr.io/pnpm/pnpm:12.15.0-alpine@sha256:f164ca19f7736a0994dae195b81756cd969542a93ef692f5ab466759d06c1da9 AS pnpm
 
-FROM --platform=$BUILDPLATFORM node:26-alpine AS build
+# The digest is Node 26.15.1, the fix for CVE-2026-143945 (SEC-58).
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS build
 
 WORKDIR /repo
 COPY --from=pnpm /opt/pnpm /opt/pnpm
