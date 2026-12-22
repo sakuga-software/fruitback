@@ -69,6 +69,9 @@ workers, so stop `pnpm dev` first.
 
 ## Before you open a pull request
 
+[Our guide to pull requests](https://github.com/sakuga-software/.github/blob/main/docs/pull-requests.md) says how to write one, and what counts
+as a proof. Fill in the template: it has the same sections.
+
 CI runs each of these as its own check on every pull request, whatever branch it targets. Run them first:
 
 | Check          | Locally                                                                                                                                                                                                                                                            |
