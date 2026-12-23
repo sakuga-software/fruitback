@@ -19,8 +19,8 @@ import { type Action, MAX_GUEST_SITES, normalizeEmail } from './accounts.ts';
  *   (`POST /console/workspaces/<id>`, FRU-236, FRU-715), with the rule of a short name and the 30
  *   days of a name left (`workspace-slug.ts`); the plugin would take any slug, a logo and metadata.
  *   `check-slug` would answer anybody whether a short name is taken.
- * - `get-full-organization`: it answers the members **and the invitations** in one body, to any
- *   member, a guest included (measured). An id of an invitation is worth its link.
+ * - `get-full-organization`: it answers the members to any member, a guest included (measured on
+ *   1.7.30), and the invitations to whoever may invite. An id of an invitation is worth its link.
  * - `get-invitation`: it reads one invitation by its id. The console lists the invitations of the
  *   person who is signed in (`list-user-invitations`), so no id travels in a link.
  * - `list`, `get-organization`, `get-active-member`, `get-active-member-role`, `has-permission`:
@@ -174,7 +174,7 @@ export const ORGANIZATION_PATHS: Readonly<Record<string, OrganizationRule>> = {
     needs: 'manage-members',
     fields: { organizationId: id },
     required: ['organizationId'],
-    why: 'whoever invites sees what waits, to send it again or to cancel it. The worker reads the ones that wait itself (FRU-496): the plugin reads every invitation ever made, and stops at a hundred. The plugin answers it to any member, a guest included: the worker asks `can`',
+    why: 'whoever invites sees what waits, to send it again or to cancel it. The worker reads the ones that wait itself (FRU-496): the plugin reads every invitation ever made, and stops at a hundred. The worker asks `can`, and the plugin refuses it too to whoever may not invite, since 1.7.16',
   },
   '/organization/cancel-invitation': {
     method: 'POST',
