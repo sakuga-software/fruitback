@@ -4,6 +4,19 @@ packages:
 
 # A version must be 7 days old before an install takes it (SEC-31).
 minimumReleaseAge: 10080
+# Exact versions that can skip the 7 days, each with its reason.
+# better-auth 1.7.31 and its packages of the same release: exception that
+# Mathieu gave on 2026-12-23 (SEC-70). Remove these lines after
+# 2026-12-25 19:09 UTC, when 1.7.31 passes the 7 days.
+minimumReleaseAgeExclude:
+  - '@better-auth/core@1.7.31'
+  - '@better-auth/drizzle-adapter@1.7.31'
+  - '@better-auth/kysely-adapter@1.7.31'
+  - '@better-auth/memory-adapter@1.7.31'
+  - '@better-auth/mongo-adapter@1.7.31'
+  - '@better-auth/prisma-adapter@1.7.31'
+  - '@better-auth/telemetry@1.7.31'
+  - 'better-auth@1.7.31'
 
 allowBuilds:
   # The CLI of Tailwind in apps/site watches files with it only under --watch, from the prebuilt
@@ -26,7 +39,7 @@ catalog:
   '@electric-sql/pglite': 0.5.11
   '@types/node': 26.6.5
   '@types/pg': 8.23.1
-  better-auth: 1.7.30
+  better-auth: 1.7.31
   drizzle-kit: 0.31.11
   drizzle-orm: 0.45.4
   esbuild: ^0.28.2
