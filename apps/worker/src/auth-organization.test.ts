@@ -466,20 +466,25 @@ for (const { label, open, skip } of MIGRATED_DATABASES) {
       assert.match(me, /"role":"guest"/);
       assert.doesNotMatch(me, /owner@acme\.dev|admin@acme\.dev|member@acme\.dev/);
 
-      // The control: better-auth alone, with its routes open, answers all of it to a guest. So the
-      // refusals above are the worker's, and not a guest that better-auth would refuse anyway.
+      // The control: better-auth alone, with its routes open, gives the members to a guest. So the
+      // refusals of the members above are the worker's, and not ones that better-auth would make anyway.
       const options = worker.auth.options;
       const alone = await startAuth({ ...options, disabledPaths: [] });
-      for (const route of ['list-members', 'get-full-organization', 'list-invitations']) {
-        const answer = await ask(alone, `/organization/${route}?organizationId=${acme.workspace}`, {
-          headers: { Cookie: acme.guest.cookie },
-        });
-        assert.equal(answer.status, 200, `better-auth alone refuses ${route} to a guest`);
-      }
-      const full = await ask(alone, `/organization/get-full-organization?organizationId=${acme.workspace}`, {
-        headers: { Cookie: acme.guest.cookie },
-      });
-      assert.match(await full.text(), /owner@acme\.dev/);
+      const direct = (route: string, who: { cookie: string }) =>
+        ask(alone, `/organization/${route}?organizationId=${acme.workspace}`, { headers: { Cookie: who.cookie } });
+      assert.equal((await direct('list-members', acme.guest)).status, 200, 'better-auth alone refuses the members');
+      const full = await direct('get-full-organization', acme.guest);
+      assert.equal(full.status, 200);
+      const read = (await full.json()) as { invitations: unknown[] };
+      assert.match(JSON.stringify(read), /owner@acme\.dev/);
+
+      // The invitations have a second lock since better-auth 1.7.16: whoever may not invite reads none
+      // of them. The owner reads the one that waits, so the empty list of the guest is a refusal.
+      assert.equal((await direct('list-invitations', acme.guest)).status, 403);
+      assert.deepEqual(read.invitations, []);
+      const listed = await direct('list-invitations', acme.owner);
+      assert.equal(listed.status, 200);
+      assert.match(await listed.text(), /waiting@client\.dev/);
     });
 
     it('answers 404 on every route of the plugin that has no rule, and on an open one taken out of the list', async () => {
